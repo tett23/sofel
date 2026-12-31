@@ -322,11 +322,6 @@ fn is_default_ignorable_soa(uprops_val: u16, glyph_props: u16) -> bool {
 }
 
 #[inline(always)]
-fn general_category_from_uprops(uprops_val: u16) -> GeneralCategory {
-    crate::unicode::category_from_u8(u8::try_from(uprops_val & uprops::GEN_CAT).unwrap_or(2))
-}
-
-#[inline(always)]
 fn may_skip_soa(
     plan: &ShapePlan<'_>,
     lazy_cache: Option<&mut LazyLayoutCache>,
@@ -351,30 +346,83 @@ fn kept_soa(
     at: usize,
 ) -> bool {
     let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
-    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
-    check_glyph_property_soa(plan, lazy_cache, cp, gp, props)
+    if u32::from(gp) & props & IGNORE_FLAGS != 0 {
+        return false;
+    }
+    if gp & gprops::MARK != 0 {
+        if props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
+            let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+            let set = props >> 16;
+            return match lazy_cache {
+                Some(lc) if !plan.layout.gdef.has_eager_mark_index() => {
+                    lc.mark_set_covers(&plan.layout.gdef, set, cp)
+                }
+                _ => plan.layout.gdef.mark_set_covers(set, cp),
+            };
+        }
+        let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
+        if props & mat != 0 {
+            return props & mat == u32::from(gp) & mat;
+        }
+    }
+    true
 }
 
 /// `may_skip` of a glyph the lookup flags keep.
 #[inline(always)]
 fn may_skip_kept(has_default_ignorables: bool, it: &Iter<'_>, soa: &SoaColumns, at: usize) -> Skip {
     if has_default_ignorables {
-        let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
         let up = soa.unicode_props.get(at).copied().unwrap_or(0);
-        if is_default_ignorable_soa(up, gp) {
-            let zwnj_ok = it.ignore_zwnj
-                || !((up & uprops::CF_ZWNJ != 0)
-                    && general_category_from_uprops(up) == GeneralCategory::Format);
-            let zwj_ok = it.ignore_zwj
-                || !((up & uprops::CF_ZWJ != 0)
-                    && general_category_from_uprops(up) == GeneralCategory::Format);
-            let hidden_ok = it.ignore_hidden || (up & uprops::HIDDEN == 0);
-            if zwnj_ok && zwj_ok && hidden_ok {
-                return Skip::Maybe;
+        if up & uprops::IGNORABLE != 0 {
+            let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+            if gp & gprops::SUBSTITUTED == 0 {
+                let is_format = (up & uprops::GEN_CAT) == u16::from(GeneralCategory::Format as u8);
+                let zwnj_ok = it.ignore_zwnj || !(up & uprops::CF_ZWNJ != 0 && is_format);
+                let zwj_ok = it.ignore_zwj || !(up & uprops::CF_ZWJ != 0 && is_format);
+                let hidden_ok = it.ignore_hidden || (up & uprops::HIDDEN == 0);
+                if zwnj_ok && zwj_ok && hidden_ok {
+                    return Skip::Maybe;
+                }
             }
         }
     }
     Skip::No
+}
+
+/// Whether a kept glyph without default-ignorable skipping matches `it`.
+#[inline(always)]
+fn iter_match_kept_no_di(
+    plan: &ShapePlan<'_>,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    it: &Iter<'_>,
+    soa: &SoaColumns,
+    at: usize,
+) -> bool {
+    let mask = soa.masks.get(at).copied().unwrap_or(0);
+    if mask & it.mask == 0 {
+        return false;
+    }
+    if it.per_syllable
+        && it.syllable != 0
+        && it.syllable != soa.syllables.get(at).copied().unwrap_or(0)
+    {
+        return false;
+    }
+    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+    match it.matcher {
+        Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
+            let cls = chained_class_lookup(lazy_cache, cd_idx, &class, cp);
+            values.get(it.data_pos) == Some(cls)
+        }
+        Some(f) => f.matches_codepoint(
+            cp,
+            it.data_pos,
+            lazy_cache.as_deref(),
+            plan.layout.gsub.raw_bytes,
+            plan.layout.gpos.raw_bytes,
+        ),
+        None => true,
+    }
 }
 
 /// The match of a glyph the lookup flags keep.
@@ -388,34 +436,14 @@ fn iter_match_kept(
     at: usize,
 ) -> Match {
     let skip = may_skip_kept(has_default_ignorables, it, soa, at);
-    let mask = soa.masks.get(at).copied().unwrap_or(0);
-    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
-    let m = if mask & it.mask == 0
-        || (it.per_syllable
-            && it.syllable != 0
-            && it.syllable != soa.syllables.get(at).copied().unwrap_or(0))
-    {
-        Some(false)
-    } else {
-        match it.matcher {
-            Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
-                let cls = chained_class_lookup(lazy_cache, cd_idx, &class, cp);
-                Some(values.get(it.data_pos) == Some(cls))
-            }
-            Some(f) => Some(f.matches_codepoint(
-                cp,
-                it.data_pos,
-                lazy_cache.as_deref(),
-                plan.layout.gsub.raw_bytes,
-                plan.layout.gpos.raw_bytes,
-            )),
-            None => None,
-        }
-    };
-    match (m, skip) {
-        (Some(true), _) | (None, Skip::No) => Match::Match,
-        (_, Skip::No) => Match::NotMatch,
-        _ => Match::Skip,
+    if skip == Skip::Maybe && it.matcher.is_none() {
+        return Match::Skip;
+    }
+    let matched = iter_match_kept_no_di(plan, lazy_cache, it, soa, at);
+    match (matched, skip) {
+        (true, _) => Match::Match,
+        (false, Skip::No) => Match::NotMatch,
+        (false, _) => Match::Skip,
     }
 }
 
@@ -767,6 +795,38 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             );
         }
         let props = it.lookup_props;
+        if !has_di {
+            if it.idx == 0 {
+                return Err(0);
+            }
+            let prev = it.idx.wrapping_sub(1);
+            let at = if props != 0 {
+                let (plan, lazy) = (self.plan, &mut self.buffer.lazy_cache);
+                match self.buffer.skip_links.back(props, prev, |at| {
+                    kept_soa(plan, lazy.as_deref_mut(), props, out_soa, at)
+                }) {
+                    Some(at) => at,
+                    None => {
+                        it.idx = 0;
+                        return Err(0);
+                    }
+                }
+            } else {
+                prev
+            };
+            it.idx = at;
+            if iter_match_kept_no_di(
+                self.plan,
+                self.buffer.lazy_cache.as_deref_mut(),
+                it,
+                out_soa,
+                at,
+            ) {
+                it.data_pos = it.data_pos.wrapping_add(1);
+                return Ok(());
+            }
+            return Err(at.max(1).wrapping_sub(1));
+        }
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
             if props != 0 {
@@ -784,7 +844,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             match iter_match_kept(
                 self.plan,
                 self.buffer.lazy_cache.as_deref_mut(),
-                has_di,
+                true,
                 it,
                 out_soa,
                 it.idx,
@@ -1054,28 +1114,50 @@ fn iter_next_slow(
     soa: &SoaColumns,
     links: &mut SkipLinks,
 ) -> Result<(), usize> {
+    let end = it.end;
+    let Some(last) = end.checked_sub(1) else {
+        return Err(0);
+    };
     let props = it.lookup_props;
-    while it.end > 0 && it.idx < it.end.wrapping_sub(1) {
+    if !has_default_ignorables {
+        if it.idx >= last {
+            return Err(end);
+        }
+        let next = it.idx.wrapping_add(1);
+        let at = if props != 0 {
+            match links.fore(props, next, end, |at| {
+                kept_soa(plan, lazy_cache.as_deref_mut(), props, soa, at)
+            }) {
+                Some(at) => at,
+                None => {
+                    it.idx = last;
+                    return Err(end);
+                }
+            }
+        } else {
+            next
+        };
+        it.idx = at;
+        if iter_match_kept_no_di(plan, lazy_cache, it, soa, at) {
+            it.data_pos = it.data_pos.wrapping_add(1);
+            return Ok(());
+        }
+        return Err(at.wrapping_add(1));
+    }
+    while it.idx < last {
         it.idx = it.idx.wrapping_add(1);
         if props != 0 {
-            match links.fore(props, it.idx, it.end, |at| {
+            match links.fore(props, it.idx, end, |at| {
                 kept_soa(plan, lazy_cache.as_deref_mut(), props, soa, at)
             }) {
                 Some(at) => it.idx = at,
                 None => {
-                    it.idx = it.end.wrapping_sub(1);
+                    it.idx = last;
                     break;
                 }
             }
         }
-        match iter_match_kept(
-            plan,
-            lazy_cache.as_deref_mut(),
-            has_default_ignorables,
-            it,
-            soa,
-            it.idx,
-        ) {
+        match iter_match_kept(plan, lazy_cache.as_deref_mut(), true, it, soa, it.idx) {
             Match::Match => {
                 it.data_pos = it.data_pos.wrapping_add(1);
                 return Ok(());
@@ -1086,7 +1168,7 @@ fn iter_next_slow(
             Match::Skip => {}
         }
     }
-    Err(it.end)
+    Err(end)
 }
 
 #[inline]
@@ -2367,19 +2449,22 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
     let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
     // One word of lookups: its column is read on the way.
     lc.column_word = if words == 1 { 0 } else { usize::MAX };
-    lc.column.clear();
     if words == 1 {
+        let len = cps.len();
         let mut all = 0u64;
         let mut col = core::mem::take(&mut lc.column);
-        col.clear();
-        col.reserve(len);
+        if col.len() < len {
+            col.resize(len, 0);
+        }
         let mut from = 0usize;
         while from < len {
-            let Some(tail) = cps.get(from..) else { break };
+            let (Some(tail), Some(dst)) = (cps.get(from..), col.get_mut(from..len)) else {
+                break;
+            };
             let Some(g) = lc.glyph_lookups.get(table) else {
                 break;
             };
-            let Some((rel, cp)) = g.collect_word0(tail, &mut col, &mut all) else {
+            let Some((rel, cp)) = g.collect_word0_into(tail, dst, &mut all) else {
                 break;
             };
             fill_glyph_lookups(plan, lc, table, cp);
@@ -2389,15 +2474,20 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
                 .get(table)
                 .map_or(u64::MAX, |g| g.word(cp, 0));
             all |= bits;
-            col.push(bits);
-            from = from.wrapping_add(rel).wrapping_add(1);
+            let at = from.wrapping_add(rel);
+            if let Some(slot) = col.get_mut(at) {
+                *slot = bits;
+            }
+            from = at.wrapping_add(1);
         }
+        col.truncate(len);
         lc.column = col;
         if let Some(p) = lc.present.first_mut() {
             *p = all;
         }
         return true;
     }
+    lc.column.clear();
     for &cp in cps {
         note_glyph(plan, lc, table, cp);
     }
@@ -3202,6 +3292,361 @@ fn match_input_check_at(
     Ok(())
 }
 
+#[inline(always)]
+fn match_input_props0_zero_lig<F>(
+    idx: usize,
+    count: usize,
+    syl_limit: usize,
+    soa: &SoaColumns,
+    positions: &mut MatchPositions,
+    iter_input: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<(usize, u32), usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let lmask = iter_input.mask;
+    let end = iter_input.end;
+    let start = idx.wrapping_add(1);
+    let need = count.wrapping_sub(1);
+    let (Some(cps), Some(masks), Some(gps), Some(colds)) = (
+        soa.codepoints.get(start..end),
+        soa.masks.get(start..end),
+        soa.glyph_props.get(start..end),
+        soa.cold.get(start..end),
+    ) else {
+        return Err(end);
+    };
+    let avail = cps.len().min(masks.len()).min(gps.len()).min(colds.len());
+    let steps = need.min(avail);
+    let mut total: u32 = 0;
+    for (rel, (((&cp, &mask), &gp), cold)) in cps
+        .iter()
+        .zip(masks.iter())
+        .zip(gps.iter())
+        .zip(colds.iter())
+        .take(steps)
+        .enumerate()
+    {
+        let next = start.wrapping_add(rel);
+        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+            return Err(next.wrapping_add(1));
+        }
+        positions.set(rel.wrapping_add(1), next);
+        let lp = cold.lig_props;
+        if lp == 0 {
+            total = total.wrapping_add(1);
+        } else {
+            let this_lig_id = lp >> 5;
+            let this_lig_comp = if lp & crate::buffer::IS_LIG_BASE != 0 {
+                0
+            } else {
+                lp & 0x0F
+            };
+            if this_lig_id != 0 && this_lig_comp != 0 {
+                return Err(idx);
+            }
+            let comps = if (gp & gprops::MULTIPLIED != 0) && this_lig_comp != 0 {
+                0
+            } else if (gp & gprops::LIGATURE != 0) && (lp & crate::buffer::IS_LIG_BASE != 0) {
+                lp & 0x0F
+            } else {
+                1
+            };
+            total = total.wrapping_add(u32::from(comps));
+        }
+    }
+    if steps < need {
+        return Err(end);
+    }
+    iter_input.idx = start.wrapping_add(steps.wrapping_sub(1));
+    iter_input.data_pos = steps;
+    let first_comps = u32::from(soa.lig_num_comps_at(idx));
+    positions.set(0, idx);
+    Ok((start.wrapping_add(steps), total.wrapping_add(first_comps)))
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn match_input_props0_lig(
+    idx: usize,
+    count: usize,
+    first_lig_id: u8,
+    first_lig_comp: u8,
+    lmask: Mask,
+    syl_limit: usize,
+    soa: &SoaColumns,
+    positions: &mut MatchPositions,
+    iter_input: &mut Iter<'_>,
+    matches: &mut dyn FnMut(usize, u32) -> bool,
+) -> Result<(usize, u32), usize> {
+    let end = iter_input.end;
+    let start = idx.wrapping_add(1);
+    let need = count.wrapping_sub(1);
+    let (Some(cps), Some(masks), Some(gps), Some(colds)) = (
+        soa.codepoints.get(start..end),
+        soa.masks.get(start..end),
+        soa.glyph_props.get(start..end),
+        soa.cold.get(start..end),
+    ) else {
+        return Err(end);
+    };
+    let avail = cps.len().min(masks.len()).min(gps.len()).min(colds.len());
+    let steps = need.min(avail);
+    let mut total: u32 = 0;
+    for (rel, (((&cp, &mask), &gp), cold)) in cps
+        .iter()
+        .zip(masks.iter())
+        .zip(gps.iter())
+        .zip(colds.iter())
+        .take(steps)
+        .enumerate()
+    {
+        let next = start.wrapping_add(rel);
+        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+            return Err(next.wrapping_add(1));
+        }
+        positions.set(rel.wrapping_add(1), next);
+        let lp = cold.lig_props;
+        if lp == 0 && first_lig_comp == 0 {
+            total = total.wrapping_add(1);
+        } else {
+            let this_lig_id = lp >> 5;
+            let this_lig_comp = if lp & crate::buffer::IS_LIG_BASE != 0 {
+                0
+            } else {
+                lp & 0x0F
+            };
+            if first_lig_comp != 0 {
+                if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
+                    return Err(idx);
+                }
+            } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != first_lig_id {
+                return Err(idx);
+            }
+            let comps = if (gp & gprops::MULTIPLIED != 0) && this_lig_comp != 0 {
+                0
+            } else if (gp & gprops::LIGATURE != 0) && (lp & crate::buffer::IS_LIG_BASE != 0) {
+                lp & 0x0F
+            } else {
+                1
+            };
+            total = total.wrapping_add(u32::from(comps));
+        }
+    }
+    if steps < need {
+        return Err(end);
+    }
+    iter_input.idx = start.wrapping_add(steps.wrapping_sub(1));
+    iter_input.data_pos = steps;
+    let first_comps = u32::from(soa.lig_num_comps_at(idx));
+    positions.set(0, idx);
+    Ok((start.wrapping_add(steps), total.wrapping_add(first_comps)))
+}
+
+#[inline(always)]
+fn match_lookahead_props0_with<F>(
+    start: usize,
+    count: usize,
+    lmask: Mask,
+    syl_limit: usize,
+    soa: &SoaColumns,
+    iter_context: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<usize, usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let end = iter_context.end;
+    if start == 0 {
+        return Err(end);
+    }
+    let (Some(cps), Some(masks)) = (soa.codepoints.get(start..end), soa.masks.get(start..end))
+    else {
+        return Err(end);
+    };
+    let avail = cps.len().min(masks.len());
+    let steps = count.min(avail);
+    for (rel, (&cp, &mask)) in cps.iter().zip(masks.iter()).take(steps).enumerate() {
+        let next = start.wrapping_add(rel);
+        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+            return Err(next.wrapping_add(1));
+        }
+    }
+    if steps < count {
+        return Err(end);
+    }
+    iter_context.idx = start.wrapping_add(count.wrapping_sub(1));
+    iter_context.data_pos = count;
+    Ok(start.wrapping_add(count))
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn match_backtrack_props0_with<F>(
+    bl: usize,
+    count: usize,
+    lmask: Mask,
+    per_syllable: bool,
+    syllable: u8,
+    out_soa: &SoaColumns,
+    iter_context: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<usize, usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let (Some(cps), Some(masks), Some(syls)) = (
+        out_soa.codepoints.get(..bl),
+        out_soa.masks.get(..bl),
+        out_soa.syllables.get(..bl),
+    ) else {
+        return Err(0);
+    };
+    let steps = count.min(bl);
+    let check_syl = per_syllable && syllable != 0;
+    for (rel, ((&cp, &mask), &syl)) in cps
+        .iter()
+        .rev()
+        .zip(masks.iter().rev())
+        .zip(syls.iter().rev())
+        .take(steps)
+        .enumerate()
+    {
+        let prev = bl.wrapping_sub(rel.wrapping_add(1));
+        if mask & lmask == 0 || (check_syl && syllable != syl) || !matches(rel, cp) {
+            return Err(prev.max(1).wrapping_sub(1));
+        }
+    }
+    if steps < count {
+        return Err(0);
+    }
+    let start = bl.wrapping_sub(count);
+    iter_context.idx = start;
+    iter_context.data_pos = count;
+    Ok(start)
+}
+
+macro_rules! with_props0_matcher {
+    ($matcher:expr, $lc:expr, $gsub_bytes:expr, $gpos_bytes:expr, |$pred:ident| $body:expr) => {{
+        let lc_opt: Option<&mut LazyLayoutCache> = $lc;
+        let gsub_bytes: Option<&[u8]> = $gsub_bytes;
+        let gpos_bytes: Option<&[u8]> = $gpos_bytes;
+        match $matcher {
+            MatchFn::Glyph(a) => {
+                if a.width() == 2 {
+                    let (chunks, _) = a.data().as_chunks::<2>();
+                    #[allow(unused_mut)]
+                    let mut $pred = |rel: usize, cp: u32| {
+                        chunks
+                            .get(rel)
+                            .is_some_and(|b| u32::from(u16::from_be_bytes(*b)) == cp)
+                    };
+                    $body
+                } else {
+                    #[allow(unused_mut)]
+                    let mut $pred = |rel: usize, cp: u32| a.get(rel) == Some(cp);
+                    $body
+                }
+            }
+            MatchFn::Class(values, class, cd_idx)
+            | MatchFn::ChainedClass(values, class, cd_idx) => {
+                let is_chained = matches!($matcher, MatchFn::ChainedClass(..));
+                let cached_cv = cd_idx.and_then(|idx| {
+                    lc_opt
+                        .as_deref()
+                        .and_then(|l| l.class_defs.get(idx as usize).and_then(|(_, v)| v.as_ref()))
+                });
+                if let Some(cv) = cached_cv {
+                    if values.width() == 2 {
+                        let (chunks, _) = values.data().as_chunks::<2>();
+                        #[allow(unused_mut)]
+                        let mut $pred = |rel: usize, cp: u32| {
+                            let cls = cv.get(GlyphId(cp));
+                            chunks
+                                .get(rel)
+                                .is_some_and(|b| u32::from(u16::from_be_bytes(*b)) == cls)
+                        };
+                        $body
+                    } else {
+                        #[allow(unused_mut)]
+                        let mut $pred =
+                            |rel: usize, cp: u32| values.get(rel) == Some(cv.get(GlyphId(cp)));
+                        $body
+                    }
+                } else if is_chained {
+                    let mut cc = lc_opt.and_then(|l| l.class_cache.as_deref_mut());
+                    #[allow(unused_mut)]
+                    let mut $pred = |rel: usize, cp: u32| {
+                        let cls = if let Some(cc) = cc.as_deref_mut() {
+                            cc.get(class, GlyphId(cp))
+                        } else {
+                            class.get(GlyphId(cp))
+                        };
+                        values.get(rel) == Some(cls)
+                    };
+                    $body
+                } else {
+                    #[allow(unused_mut)]
+                    let mut $pred =
+                        |rel: usize, cp: u32| values.get(rel) == Some(class.get(GlyphId(cp)));
+                    $body
+                }
+            }
+            MatchFn::LazyCoverage { id, part, offset } => {
+                if let Some(lc) = lc_opt.as_deref() {
+                    let slots = match part {
+                        LAZY_PART_SEQUENCE => lc.context_sequence(id),
+                        LAZY_PART_CHAIN_BT => lc.context_chained(id).map(|t| t.0),
+                        LAZY_PART_CHAIN_IN => lc.context_chained(id).map(|t| t.1),
+                        LAZY_PART_CHAIN_LA => lc.context_chained(id).map(|t| t.2),
+                        LAZY_PART_REV_BT => lc.context_reverse_chain(id).map(|t| t.0),
+                        LAZY_PART_REV_LA => lc.context_reverse_chain(id).map(|t| t.1),
+                        _ => None,
+                    };
+                    let slots = slots.and_then(|s| s.get(offset..)).unwrap_or(&[]);
+                    let entries = lc.context_entries.as_slice();
+                    #[allow(unused_mut)]
+                    let mut $pred = |rel: usize, cp: u32| {
+                        slots.get(rel).is_some_and(|&slot| {
+                            crate::buffer::context_covers_in(
+                                entries,
+                                slot,
+                                GlyphId(cp),
+                                gsub_bytes,
+                                gpos_bytes,
+                            )
+                        })
+                    };
+                    $body
+                } else {
+                    #[allow(unused_mut)]
+                    let mut $pred = |_rel: usize, _cp: u32| false;
+                    $body
+                }
+            }
+            MatchFn::PreindexedCoverage { index, slots } => {
+                #[allow(unused_mut)]
+                let mut $pred = |rel: usize, cp: u32| {
+                    slots
+                        .get(rel)
+                        .is_some_and(|&slot| index.covers(slot, GlyphId(cp)))
+                };
+                $body
+            }
+            other @ (MatchFn::Coverage(..) | MatchFn::Always) => {
+                let lc_ref = lc_opt.as_deref();
+                #[allow(unused_mut)]
+                let mut $pred = |rel: usize, cp: u32| {
+                    other.matches_codepoint(cp, rel, lc_ref, gsub_bytes, gpos_bytes)
+                };
+                $body
+            }
+        }
+    }};
+}
+
 /// `match_input`: matches the glyphs after the current one against
 /// `count - 1` values. `Ok((end, total_component_count))` on a match;
 /// `Err(unsafe_to)` otherwise.
@@ -3221,7 +3666,6 @@ pub(crate) fn match_input<'p>(
         return Err(idx);
     }
     c.iter_reset(Which::Input, idx);
-    c.iter_input.set_match(Some(matcher));
 
     let first_lp = c.buffer.soa.lig_props_at(idx);
     let first_lig_id = first_lp >> 5;
@@ -3230,43 +3674,52 @@ pub(crate) fn match_input<'p>(
     } else {
         first_lp & 0x0F
     };
-    let mut ligbase = LigBase::NotChecked;
-    let mut total: u32 = 0;
     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
     if c.iter_input.lookup_props == 0 && !has_di {
+        let syl_limit = if c.iter_input.per_syllable && c.iter_input.syllable != 0 {
+            c.iter_input.syllable_end.min(c.iter_input.end)
+        } else {
+            c.iter_input.end
+        };
+        let lmask = c.iter_input.mask;
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
-        for i in 1..count {
-            iter_next_fast_props0(
-                &mut c.iter_input,
-                &c.buffer.soa,
-                c.buffer.lazy_cache.as_deref_mut(),
-                gsub_bytes,
-                gpos_bytes,
-            )?;
-            match_input_check_at(
-                c,
-                i,
-                first_lig_id,
-                first_lig_comp,
-                &mut ligbase,
-                positions,
-                &mut total,
-            )?;
-        }
-    } else {
-        for i in 1..count {
-            c.iter_next(Which::Input)?;
-            match_input_check_at(
-                c,
-                i,
-                first_lig_id,
-                first_lig_comp,
-                &mut ligbase,
-                positions,
-                &mut total,
-            )?;
-        }
+        let soa = &c.buffer.soa;
+        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let iter_input = &mut c.iter_input;
+        return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+            if first_lig_id == 0 {
+                match_input_props0_zero_lig(idx, count, syl_limit, soa, positions, iter_input, pred)
+            } else {
+                match_input_props0_lig(
+                    idx,
+                    count,
+                    first_lig_id,
+                    first_lig_comp,
+                    lmask,
+                    syl_limit,
+                    soa,
+                    positions,
+                    iter_input,
+                    &mut pred,
+                )
+            }
+        });
+    }
+    c.iter_input.set_match(Some(matcher));
+    let mut ligbase = LigBase::NotChecked;
+    let mut total: u32 = 0;
+    for i in 1..count {
+        c.iter_next(Which::Input)?;
+        match_input_check_at(
+            c,
+            i,
+            first_lig_id,
+            first_lig_comp,
+            &mut ligbase,
+            positions,
+            &mut total,
+        )?;
     }
     let end = c.iter_input.idx.wrapping_add(1);
     total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_at(idx)));
@@ -3378,29 +3831,36 @@ pub(crate) fn match_backtrack<'p>(
         return Ok(bl);
     }
     c.iter_reset_back(Which::Context, bl);
-    c.iter_context.set_match(Some(matcher));
     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
     if c.iter_context.lookup_props == 0 && !has_di {
+        let lmask = c.iter_context.mask;
+        let per_syllable = c.iter_context.per_syllable;
+        let syllable = c.iter_context.syllable;
+        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
         let out_soa = if c.buffer.have_separate_output {
             &c.buffer.out_soa
         } else {
             &c.buffer.soa
         };
-        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
-        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
-        for _ in 0..count {
-            iter_prev_fast_props0(
-                &mut c.iter_context,
+        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let iter_context = &mut c.iter_context;
+        return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+            match_backtrack_props0_with(
+                bl,
+                count,
+                lmask,
+                per_syllable,
+                syllable,
                 out_soa,
-                c.buffer.lazy_cache.as_deref_mut(),
-                gsub_bytes,
-                gpos_bytes,
-            )?;
-        }
-    } else {
-        for _ in 0..count {
-            c.iter_prev(Which::Context)?;
-        }
+                iter_context,
+                pred,
+            )
+        });
+    }
+    c.iter_context.set_match(Some(matcher));
+    for _ in 0..count {
+        c.iter_prev(Which::Context)?;
     }
     Ok(c.iter_context.idx)
 }
@@ -3416,24 +3876,26 @@ pub(crate) fn match_lookahead<'p>(
         return Ok(start);
     }
     c.iter_reset(Which::Context, start.wrapping_sub(1));
-    c.iter_context.set_match(Some(matcher));
     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
     if c.iter_context.lookup_props == 0 && !has_di {
+        let lmask = c.iter_context.mask;
+        let syl_limit = if c.iter_context.per_syllable && c.iter_context.syllable != 0 {
+            c.iter_context.syllable_end.min(c.iter_context.end)
+        } else {
+            c.iter_context.end
+        };
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
-        for _ in 0..count {
-            iter_next_fast_props0(
-                &mut c.iter_context,
-                &c.buffer.soa,
-                c.buffer.lazy_cache.as_deref_mut(),
-                gsub_bytes,
-                gpos_bytes,
-            )?;
-        }
-    } else {
-        for _ in 0..count {
-            c.iter_next(Which::Context)?;
-        }
+        let soa = &c.buffer.soa;
+        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let iter_context = &mut c.iter_context;
+        return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+            match_lookahead_props0_with(start, count, lmask, syl_limit, soa, iter_context, pred)
+        });
+    }
+    c.iter_context.set_match(Some(matcher));
+    for _ in 0..count {
+        c.iter_next(Which::Context)?;
     }
     Ok(c.iter_context.idx.wrapping_add(1))
 }

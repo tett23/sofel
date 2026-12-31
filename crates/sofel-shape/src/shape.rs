@@ -22,7 +22,7 @@ use crate::layout::apply::apply_map;
 use crate::layout::gpos;
 use crate::layout::{GPOS, GSUB};
 use crate::normalize::{
-    normalize, normalize_ascii_default, set_unicode_props, set_unicode_props_soa,
+    compute_unicode_props, normalize, normalize_ascii_default, set_unicode_props,
 };
 use crate::plan::{ShapePlan, Shaper, ZeroWidthMarks};
 use crate::props::{ResolvedProperties, script_horizontal_direction};
@@ -401,70 +401,116 @@ fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     buffer.direction = target_direction;
 }
 
-/// `_hb_glyph_info_set_continuation`.
-fn set_continuation(soa: &mut SoaColumns, i: usize, flags: &mut u32) {
-    *flags |= scratch::HAS_CONTINUATIONS;
-    soa.or_unicode_props_at(i, uprops::CONTINUATION);
-}
-
 /// `hb_set_unicode_props`: returns whether any codepoint `>= 0x80` was present.
 fn set_unicode_props_all(buffer: &mut Buffer, global_mask: Mask) -> bool {
     let count = buffer.len;
     let mut flags = buffer.scratch_flags;
     let mut has_non_ascii = false;
+    let (Some(cps), Some(masks), Some(ups)) = (
+        buffer.soa.codepoints.get(..count),
+        buffer.soa.masks.get_mut(..count),
+        buffer.soa.unicode_props.get_mut(..count),
+    ) else {
+        return false;
+    };
     let mut i = 0usize;
-    while i < count {
-        buffer.soa.set_mask_at(i, global_mask);
-        let cp = buffer.soa.codepoint_at(i);
-        if cp < 0x80 {
-            let gc = ASCII_GC
-                .get(cp as usize)
-                .copied()
-                .unwrap_or(GeneralCategory::Control);
-            buffer.soa.set_unicode_props_at(i, u16::from(gc as u8));
-            i = i.wrapping_add(1);
-            continue;
+    for ((&cp, mask), up) in cps.iter().zip(masks.iter_mut()).zip(ups.iter_mut()) {
+        *mask = global_mask;
+        if cp >= 0x80 {
+            has_non_ascii = true;
+            break;
         }
-        has_non_ascii = true;
-        set_unicode_props_soa(&mut buffer.soa, i, &mut flags);
-        let gc = buffer.soa.general_category_at(i);
-        if matches!(
-            gc,
-            GeneralCategory::LowercaseLetter
-                | GeneralCategory::UppercaseLetter
-                | GeneralCategory::TitlecaseLetter
-                | GeneralCategory::OtherLetter
-                | GeneralCategory::SpaceSeparator
-        ) {
-            i = i.wrapping_add(1);
-            continue;
-        }
-        if gc == GeneralCategory::ModifierSymbol && (0x1F3FB..=0x1F3FF).contains(&cp) {
-            set_continuation(&mut buffer.soa, i, &mut flags);
-        } else if i > 0 && unicode::is_regional_indicator(cp) {
-            let prev = i.wrapping_sub(1);
-            if unicode::is_regional_indicator(buffer.soa.codepoint_at(prev))
-                && !buffer.soa.is_continuation_at(prev)
-            {
-                set_continuation(&mut buffer.soa, i, &mut flags);
-            }
-        } else if buffer.soa.is_zwj_at(i) {
-            set_continuation(&mut buffer.soa, i, &mut flags);
-            let next = i.wrapping_add(1);
-            if next < count
-                && sofel_unicode::is_extended_pictographic(buffer.soa.codepoint_at(next))
-            {
-                i = next;
-                buffer.soa.set_mask_at(i, global_mask);
-                set_unicode_props_soa(&mut buffer.soa, i, &mut flags);
-                set_continuation(&mut buffer.soa, i, &mut flags);
-            }
-        } else if matches!(cp, 0xFF9E..=0xFF9F | 0xE0020..=0xE007F) {
-            set_continuation(&mut buffer.soa, i, &mut flags);
-        } else if cp == 0x2044 {
-            flags |= scratch::HAS_FRACTION_SLASH;
-        }
+        let gc = ASCII_GC
+            .get(cp as usize)
+            .copied()
+            .unwrap_or(GeneralCategory::Control);
+        *up = u16::from(gc as u8);
         i = i.wrapping_add(1);
+    }
+    if has_non_ascii {
+        while i < count {
+            let (Some(&cp), Some(mask)) = (cps.get(i), masks.get_mut(i)) else {
+                break;
+            };
+            *mask = global_mask;
+            if cp < 0x80 {
+                let gc = ASCII_GC
+                    .get(cp as usize)
+                    .copied()
+                    .unwrap_or(GeneralCategory::Control);
+                if let Some(up) = ups.get_mut(i) {
+                    *up = u16::from(gc as u8);
+                }
+                i = i.wrapping_add(1);
+                continue;
+            }
+            let (gc, mut props) = compute_unicode_props(cp, &mut flags);
+            if matches!(
+                gc,
+                GeneralCategory::LowercaseLetter
+                    | GeneralCategory::UppercaseLetter
+                    | GeneralCategory::TitlecaseLetter
+                    | GeneralCategory::OtherLetter
+                    | GeneralCategory::SpaceSeparator
+            ) {
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+                i = i.wrapping_add(1);
+                continue;
+            }
+            if gc == GeneralCategory::ModifierSymbol && (0x1F3FB..=0x1F3FF).contains(&cp) {
+                flags |= scratch::HAS_CONTINUATIONS;
+                props |= uprops::CONTINUATION;
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+            } else if i > 0 && unicode::is_regional_indicator(cp) {
+                let prev = i.wrapping_sub(1);
+                let prev_cp = cps.get(prev).copied().unwrap_or(0);
+                let prev_cont = ups.get(prev).copied().unwrap_or(0) & uprops::CONTINUATION != 0;
+                if unicode::is_regional_indicator(prev_cp) && !prev_cont {
+                    flags |= scratch::HAS_CONTINUATIONS;
+                    props |= uprops::CONTINUATION;
+                }
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+            } else if gc == GeneralCategory::Format && (props & uprops::CF_ZWJ != 0) {
+                flags |= scratch::HAS_CONTINUATIONS;
+                props |= uprops::CONTINUATION;
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+                let next = i.wrapping_add(1);
+                if next < count
+                    && let Some(&next_cp) = cps.get(next)
+                    && sofel_unicode::is_extended_pictographic(next_cp)
+                    && let (Some(next_mask), Some(next_up)) =
+                        (masks.get_mut(next), ups.get_mut(next))
+                {
+                    i = next;
+                    *next_mask = global_mask;
+                    let (_, mut next_props) = compute_unicode_props(next_cp, &mut flags);
+                    next_props |= uprops::CONTINUATION;
+                    *next_up = next_props;
+                }
+            } else if matches!(cp, 0xFF9E..=0xFF9F | 0xE0020..=0xE007F) {
+                flags |= scratch::HAS_CONTINUATIONS;
+                props |= uprops::CONTINUATION;
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+            } else {
+                if cp == 0x2044 {
+                    flags |= scratch::HAS_FRACTION_SLASH;
+                }
+                if let Some(up) = ups.get_mut(i) {
+                    *up = props;
+                }
+            }
+            i = i.wrapping_add(1);
+        }
     }
     buffer.scratch_flags = flags;
     has_non_ascii
@@ -705,28 +751,46 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     }
     let mut digest = crate::digest::Digest::default();
     if has_gdef_classes {
-        if let Some(lc) = buffer.lazy_cache.as_deref() {
-            let soa = &mut buffer.soa;
-            if let (Some(cps), Some(gps), Some(colds)) = (
-                soa.codepoints.get_mut(..len),
-                soa.glyph_props.get_mut(..len),
-                soa.cold.get_mut(..len),
-            ) {
+        let (class_index, mark_index) = if let Some(lc) = buffer.lazy_cache.as_deref() {
+            (
+                lc.gdef_glyph_classes
+                    .as_ref()
+                    .and_then(|o| o.as_ref())
+                    .or(gdef.glyph_class_index.as_ref()),
+                lc.gdef_mark_attach.as_ref().and_then(|o| o.as_ref()),
+            )
+        } else {
+            (gdef.glyph_class_index.as_ref(), None)
+        };
+        let mark_def = gdef.mark_attach;
+        let soa = &mut buffer.soa;
+        if let (Some(cps), Some(gps), Some(colds)) = (
+            soa.codepoints.get_mut(..len),
+            soa.glyph_props.get_mut(..len),
+            soa.cold.get_mut(..len),
+        ) {
+            if let Some(ci) = class_index {
                 for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
                     let g = cold.glyph_index;
                     *cp = g;
                     digest.add(g);
-                    *gp = lc.gdef_glyph_props(gdef, g);
+                    let gid = GlyphId(g);
+                    *gp = match ci.get(gid) {
+                        1 => gprops::BASE_GLYPH,
+                        2 => gprops::LIGATURE,
+                        3 => {
+                            let attach = match mark_index {
+                                Some(idx) => idx.get(gid),
+                                None => mark_def.map_or(0, |c| c.get(gid)),
+                            };
+                            let low = u16::try_from(attach & 0xFF).unwrap_or(0);
+                            gprops::MARK | (low << 8)
+                        }
+                        _ => 0,
+                    };
                     cold.lig_props = 0;
                 }
-            }
-        } else {
-            let soa = &mut buffer.soa;
-            if let (Some(cps), Some(gps), Some(colds)) = (
-                soa.codepoints.get_mut(..len),
-                soa.glyph_props.get_mut(..len),
-                soa.cold.get_mut(..len),
-            ) {
+            } else {
                 for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
                     let g = cold.glyph_index;
                     *cp = g;
@@ -1086,10 +1150,14 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
     if TRACK_UNSAFE && !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
         and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
     }
-    if !TRACK_UNSAFE
-        && let Some(clusters) = buffer.soa.clusters.get(..buffer.len)
-        && let Some(masks) = buffer.soa.masks.get_mut(..buffer.len)
-    {
+    let len = buffer.len;
+    let (Some(clusters), Some(masks)) = (
+        buffer.soa.clusters.get(..len),
+        buffer.soa.masks.get_mut(..len),
+    ) else {
+        return;
+    };
+    if !TRACK_UNSAFE {
         let next = clusters.get(1..).unwrap_or_default();
         let shared = clusters
             .iter()
@@ -1107,11 +1175,17 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
         && buffer
             .flags
             .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
-    buffer.for_each_group(
-        |soa, a, b| soa.cluster_at(a) == soa.cluster_at(b),
-        |buffer, start, end| {
-            let masks = buffer.soa.masks.get_mut(start..end).unwrap_or_default();
-            let mut mask = masks.iter().fold(0, |m, &i| m | i) & defined;
+    let mut start = 0usize;
+    while start < len {
+        let Some(&c0) = clusters.get(start) else {
+            break;
+        };
+        let mut end = start.wrapping_add(1);
+        while end < len && clusters.get(end).copied() == Some(c0) {
+            end = end.wrapping_add(1);
+        }
+        if let Some(group_masks) = masks.get_mut(start..end) {
+            let mut mask = group_masks.iter().fold(0, |m, &i| m | i) & defined;
             if tatweel {
                 if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
                     mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
@@ -1121,11 +1195,12 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
                 }
             }
             mask &= and_mask;
-            for m in masks {
+            for m in group_masks {
                 *m = (*m & !defined) | mask;
             }
-        },
-    );
+        }
+        start = end;
+    }
 }
 
 /// Shapes with HarfBuzz's `fallback` shaper (`_hb_fallback_shape`): the
