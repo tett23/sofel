@@ -741,6 +741,32 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         });
     }
 
+    /// Zeroes `pos` while setting horizontal advances for `glyphs`.
+    pub(crate) fn h_advances_zeroed(&mut self, glyphs: &[u32], pos: &mut [Pos]) {
+        if glyphs.len() != pos.len() {
+            pos.fill(Pos::default());
+        }
+        if self.subfont.is_some() || self.varied {
+            for (&glyph, p) in glyphs.iter().zip(pos) {
+                *p = Pos {
+                    x_advance: self.h_advance(glyph),
+                    ..Pos::default()
+                };
+            }
+            return;
+        }
+        let scale = self.scale.scale;
+        let mut pos = pos.iter_mut();
+        self.instance.advances(glyphs.iter().copied(), |advance| {
+            if let Some(p) = pos.next() {
+                *p = Pos {
+                    x_advance: scale.em_scale_x(advance.cast_signed()),
+                    ..Pos::default()
+                };
+            }
+        });
+    }
+
     /// `get_glyph_v_advance`.
     pub(crate) fn v_advance(&mut self, glyph: u32) -> i32 {
         let instance = self.instance;

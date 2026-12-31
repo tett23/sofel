@@ -19,7 +19,7 @@ use super::arabic_fallback::FallbackPlan;
 use crate::buffer::{Buffer, Mask, scratch};
 use crate::direction::Direction;
 use crate::font::ShapeFont;
-use crate::layout::map::flags;
+use crate::layout::map::{PauseFn, flags};
 use crate::plan::{NormalizationMode, Planner, ShapePlan, ShaperData, ShaperFuncs, ZeroWidthMarks};
 use crate::tables::arabic;
 use crate::unicode::mcc;
@@ -173,8 +173,11 @@ pub(crate) struct ArabicPlan {
 fn collect_features(planner: &mut Planner<'_, '_>) {
     let is_arabic = planner.props.script.is_some_and(|s| s.tag() == *b"Arab");
     let map = &mut planner.map;
+    let has_stch = map.has_gsub_feature(Tag(*b"stch"));
     map.enable_feature(Tag(*b"stch"), flags::NONE, 1);
-    map.add_gsub_pause(Some(record_stch));
+    if has_stch {
+        map.add_gsub_pause(Some(record_stch));
+    }
     map.enable_feature(Tag(*b"ccmp"), flags::MANUAL_ZWJ, 1);
     map.enable_feature(Tag(*b"locl"), flags::MANUAL_ZWJ, 1);
     map.add_gsub_pause(None);
@@ -187,10 +190,12 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
         map.add_feature(Tag(f), flags::MANUAL_ZWJ | fallback, 1);
         map.add_gsub_pause(None);
     }
-    map.add_gsub_pause(Some(deallocate_buffer_var));
     map.enable_feature(Tag(*b"rlig"), flags::MANUAL_ZWJ | flags::HAS_FALLBACK, 1);
     if is_arabic {
-        map.add_gsub_pause(Some(fallback_shape));
+        let needs_fallback = FEATURES
+            .iter()
+            .all(|&f| feature_is_syriac(f) || !map.has_feature(Tag(f)));
+        map.add_gsub_pause(needs_fallback.then_some(fallback_shape as PauseFn));
     }
     map.enable_feature(Tag(*b"calt"), flags::MANUAL_ZWJ, 1);
     if !map.has_feature(Tag(*b"rclt")) {
@@ -302,17 +307,96 @@ fn mongolian_variation_selectors(buffer: &mut Buffer) {
     }
 }
 
+/// `arabic_joining` fused with `mask_array` ORing for non-Mongolian scripts.
+fn joining_with_masks(ap: &ArabicPlan, buffer: &mut Buffer) {
+    let mut prev: Option<(usize, u8)> = None;
+    let mut state = 0u8;
+
+    if let Some(&c) = buffer
+        .context
+        .first()
+        .and_then(|c| c.get(..buffer.context_len.first().copied().unwrap_or(0)))
+        .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+    {
+        state = entry(state, context_type(c)).2;
+    }
+
+    for i in 0..buffer.len {
+        let t = joining_type(
+            buffer.soa.codepoint_at(i),
+            buffer.soa.general_category_at(i),
+        );
+        if t == jt::T {
+            continue;
+        }
+        let (prev_action, curr_action, next_state) = entry(state, t);
+        match prev {
+            Some((p, _)) if prev_action != action::NONE => {
+                if let Some(&m) = ap.mask_array.get(usize::from(prev_action))
+                    && m != 0
+                {
+                    buffer.soa.or_mask_at(p, m);
+                }
+                buffer.safe_to_insert_tatweel(p, i.wrapping_add(1));
+            }
+            None => {
+                if t >= jt::R {
+                    buffer.unsafe_to_concat_from_outbuffer(0, i.wrapping_add(1));
+                }
+            }
+            Some((p, p_act)) => {
+                if let Some(&m) = ap.mask_array.get(usize::from(p_act))
+                    && m != 0
+                {
+                    buffer.soa.or_mask_at(p, m);
+                }
+                if t >= jt::R || (2..=5).contains(&state) {
+                    buffer.unsafe_to_concat(p, i.wrapping_add(1));
+                }
+            }
+        }
+        prev = Some((i, curr_action));
+        state = next_state;
+    }
+
+    if let Some((p, p_act)) = prev {
+        let mut final_act = p_act;
+        let post = buffer.context.get(1).copied().unwrap_or_default();
+        let post_len = buffer.context_len.get(1).copied().unwrap_or(0);
+        if let Some(&c) = post
+            .get(..post_len)
+            .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+        {
+            let (prev_action, _, _) = entry(state, context_type(c));
+            let len = buffer.len;
+            if prev_action != action::NONE {
+                final_act = prev_action;
+                buffer.safe_to_insert_tatweel(p, len);
+            } else if (2..=5).contains(&state) {
+                buffer.unsafe_to_concat(p, len);
+            }
+        }
+        if let Some(&m) = ap.mask_array.get(usize::from(final_act))
+            && m != 0
+        {
+            buffer.soa.or_mask_at(p, m);
+        }
+    }
+}
+
 /// `setup_masks_arabic_plan`.
 pub(crate) fn setup_masks_plan(ap: &ArabicPlan, buffer: &mut Buffer) {
-    joining(buffer);
     if buffer.script.is_some_and(|s| s.tag() == *b"Mong") {
+        joining(buffer);
         mongolian_variation_selectors(buffer);
-    }
-    for i in 0..buffer.len {
-        let aux = usize::from(buffer.soa.shaper_aux_at(i));
-        buffer
-            .soa
-            .or_mask_at(i, ap.mask_array.get(aux).copied().unwrap_or(0));
+        for i in 0..buffer.len {
+            let aux = usize::from(buffer.soa.shaper_aux_at(i));
+            buffer
+                .soa
+                .or_mask_at(i, ap.mask_array.get(aux).copied().unwrap_or(0));
+        }
+    } else {
+        joining_with_masks(ap, buffer);
     }
 }
 
@@ -321,11 +405,6 @@ fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, 
     if let ShaperData::Arabic(ap) = &plan.data {
         setup_masks_plan(ap, buffer);
     }
-}
-
-/// `deallocate_buffer_var`: nothing to do with named fields.
-fn deallocate_buffer_var(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, _: &mut Buffer) -> bool {
-    false
 }
 
 /// `arabic_fallback_shape`.

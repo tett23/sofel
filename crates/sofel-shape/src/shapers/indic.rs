@@ -330,9 +330,13 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
     map.enable_feature(Tag(*b"locl"), flags::PER_SYLLABLE, 1);
     map.enable_feature(Tag(*b"ccmp"), flags::PER_SYLLABLE, 1);
     map.add_gsub_pause(Some(initial_reordering));
+    let req = map.gsub_required_tag();
     for (tag, f) in FEATURES.iter().take(BASIC_FEATURES) {
-        map.add_feature(Tag(*tag), *f, 1);
-        map.add_gsub_pause(None);
+        let t = Tag(*tag);
+        map.add_feature(t, *f, 1);
+        if map.has_feature(t) || req == Some(t) {
+            map.add_gsub_pause(None);
+        }
     }
     map.add_gsub_pause(Some(final_reordering));
     for (tag, f) in FEATURES.iter().skip(BASIC_FEATURES) {
@@ -498,6 +502,15 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
     }
     let font_serial = plan.layout.font_serial;
     let sig = ip.pos_sig;
+    let has_cache = buffer
+        .lazy_cache
+        .as_deref()
+        .is_some_and(|lc| lc.layout_serial() == font_serial);
+    let mut has_indic_pos = has_cache
+        && buffer
+            .lazy_cache
+            .as_deref()
+            .is_some_and(|lc| lc.indic_pos.is_some());
     // The answers for the consonants met last, by glyph.
     let mut known = [None::<(u32, u8)>; 32];
     for i in 0..buffer.len {
@@ -506,22 +519,23 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
             let p = match known.get_mut((consonant & 31) as usize) {
                 Some(Some((glyph, p))) if *glyph == consonant => *p,
                 slot => {
-                    let cached = buffer.lazy_cache.as_deref().and_then(|lc| {
-                        if lc.layout_serial() != font_serial {
-                            return None;
-                        }
-                        let table = lc.indic_pos.as_deref()?;
-                        let idx = ((consonant ^ virama) as usize) & 63;
-                        let entry = table.get(idx)?;
-                        if entry.plan_sig == sig
-                            && entry.virama == virama
-                            && entry.consonant == consonant
-                        {
-                            Some((entry.pos, entry.ops_cost))
-                        } else {
-                            None
-                        }
-                    });
+                    let cached = if has_indic_pos {
+                        buffer.lazy_cache.as_deref().and_then(|lc| {
+                            let table = lc.indic_pos.as_deref()?;
+                            let idx = ((consonant ^ virama) as usize) & 63;
+                            let entry = table.get(idx)?;
+                            if entry.plan_sig == sig
+                                && entry.virama == virama
+                                && entry.consonant == consonant
+                            {
+                                Some((entry.pos, entry.ops_cost))
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     let p = if let Some((pos, ops_cost)) = cached
                         && buffer.max_ops >= ops_cost
                     {
@@ -538,12 +552,13 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
                         );
                         let ops_cost = before_ops.saturating_sub(buffer.max_ops);
                         if buffer.successful
+                            && has_cache
                             && let Some(lc) = buffer.lazy_cache.as_deref_mut()
-                            && lc.layout_serial() == font_serial
                         {
-                            let table = lc
-                                .indic_pos
-                                .get_or_insert_with(|| Box::new([IndicPosEntry::default(); 64]));
+                            let table = lc.indic_pos.get_or_insert_with(|| {
+                                has_indic_pos = true;
+                                Box::new([IndicPosEntry::default(); 64])
+                            });
                             let idx = ((consonant ^ virama) as usize) & 63;
                             if let Some(entry) = table.get_mut(idx) {
                                 *entry = IndicPosEntry {

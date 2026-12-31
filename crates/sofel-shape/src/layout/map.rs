@@ -252,15 +252,25 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
 
     /// `has_feature`.
     pub(crate) fn has_feature(&self, tag: Tag) -> bool {
-        self.layout
-            .gsub
-            .language_find_feature(self.script_index[0], self.language_index[0], tag)
-            .is_some()
+        self.has_gsub_feature(tag)
             || self
                 .layout
                 .gpos
                 .language_find_feature(self.script_index[1], self.language_index[1], tag)
                 .is_some()
+    }
+
+    /// Whether `GSUB` has `tag` in the selected script and language.
+    pub(crate) fn has_gsub_feature(&self, tag: Tag) -> bool {
+        self.layout
+            .gsub
+            .language_find_feature(self.script_index[0], self.language_index[0], tag)
+            .is_some()
+    }
+
+    /// Tag of `GSUB`'s required feature, if any.
+    pub(crate) fn gsub_required_tag(&self) -> Option<Tag> {
+        self.table_required(GSUB).1
     }
 
     fn table_required(&self, table: usize) -> (Option<u16>, Option<Tag>) {
