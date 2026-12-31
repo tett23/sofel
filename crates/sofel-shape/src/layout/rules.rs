@@ -38,6 +38,8 @@ pub(crate) enum UnitKind {
     Whole,
     /// A whole contextual subtable. The value is 0.
     WholeContext,
+    /// A whole forward-only contextual subtable (no backtrack). The value is 0.
+    WholeForwardContext,
     /// A ligature; the value is its offset in the table. So for the others,
     /// and the number is the width of a value.
     Ligature(u8),
@@ -71,6 +73,12 @@ pub(crate) struct Unit {
     pub(crate) kind: UnitKind,
 }
 
+pub(crate) const SIDE_NEXT0: u8 = 1 << 0;
+pub(crate) const SIDE_PREV0: u8 = 1 << 1;
+pub(crate) const SIDE_NEXT1: u8 = 1 << 2;
+pub(crate) const SIDE_PREV1: u8 = 1 << 3;
+pub(crate) const SIDE_ALL: u8 = SIDE_NEXT0 | SIDE_PREV0 | SIDE_NEXT1 | SIDE_PREV1;
+
 /// The units of a lookup and a glyph.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct List {
@@ -80,6 +88,8 @@ pub(crate) struct List {
     pub(crate) contextual: bool,
     /// Whether it has more units than a word has bits.
     pub(crate) long: bool,
+    /// Bitmask of `SIDE_*` sides any unit in this list may inspect.
+    pub(crate) side_mask: u8,
 }
 
 /// The units of a list that one or two neighbours leave.
@@ -253,11 +263,59 @@ impl Rules {
             self.units.truncate(start);
             return None;
         }
-        let contextual = self
-            .units
-            .get(start..)?
-            .iter()
-            .any(|u| !matches!(u.kind, UnitKind::Single | UnitKind::Whole));
+        let mut side_mask = 0u8;
+        for u in self.units.get(start..)? {
+            side_mask |= match u.kind {
+                UnitKind::Single | UnitKind::Whole => 0,
+                UnitKind::WholeForwardContext | UnitKind::Ligature(_) | UnitKind::Rule(_) => {
+                    SIDE_NEXT0 | SIDE_NEXT1
+                }
+                UnitKind::WholeContext | UnitKind::ChainRule(_) => SIDE_ALL,
+                UnitKind::ChainRulePacked { bt, inp, la, .. } => {
+                    let mut m = 0u8;
+                    if bt >= 1 {
+                        m |= SIDE_PREV0;
+                    }
+                    if bt >= 2 {
+                        m |= SIDE_PREV1;
+                    }
+                    if inp.saturating_add(la) >= 1 {
+                        m |= SIDE_NEXT0;
+                    }
+                    if inp.saturating_add(la) >= 2 {
+                        m |= SIDE_NEXT1;
+                    }
+                    m
+                }
+                UnitKind::ChainCoverages {
+                    bt_len,
+                    in_len,
+                    la_len,
+                    ..
+                } => {
+                    let mut m = 0u8;
+                    if bt_len >= 1 {
+                        m |= SIDE_PREV0;
+                    }
+                    if bt_len >= 2 {
+                        m |= SIDE_PREV1;
+                    }
+                    if in_len.saturating_sub(1).saturating_add(la_len) >= 1 {
+                        m |= SIDE_NEXT0;
+                    }
+                    if in_len.saturating_sub(1).saturating_add(la_len) >= 2 {
+                        m |= SIDE_NEXT1;
+                    }
+                    m
+                }
+            };
+        }
+        let contextual = side_mask != 0
+            || self
+                .units
+                .get(start..)?
+                .iter()
+                .any(|u| !matches!(u.kind, UnitKind::Single | UnitKind::Whole));
         let len = self.units.len().wrapping_sub(start);
         // The position of a subtable means nothing in another lookup.
         let lookup = u32::try_from(key >> 16 & 0xFFFF).ok()?;
@@ -291,6 +349,7 @@ impl Rules {
             len: u32::try_from(len).ok()?,
             contextual,
             long: len > 64,
+            side_mask,
         };
         self.lists.put(key, list, MAX_LISTS);
         Some(list)
@@ -328,9 +387,9 @@ impl Rules {
             }
             let may = match unit.kind {
                 UnitKind::Single | UnitKind::Whole => true,
-                UnitKind::WholeContext | UnitKind::ChainCoverages { .. } => {
-                    whole(unit.subtable, side).unwrap_or(true)
-                }
+                UnitKind::WholeContext
+                | UnitKind::WholeForwardContext
+                | UnitKind::ChainCoverages { .. } => whole(unit.subtable, side).unwrap_or(true),
                 _ => {
                     let cached = matches!(&open, Some((at, _)) if *at == unit.subtable);
                     if !cached {
@@ -396,6 +455,7 @@ fn whole(subtable: u16, s: &Subtable<'_>) -> Unit {
     let (kind, value) = match s {
         Subtable::Single(glyph) => (UnitKind::Single, *glyph),
         Subtable::Other => (UnitKind::Whole, 0),
+        Subtable::Context(_) | Subtable::Ligature(_) => (UnitKind::WholeForwardContext, 0),
         _ => (UnitKind::WholeContext, 0),
     };
     Unit {

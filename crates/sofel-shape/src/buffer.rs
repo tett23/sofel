@@ -2729,9 +2729,18 @@ impl Buffer {
         true
     }
 
+    #[inline(always)]
+    fn ensure_output(&mut self) {
+        if !self.have_output {
+            self.have_output = true;
+            self.out_len = self.idx;
+        }
+    }
+
     /// `make_room_for`.
     #[must_use]
     pub(crate) fn make_room_for(&mut self, num_in: usize, num_out: usize) -> bool {
+        self.ensure_output();
         if !self.ensure(self.out_len.wrapping_add(num_out)) {
             return false;
         }
@@ -2793,6 +2802,16 @@ impl Buffer {
         self.skip_links.reset();
     }
 
+    /// `clear_output` preserving valid `skip_links` across in-order GSUB passes,
+    /// deferring `have_output` until the first substitution writes to the buffer.
+    pub(crate) fn prepare_deferred_output(&mut self) {
+        self.have_output = false;
+        self.have_positions = false;
+        self.idx = 0;
+        self.out_len = 0;
+        self.have_separate_output = false;
+    }
+
     /// `clear_output` preserving valid `skip_links` across in-order GSUB passes.
     pub(crate) fn clear_output_preserving_links(&mut self) {
         self.have_output = true;
@@ -2822,6 +2841,15 @@ impl Buffer {
     /// `sync`, resetting `skip_links` only when requested (e.g. when a lookup modified the buffer).
     #[inline]
     pub(crate) fn sync_with_links(&mut self, reset_links: bool) -> bool {
+        if !self.have_output {
+            if reset_links || !self.successful {
+                self.skip_links.reset();
+            }
+            self.idx = 0;
+            self.out_len = 0;
+            self.have_separate_output = false;
+            return self.successful;
+        }
         if !reset_links
             && self.successful
             && self.have_output
@@ -2943,6 +2971,7 @@ impl Buffer {
     /// `replace_glyph`.
     #[inline]
     pub(crate) fn replace_glyph(&mut self, glyph: u32) -> bool {
+        self.ensure_output();
         if !self.have_separate_output
             && self.out_len == self.idx
             && self.idx < self.len
@@ -3004,12 +3033,12 @@ impl Buffer {
 
     /// `move_to`: `i` is an output index.
     pub(crate) fn move_to(&mut self, i: usize) -> bool {
+        if !self.successful {
+            return false;
+        }
         if !self.have_output {
             self.idx = i;
             return true;
-        }
-        if !self.successful {
-            return false;
         }
         if self.out_len < i {
             let count = i.wrapping_sub(self.out_len);
@@ -3190,7 +3219,8 @@ impl Buffer {
             }
             if self.idx == start && self.soa.clusters.get(start).copied().unwrap_or(0) != cluster {
                 let target = self.soa.clusters.get(start).copied().unwrap_or(0);
-                let mut i = self.out_len;
+                let bt_len = self.backtrack_len();
+                let mut i = bt_len;
                 while i > 0
                     && self
                         .out_soa()
@@ -3204,7 +3234,7 @@ impl Buffer {
                     self.out_soa_mut().set_cluster_at(at, cluster, 0);
                     i = at;
                 }
-                self.charge(self.out_len.wrapping_sub(i));
+                self.charge(bt_len.wrapping_sub(i));
             }
         }
         self.charge(end.wrapping_sub(start));
@@ -3316,6 +3346,7 @@ impl Buffer {
 
     /// `delete_glyph`.
     pub(crate) fn delete_glyph(&mut self) {
+        self.ensure_output();
         let cluster = self.soa.clusters.get(self.idx).copied().unwrap_or(0);
         let survives = (self.idx.wrapping_add(1) < self.len
             && cluster

@@ -1898,10 +1898,14 @@ fn kept_glyph(
 }
 
 /// The next and the previous glyphs that the lookup does not ignore, and with
-/// `DEEP` the ones past them; `None` for one that is far, or past a default
-/// ignorable, which a rule may match or skip.
+/// `deep` the ones past them when `side_mask` asks for them; `None` for one
+/// that is far, or past a default ignorable, which a rule may match or skip.
 #[inline(always)]
-fn around<const DEEP: bool>(c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>) -> [Option<Side>; 4] {
+fn around(
+    c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    side_mask: u8,
+    deep: bool,
+) -> [Option<Side>; 4] {
     let mut sides = [None; 4];
     let b = &*c.buffer;
     let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
@@ -1909,17 +1913,32 @@ fn around<const DEEP: bool>(c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>) -> [Op
         return sides;
     };
     let props = c.lookup_props;
-    let from = b.idx.wrapping_add(1);
-    let [n0, n1] = scan_next_side::<DEEP>(c.plan, lc, props, has_di, &b.soa, from, b.len);
-    let (soa, end) = if !b.have_output {
-        (&b.soa, b.idx)
-    } else if b.have_separate_output {
-        (&b.out_soa, b.out_len)
-    } else {
-        (&b.soa, b.out_len)
-    };
-    let [p0, p1] = scan_prev_side::<DEEP>(c.plan, lc, props, has_di, soa, end);
-    sides = [n0, p0, n1, p1];
+    if side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1) != 0 {
+        let from = b.idx.wrapping_add(1);
+        let [n0, n1] = if deep && (side_mask & rules::SIDE_NEXT1 != 0) {
+            scan_next_side::<true>(c.plan, lc, props, has_di, &b.soa, from, b.len)
+        } else {
+            scan_next_side::<false>(c.plan, lc, props, has_di, &b.soa, from, b.len)
+        };
+        sides[0] = n0;
+        sides[2] = n1;
+    }
+    if side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1) != 0 {
+        let (soa, end) = if !b.have_output {
+            (&b.soa, b.idx)
+        } else if b.have_separate_output {
+            (&b.out_soa, b.out_len)
+        } else {
+            (&b.soa, b.out_len)
+        };
+        let [p0, p1] = if deep && (side_mask & rules::SIDE_PREV1 != 0) {
+            scan_prev_side::<true>(c.plan, lc, props, has_di, soa, end)
+        } else {
+            scan_prev_side::<false>(c.plan, lc, props, has_di, soa, end)
+        };
+        sides[1] = p0;
+        sides[3] = p1;
+    }
     sides
 }
 
@@ -2359,13 +2378,9 @@ fn apply_by_rules<'a>(
         return Some(false);
     }
     let mut masks = [rules::Mask::ALL; 4];
-    if list.contextual {
+    if list.side_mask != 0 {
         // The second glyphs are worth a look when there are many rules.
-        let sides = if list.len > 16 {
-            around::<true>(c)
-        } else {
-            around::<false>(c)
-        };
+        let sides = around(c, list.side_mask, list.len > 16);
         let lc = c.buffer.lazy_cache.as_deref_mut()?;
         let mut left = u64::MAX;
         for (side, mask) in sides.into_iter().zip(&mut masks) {
@@ -2445,6 +2460,7 @@ fn apply_units<'a>(
             && matches!(
                 unit.kind,
                 UnitKind::WholeContext
+                    | UnitKind::WholeForwardContext
                     | UnitKind::ChainCoverages { .. }
                     | UnitKind::Rule(_)
                     | UnitKind::ChainRule(_)
@@ -2477,15 +2493,17 @@ fn apply_one_unit<'a>(
             c.replace_glyph(unit.value);
             true
         }
-        UnitKind::Whole | UnitKind::WholeContext => apply_lazy_subtables_with_win::<false>(
-            c,
-            index,
-            subs.0,
-            subs.1,
-            glyph,
-            Some(usize::from(unit.subtable)),
-            win,
-        ),
+        UnitKind::Whole | UnitKind::WholeContext | UnitKind::WholeForwardContext => {
+            apply_lazy_subtables_with_win::<false>(
+                c,
+                index,
+                subs.0,
+                subs.1,
+                glyph,
+                Some(usize::from(unit.subtable)),
+                win,
+            )
+        }
         UnitKind::ChainCoverages {
             bt_len,
             in_len,
@@ -3884,7 +3902,7 @@ fn match_input_check_at(
         if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
             if *ligbase == LigBase::NotChecked {
                 let mut found = false;
-                let mut j = c.buffer.out_len;
+                let mut j = c.buffer.backtrack_len();
                 while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
                     if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
                         j = j.wrapping_sub(1);
@@ -7136,7 +7154,7 @@ impl<'a> TrieSearchMemo<'a> {
                 if !self.ligbase_checked {
                     self.ligbase_checked = true;
                     let mut found = false;
-                    let mut j = c.buffer.out_len;
+                    let mut j = c.buffer.backtrack_len();
                     while j > 0
                         && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == self.first_lig_id
                     {
@@ -8272,7 +8290,7 @@ fn match_input_u16<'a>(
                 if !ligbase_checked {
                     ligbase_checked = true;
                     let mut found = false;
-                    let mut j = c.buffer.out_len;
+                    let mut j = c.buffer.backtrack_len();
                     while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
                         if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
                             j = j.wrapping_sub(1);
@@ -8795,6 +8813,10 @@ fn advance_to_next_match(
             }
             j = j.wrapping_add(1);
         }
+        if !c.buffer.have_output {
+            c.buffer.idx = j;
+            return j < len;
+        }
         if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
             return false;
         }
@@ -8826,6 +8848,10 @@ fn advance_to_next_match(
             }
             j = j.wrapping_add(1);
         }
+    }
+    if !c.buffer.have_output {
+        c.buffer.idx = j;
+        return j < len;
     }
     if j > c.buffer.idx && !c.buffer.next_glyphs(j.wrapping_sub(c.buffer.idx)) {
         return false;
@@ -9313,9 +9339,10 @@ fn apply_string<const TRACK_UNSAFE: bool>(
     if !reverse {
         let in_place = c.table == GPOS;
         if !in_place {
-            c.buffer.clear_output_preserving_links();
+            c.buffer.prepare_deferred_output();
+        } else {
+            c.buffer.idx = 0;
         }
-        c.buffer.idx = 0;
         let ret = apply_forward::<TRACK_UNSAFE>(c, index, digest, lazy_subs);
         if !in_place {
             c.buffer.sync_with_links(ret);

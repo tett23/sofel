@@ -579,6 +579,31 @@ fn initial_reordering_consonant_syllable(
     start: usize,
     end: usize,
 ) {
+    if end <= start {
+        return;
+    }
+    if end.wrapping_sub(start) == 1 && buffer.soa.shaper_category_at(start) != cat::REPHA {
+        if is_consonant(&buffer.soa, start) {
+            buffer.soa.set_shaper_position_at(start, pos::BASE_C);
+            return;
+        }
+        let c = buffer.soa.shaper_category_at(start);
+        if flag(c) & (JOINER_FLAGS | flag(cat::N) | flag(cat::RS) | flag(cat::CM) | flag(cat::H))
+            != 0
+        {
+            buffer.soa.set_shaper_position_at(start, pos::START);
+        } else {
+            let p = buffer.soa.shaper_position_at(start).min(pos::PRE_C);
+            buffer.soa.set_shaper_position_at(start, p);
+        }
+        let mut pre = ip.mask(HALF);
+        if !ip.is_old_spec && ip.config.blwf_mode == BlwfMode::PreAndPost {
+            pre |= ip.mask(BLWF);
+        }
+        buffer.soa.or_mask_at(start, pre);
+        return;
+    }
+
     let layout = &plan.layout;
     let category = |b: &Buffer, i: usize| b.soa.shaper_category_at(i);
 
@@ -762,19 +787,29 @@ fn initial_reordering_consonant_syllable(
     }
 
     {
-        // Use `syllable` for the sort accounting for a while.
-        let syllable = buffer.soa.syllable_at(start);
-        for (rel, slot) in buffer
+        let sorted = buffer
             .soa
-            .syllables
-            .get_mut(start..end)
-            .unwrap_or_default()
-            .iter_mut()
-            .enumerate()
-        {
-            *slot = u8::try_from(rel & 0xFF).unwrap_or(0);
-        }
-        buffer.soa.sort_by_shaper_position(start, end);
+            .cold
+            .get(start..end)
+            .is_some_and(|colds| colds.iter().is_sorted_by_key(|c| c.shaper_position));
+        // Use `syllable` for the sort accounting for a while when sorting.
+        let syllable = if !sorted {
+            let syllable = buffer.soa.syllable_at(start);
+            for (rel, slot) in buffer
+                .soa
+                .syllables
+                .get_mut(start..end)
+                .unwrap_or_default()
+                .iter_mut()
+                .enumerate()
+            {
+                *slot = u8::try_from(rel & 0xFF).unwrap_or(0);
+            }
+            buffer.soa.sort_by_shaper_position(start, end);
+            syllable
+        } else {
+            0
+        };
 
         // Find the base again; also flip the left matra sequence.
         let mut first_left_matra = end;
@@ -816,7 +851,7 @@ fn initial_reordering_consonant_syllable(
         // after it with the old specifications.
         if ip.is_old_spec || end.wrapping_sub(start) > 127 {
             buffer.merge_clusters(base, end);
-        } else {
+        } else if !sorted {
             for i in base..end {
                 let syl = buffer.soa.syllable_at(i);
                 if syl == 255 {
@@ -838,8 +873,10 @@ fn initial_reordering_consonant_syllable(
             }
         }
 
-        for slot in buffer.soa.syllables.get_mut(start..end).unwrap_or_default() {
-            *slot = syllable;
+        if !sorted {
+            for slot in buffer.soa.syllables.get_mut(start..end).unwrap_or_default() {
+                *slot = syllable;
+            }
         }
     }
 
