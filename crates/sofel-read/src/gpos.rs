@@ -18,7 +18,7 @@
 use crate::be;
 use crate::device::Device;
 use crate::item_variation::ItemVariationStore;
-use crate::layout::context::{class_def_at_opt, coverage_at, coverage_at_opt};
+use crate::layout::context::{class_def_at, coverage_at};
 use crate::layout::walk::{Layout, Walker, layout};
 use crate::layout::{
     ChainedSequenceContext, ClassDef, Coverage, Lookup, SequenceContext, counted, follow,
@@ -732,9 +732,6 @@ impl<'a> LigatureArray<'a> {
     pub fn is_empty(&self) -> bool {
         self.offsets.is_empty()
     }
-    pub(crate) fn has_data(&self) -> bool {
-        !self.data.is_empty()
-    }
     /// The LigatureAttach matrix of ligature `i` (a row per component);
     /// [`ReadError::OutOfBounds`] for an index past the offsets.
     pub fn get(&self, i: usize) -> Result<Option<AnchorMatrix<'a>>, ReadError> {
@@ -760,17 +757,6 @@ fn widths(format: u16, narrow: u16, wide: u16) -> Option<(usize, usize)> {
 /// Reads the subtable at the start of `data` as lookup type `ty` (not an
 /// extension).
 pub fn parse(ty: u16, data: &[u8]) -> Result<PosSubtable<'_>, ReadError> {
-    parse_with::<true>(ty, data)
-}
-
-pub(crate) fn parse_for_sanitize(ty: u16, data: &[u8]) -> Result<PosSubtable<'_>, ReadError> {
-    parse_with::<false>(ty, data)
-}
-
-fn parse_with<const READ_CHILDREN: bool>(
-    ty: u16,
-    data: &[u8],
-) -> Result<PosSubtable<'_>, ReadError> {
     let format = be::u16_at(data, 0).ok_or(ReadError::truncated(2, data.len()))?;
     let unknown = ReadError::UnknownFormat(format);
     let vf = |at| ValueFormat(be::u16_at(data, at).unwrap_or(0));
@@ -782,14 +768,7 @@ fn parse_with<const READ_CHILDREN: bool>(
                 let f = vf(cw.saturating_add(2));
                 let at = cw.saturating_add(4);
                 need(data, at.saturating_add(f.size()))?;
-                let value = if READ_CHILDREN {
-                    ValueRecord::read(be::tail_at(data, at).unwrap_or(&[]), data, f)
-                } else {
-                    ValueRecord {
-                        format: f,
-                        ..ValueRecord::default()
-                    }
-                };
+                let value = ValueRecord::read(be::tail_at(data, at).unwrap_or(&[]), data, f);
                 Ok(PosSubtable::Single {
                     coverage: coverage_at(data, 2, cw),
                     value,
@@ -805,7 +784,7 @@ fn parse_with<const READ_CHILDREN: bool>(
                 let f = vf(cw.saturating_add(2));
                 let (count, values) = counted(data, cw.saturating_add(4), nw, f.size())?;
                 Ok(PosSubtable::SingleArray {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     values: ValueRecords {
                         base: data,
                         values,
@@ -827,7 +806,7 @@ fn parse_with<const READ_CHILDREN: bool>(
                 let (f1, f2) = (vf(cw.saturating_add(2)), vf(cw.saturating_add(4)));
                 let (_, offsets) = counted(data, cw.saturating_add(6), w, w)?;
                 Ok(PosSubtable::PairGlyphs {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     format1: f1,
                     format2: f2,
                     pair_sets: PairSets {
@@ -853,15 +832,11 @@ fn parse_with<const READ_CHILDREN: bool>(
                 let values = be::slice_at(data, at, len)
                     .ok_or(ReadError::truncated(at.saturating_add(len), data.len()))?;
                 Ok(PosSubtable::PairClasses {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     format1: f1,
                     format2: f2,
-                    class_def1: class_def_at_opt::<READ_CHILDREN>(data, cw.saturating_add(6), cw),
-                    class_def2: class_def_at_opt::<READ_CHILDREN>(
-                        data,
-                        cw.saturating_mul(2).saturating_add(6),
-                        cw,
-                    ),
+                    class_def1: class_def_at(data, cw.saturating_add(6), cw),
+                    class_def2: class_def_at(data, cw.saturating_mul(2).saturating_add(6), cw),
                     class1_count: c1,
                     class2_count: c2,
                     values: PairClassValues {
@@ -881,7 +856,7 @@ fn parse_with<const READ_CHILDREN: bool>(
             need(data, cw.saturating_add(2))?;
             let (_, records) = counted(data, cw.saturating_add(2), w, w.saturating_mul(2))?;
             Ok(PosSubtable::Cursive {
-                coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                coverage: coverage_at(data, 2, cw),
                 entry_exits: EntryExits {
                     base: data,
                     records,
@@ -901,31 +876,23 @@ fn parse_with<const READ_CHILDREN: bool>(
             let classes = be::u16_at(data, class_at).unwrap_or(0);
             let marks_at = class_at.saturating_add(2);
             let second_at = marks_at.saturating_add(cw);
-            let marks = if READ_CHILDREN {
+            let marks = or_empty(
+                data,
+                marks_at,
+                cw,
+                |d| MarkArray::new(d, w),
+                MarkArray::empty(),
+            );
+            let c1 = coverage_at(data, 2, cw);
+            let c2 = coverage_at(data, cw.saturating_add(2), cw);
+            let anchor_matrix = |cols| {
                 or_empty(
                     data,
-                    marks_at,
+                    second_at,
                     cw,
-                    |d| MarkArray::new(d, w),
-                    MarkArray::empty(),
+                    |d| AnchorMatrix::new(d, classes, cols, w),
+                    AnchorMatrix::empty(),
                 )
-            } else {
-                MarkArray::empty()
-            };
-            let c1 = coverage_at_opt::<READ_CHILDREN>(data, 2, cw);
-            let c2 = coverage_at_opt::<READ_CHILDREN>(data, cw.saturating_add(2), cw);
-            let anchor_matrix = |cols| {
-                if READ_CHILDREN {
-                    or_empty(
-                        data,
-                        second_at,
-                        cw,
-                        |d| AnchorMatrix::new(d, classes, cols, w),
-                        AnchorMatrix::empty(),
-                    )
-                } else {
-                    AnchorMatrix::empty()
-                }
             };
             Ok(match ty {
                 MARK_BASE => PosSubtable::MarkBase {
@@ -957,20 +924,8 @@ fn parse_with<const READ_CHILDREN: bool>(
                 },
             })
         }
-        CONTEXT => {
-            if READ_CHILDREN {
-                SequenceContext::new(data).map(PosSubtable::Context)
-            } else {
-                SequenceContext::parse_for_sanitize(data).map(PosSubtable::Context)
-            }
-        }
-        CHAIN_CONTEXT => {
-            if READ_CHILDREN {
-                ChainedSequenceContext::new(data).map(PosSubtable::ChainContext)
-            } else {
-                ChainedSequenceContext::parse_for_sanitize(data).map(PosSubtable::ChainContext)
-            }
-        }
+        CONTEXT => SequenceContext::new(data).map(PosSubtable::Context),
+        CHAIN_CONTEXT => ChainedSequenceContext::new(data).map(PosSubtable::ChainContext),
         _ => Err(ReadError::InvalidValue),
     }
 }

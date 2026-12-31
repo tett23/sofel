@@ -555,7 +555,32 @@ pub(crate) struct LookupAccel<S, I = ()> {
 
 /// Adds the glyphs of a coverage to a digest (`collect_coverage`).
 pub(crate) fn add_coverage(d: &mut Digest, c: &Coverage<'_>) {
-    d.add_ranges(c.ranges().map(|(first, last)| (first.0, last.0)));
+    if d.is_full() {
+        return;
+    }
+    match c.format() {
+        1 => {
+            for &[a, b] in c.records_bytes().as_chunks::<2>().0 {
+                d.add(u32::from(u16::from_be_bytes([a, b])));
+                if d.is_full() {
+                    break;
+                }
+            }
+        }
+        2 => {
+            for &[a, b, e, f, ..] in c.records_bytes().as_chunks::<6>().0 {
+                let first = u16::from_be_bytes([a, b]);
+                let last = u16::from_be_bytes([e, f]);
+                if first <= last {
+                    d.add_range(u32::from(first), u32::from(last));
+                    if d.is_full() {
+                        break;
+                    }
+                }
+            }
+        }
+        _ => d.add_ranges(c.ranges().map(|(first, last)| (first.0, last.0))),
+    }
 }
 
 fn add_class_def_nonzero(d: &mut Digest, class_def: &ClassDef<'_>, max_class: Option<u32>) {
@@ -564,7 +589,7 @@ fn add_class_def_nonzero(d: &mut Digest, class_def: &ClassDef<'_>, max_class: Op
         1 | 3 => {
             let start = class_def.start_glyph().0;
             for i in 0..class_def.num_records() {
-                if *d == Digest::full() {
+                if d.is_full() {
                     break;
                 }
                 if class_def.class_value(i).is_some_and(keep)
@@ -576,7 +601,7 @@ fn add_class_def_nonzero(d: &mut Digest, class_def: &ClassDef<'_>, max_class: Op
         }
         2 | 4 => {
             for i in 0..class_def.num_records() {
-                if *d == Digest::full() {
+                if d.is_full() {
                     break;
                 }
                 if let Some((first, last, class)) = class_def.range(i)
@@ -1962,6 +1987,75 @@ mod adr0256_tests {
                 assert_eq!(run(&lazy), run(&eager), "text={text:?} flags={flags:?}");
             }
         }
+    }
+
+    #[test]
+    fn adr0426_i2_add_coverage_matches_ranges_and_short_circuits_full() {
+        use crate::digest::Digest;
+        use sofel_font::read::layout::Coverage;
+
+        let fmt1_bytes: Vec<u8> = [1u16, 3, 1, 17, 65]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let cov1 = Coverage::new(&fmt1_bytes).unwrap();
+        let mut d1 = Digest::default();
+        super::add_coverage(&mut d1, &cov1);
+        let mut expected1 = Digest::default();
+        expected1.add_ranges(cov1.ranges().map(|(a, b)| (a.0, b.0)));
+        assert_eq!(d1, expected1);
+
+        // Format 2 with inverted range (100 > 50) followed by valid range (10..=20)
+        let fmt2_bytes: Vec<u8> = [2u16, 2, 100, 50, 0, 10, 20, 1]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let cov2 = Coverage::new(&fmt2_bytes).unwrap();
+        let mut d2 = Digest::default();
+        super::add_coverage(&mut d2, &cov2);
+        let mut expected2 = Digest::default();
+        expected2.add_ranges(cov2.ranges().map(|(a, b)| (a.0, b.0)));
+        assert_eq!(d2, expected2);
+
+        // Saturation to Digest::full()
+        let sat_bytes: Vec<u8> = [2u16, 2, 0, 4096, 0, 5000, 5001, 4097]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let cov_sat = Coverage::new(&sat_bytes).unwrap();
+        let mut d_sat = Digest::default();
+        super::add_coverage(&mut d_sat, &cov_sat);
+        assert!(d_sat.is_full());
+        assert_eq!(d_sat, Digest::full());
+
+        // Already-full digest short-circuits without touching d_sat
+        super::add_coverage(&mut d_sat, &cov1);
+        assert!(d_sat.is_full());
+
+        // Format 3 (24-bit glyph array) and Format 4 (24-bit range array)
+        let mut fmt3 = vec![0, 3, 0, 0, 2];
+        for g in [1u32, 70_000] {
+            fmt3.extend_from_slice(&g.to_be_bytes()[1..]);
+        }
+        let cov3 = Coverage::new(&fmt3).unwrap();
+        let mut d3 = Digest::default();
+        super::add_coverage(&mut d3, &cov3);
+        let mut expected3 = Digest::default();
+        expected3.add_ranges(cov3.ranges().map(|(a, b)| (a.0, b.0)));
+        assert_eq!(d3, expected3);
+
+        let mut fmt4 = vec![0, 4, 0, 0, 2];
+        for (a, b, s) in [(10u32, 20u32, 0u32), (70_000, 70_005, 11)] {
+            fmt4.extend_from_slice(&a.to_be_bytes()[1..]);
+            fmt4.extend_from_slice(&b.to_be_bytes()[1..]);
+            fmt4.extend_from_slice(&s.to_be_bytes()[1..]);
+        }
+        let cov4 = Coverage::new(&fmt4).unwrap();
+        let mut d4 = Digest::default();
+        super::add_coverage(&mut d4, &cov4);
+        let mut expected4 = Digest::default();
+        expected4.add_ranges(cov4.ranges().map(|(a, b)| (a.0, b.0)));
+        assert_eq!(d4, expected4);
     }
 }
 
