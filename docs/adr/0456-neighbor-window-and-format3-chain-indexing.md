@@ -1,6 +1,6 @@
 # ADR 0456: 共有近傍ウィンドウと `ChainedSequenceContext::Coverages`（Format 3）索引化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
