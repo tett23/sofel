@@ -1,6 +1,6 @@
 # ADR 0462: `cid` 昇順ベンチマークでの `CharsetCursor` 利用と二分探索項目の併記
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
