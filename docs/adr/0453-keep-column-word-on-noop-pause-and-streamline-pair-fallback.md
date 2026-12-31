@@ -1,6 +1,6 @@
 # ADR 0453: 無変更 pause 時の列キャッシュ維持と PairPos フォールバック経路の整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
