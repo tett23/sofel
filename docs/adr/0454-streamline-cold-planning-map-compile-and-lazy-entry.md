@@ -1,6 +1,6 @@
 # ADR 0454: 初回シェーピングの計画構築、マップ統合、遅延エントリ生成、および短尺冷経路の整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
