@@ -1,6 +1,6 @@
 # ADR 0442: 自動ヒンティング完成スロットの差分圧縮と 8-way 化で 4 MiB 予算内に CJK コーパスを収容する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
