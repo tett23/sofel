@@ -1044,16 +1044,17 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     // hb_ot_position_default
     let horizontal = buffer.direction.is_horizontal();
     let len = buffer.len;
+    font.ensure_advance_cache(len, buffer.shape_count);
     if horizontal {
-        font.ensure_advance_cache(len, buffer.shape_count);
         font.h_advances(
             buffer.soa.codepoints.get(..len).unwrap_or_default(),
             buffer.pos.range_mut(0, len),
         );
     } else {
-        for i in 0..len {
-            buffer.pos[i].y_advance = font.v_advance(buffer.soa.codepoint_at(i));
-        }
+        font.v_advances(
+            buffer.soa.codepoints.get(..len).unwrap_or_default(),
+            buffer.pos.range_mut(0, len),
+        );
     }
     let has_h_origin = font.has_h_origin();
     if !horizontal || (HAS_SUBFONT && has_h_origin) || (!HAS_SUBFONT && has_h_origin) {
@@ -1263,9 +1264,7 @@ fn fallback_with_font(
     buf.clear_positions();
     let direction = buf.direction;
     let len = buf.len;
-    if direction.is_horizontal() {
-        sf.ensure_advance_cache(len, buf.shape_count);
-    }
+    sf.ensure_advance_cache(len, buf.shape_count);
     for i in 0..len {
         let cp = buf.soa.codepoint_at(i);
         let p = &mut buf.pos[i];

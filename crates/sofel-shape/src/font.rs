@@ -721,9 +721,12 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     pub(crate) fn v_advance(&mut self, glyph: u32) -> i32 {
         let instance = self.instance;
         let has_vertical_metrics = self.font.has_vertical_metrics();
+        let varied = self.varied;
         let advance_cache = &mut self.advance_cache;
         let mut base = |scale: Scale, glyph: u32| {
-            if let Some(c) = advance_cache.as_deref_mut() {
+            if !varied {
+                instance.scaled_v_advance(&scale.scale, GlyphId(glyph))
+            } else if let Some(c) = advance_cache.as_deref_mut() {
                 instance.scaled_v_advance_with_scratch(&scale.scale, GlyphId(glyph), &mut c.scratch)
             } else {
                 let mut tmp = GlyphScratch::default();
@@ -746,16 +749,43 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         subfont.synthetic_v_advance(advance)
     }
 
+    /// Sets the vertical advances of `pos` to those of `glyphs`.
+    pub(crate) fn v_advances(&mut self, glyphs: &[u32], pos: &mut [Pos]) {
+        if self.subfont.is_some() || self.varied {
+            for (&glyph, p) in glyphs.iter().zip(pos) {
+                p.y_advance = self.v_advance(glyph);
+            }
+            return;
+        }
+        let scale = self.scale.scale;
+        if !self.font.has_vertical_metrics() {
+            let extents = self.instance.scaled_h_extents(&scale);
+            let adv = extents.descender.wrapping_sub(extents.ascender);
+            for p in pos {
+                p.y_advance = adv;
+            }
+            return;
+        }
+        for (&glyph, p) in glyphs.iter().zip(pos) {
+            p.y_advance = self.instance.scaled_v_advance(&scale, GlyphId(glyph));
+        }
+    }
+
     pub(crate) fn has_h_origin(&self) -> bool {
         core::iter::successors(self.subfont, |font| font.parent).any(|font| font.h_origin.is_some())
     }
 
-    fn lookup_origin(&mut self, glyph: u32, horizontal: bool) -> Option<(i32, i32)> {
+    fn lookup_origin(
+        &mut self,
+        glyph: u32,
+        horizontal: bool,
+        tmp_scratch: &mut Option<GlyphScratch>,
+    ) -> Option<(i32, i32)> {
         if horizontal {
             self.subfont
                 .map_or(Some((0, 0)), |font| font.horizontal_origin(glyph))
         } else {
-            self.lookup_v_origin(glyph)
+            self.lookup_v_origin(glyph, tmp_scratch)
         }
     }
 
@@ -767,10 +797,11 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         horizontal: bool,
         output: &mut [(i32, i32)],
     ) {
+        let mut tmp_scratch = None;
         let mut lookup = |direction| {
             let mut found = true;
             for (glyph, origin) in glyphs.clone().zip(output.iter_mut()) {
-                if let Some(value) = self.lookup_origin(glyph, direction) {
+                if let Some(value) = self.lookup_origin(glyph, direction, &mut tmp_scratch) {
                     *origin = value;
                 } else {
                     found = false;
@@ -808,14 +839,17 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         }
     }
 
-    fn lookup_v_origin(&mut self, glyph: u32) -> Option<(i32, i32)> {
+    fn lookup_v_origin(
+        &mut self,
+        glyph: u32,
+        tmp_scratch: &mut Option<GlyphScratch>,
+    ) -> Option<(i32, i32)> {
         let instance = self.instance;
         let font = self.font;
         let shape_scale = self.scale;
         let extents = self.extents;
         let varied = self.varied;
         let advance_cache = &mut self.advance_cache;
-        let mut tmp_scratch = None;
         let mut base = |owner: Option<&SubFont>, glyph: u32| {
             let scale = owner.map_or(shape_scale, SubFont::scale);
             let get_ext = |g: GlyphId| {
@@ -825,7 +859,9 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 };
                 raw.map(|e| scale.scale.scale_glyph_extents(e))
             };
-            let (mut x, mut y) = if let Some(c) = advance_cache.as_deref_mut() {
+            let (mut x, mut y) = if !varied {
+                instance.scaled_v_origin(&scale.scale, GlyphId(glyph), get_ext)
+            } else if let Some(c) = advance_cache.as_deref_mut() {
                 instance.scaled_v_origin_with_scratch(
                     &scale.scale,
                     GlyphId(glyph),

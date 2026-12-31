@@ -180,9 +180,13 @@ fn apply_sequence(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     seq: Option<GlyphArray<'_>>,
 ) -> bool {
-    let count = seq.map_or(0, |s| s.len());
+    let Some(seq) = seq else {
+        c.buffer.delete_glyph();
+        return true;
+    };
+    let count = seq.len();
     if count == 1 {
-        let g = seq.and_then(|s| s.get(0)).unwrap_or(0);
+        let g = seq.get(0).unwrap_or(0);
         c.replace_glyph(g);
         return true;
     }
@@ -197,13 +201,24 @@ fn apply_sequence(
         0
     };
     let lig_id = c.buffer.soa.lig_id_at(idx);
-    for i in 0..count {
-        if lig_id == 0 {
-            let comp = u8::try_from(i & 0x0F).unwrap_or(0);
-            c.buffer.soa.set_lig_props_for_component_at(idx, comp);
+    if seq.width() == 2 {
+        let (chunks, _) = seq.data().as_chunks::<2>();
+        for (i, &bytes) in chunks.iter().enumerate() {
+            if lig_id == 0 {
+                let comp = u8::try_from(i & 0x0F).unwrap_or(0);
+                c.buffer.soa.set_lig_props_for_component_at(idx, comp);
+            }
+            c.output_glyph_for_component(u32::from(u16::from_be_bytes(bytes)), klass);
         }
-        let g = seq.and_then(|s| s.get(i)).unwrap_or(0);
-        c.output_glyph_for_component(g, klass);
+    } else {
+        for i in 0..count {
+            if lig_id == 0 {
+                let comp = u8::try_from(i & 0x0F).unwrap_or(0);
+                c.buffer.soa.set_lig_props_for_component_at(idx, comp);
+            }
+            let g = seq.get(i).unwrap_or(0);
+            c.output_glyph_for_component(g, klass);
+        }
     }
     c.buffer.skip_glyph();
     true
