@@ -1,6 +1,6 @@
 # ADR 0447: 適用経路分岐、スキップ反復子、および冷間カバレッジ探索の軽量化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
