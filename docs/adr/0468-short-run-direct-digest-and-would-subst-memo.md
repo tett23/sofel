@@ -1,6 +1,6 @@
 # ADR 0468: 温状態短文字列の直接ダイジェスト適用と would_substitute メモ化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
