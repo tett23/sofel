@@ -2803,3 +2803,184 @@ fn adr0436_i1_plain_program_operands_subrs_and_stack_limits() {
     assert!(!f2.implicit_end);
     assert_eq!(l2.0.len(), 2);
 }
+
+#[test]
+fn adr0444_i1_unified_decode_axis_lines_and_objects_window() {
+    use sofel_read::cff::plain;
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct AxisLog<V> {
+        events: Vec<(u8, [V; 6])>,
+        h_calls: usize,
+        v_calls: usize,
+    }
+    impl<V: Copy + Default> plain::Sink<V> for AxisLog<V> {
+        fn move_to(&mut self, x: V, y: V) {
+            let z = V::default();
+            self.events.push((0, [x, y, z, z, z, z]));
+        }
+        fn line_to(&mut self, x: V, y: V) {
+            let z = V::default();
+            self.events.push((1, [x, y, z, z, z, z]));
+        }
+        fn curve_to(&mut self, pts: [V; 6]) {
+            self.events.push((2, pts));
+        }
+        fn h_line_to(&mut self, x: V, y: V) {
+            self.h_calls += 1;
+            self.line_to(x, y);
+        }
+        fn v_line_to(&mut self, x: V, y: V) {
+            self.v_calls += 1;
+            self.line_to(x, y);
+        }
+    }
+
+    fn prog<W: Copy>(bytes: &[u8]) -> plain::Program<'_, 'static, W> {
+        plain::Program {
+            charstring: bytes,
+            global_subrs: plain::Objects::EMPTY,
+            local_subrs: plain::Objects::EMPTY,
+            cff2: false,
+            implicit_end: true,
+            max_stack: 48,
+            max_calls: 16,
+            max_bytes: 100_000,
+            vsindex: 0,
+            blend: &(),
+        }
+    }
+
+    // Interleaved 1-byte (-107..=107), 2-byte (+108..=+1131, -1131..=-108), 3-byte (28),
+    // and 5-byte (255) operands across hlineto (1, 5 args), vlineto (2 args), rrcurveto,
+    // vhcurveto, and hvcurveto.
+    let cs = charstring(&[
+        Cs::I(-107),
+        Cs::I(108),
+        Cs::Op(21), // rmoveto
+        Cs::I(1131),
+        Cs::Op(6), // hlineto (1 arg -> h_line_to)
+        Cs::I(-1131),
+        Cs::I(107),
+        Cs::Op(7), // vlineto (2 args -> v_line_to, h_line_to)
+        Cs::I(1),
+        Cs::I(-2),
+        Cs::I(300),
+        Cs::I(-400),
+        Cs::I(5),
+        Cs::Op(6), // hlineto (5 args -> h, v, h, v, h)
+        Cs::I(-32768),
+        Cs::I(32767),
+        Cs::F(0x0001_8000),
+        Cs::I(-108),
+        Cs::I(200),
+        Cs::I(-200),
+        Cs::Op(8), // rrcurveto
+        Cs::I(10),
+        Cs::I(20),
+        Cs::I(30),
+        Cs::I(40),
+        Cs::I(50),
+        Cs::I(60),
+        Cs::I(110),
+        Cs::I(-110),
+        Cs::Op(24), // rcurveline
+        Cs::I(10),
+        Cs::I(20),
+        Cs::I(30),
+        Cs::I(40),
+        Cs::I(5),
+        Cs::Op(30), // vhcurveto (5 args)
+        Cs::I(15),
+        Cs::I(25),
+        Cs::I(35),
+        Cs::I(45),
+        Cs::I(-5),
+        Cs::Op(31), // hvcurveto (5 args)
+        Cs::Op(14),
+    ]);
+
+    let mut s32 = [0i32; plain::STACK];
+    let mut s64 = [0i64; plain::STACK];
+    let mut sf64 = [0.0f64; plain::STACK];
+    let mut l32 = AxisLog::default();
+    let mut l64 = AxisLog::default();
+    let mut lf64 = AxisLog::default();
+    assert!(prog::<i32>(&cs).run(&mut s32, &mut l32).is_some());
+    assert!(prog::<f32>(&cs).run(&mut s64, &mut l64).is_some());
+    assert!(prog::<f32>(&cs).run(&mut sf64, &mut lf64).is_some());
+    assert_eq!(l32.h_calls, 5);
+    assert_eq!(l32.v_calls, 3);
+    assert_eq!(l32.events.len(), l64.events.len());
+    assert_eq!(l32.events.len(), lf64.events.len());
+    for i in 0..l32.events.len() {
+        assert_eq!(l32.events[i].0, l64.events[i].0);
+        assert_eq!(l32.events[i].0, lf64.events[i].0);
+        for j in 0..6 {
+            assert_eq!(i64::from(l32.events[i].1[j]), l64.events[i].1[j]);
+            assert_eq!(l32.events[i].1[j] as f64, lf64.events[i].1[j]);
+        }
+    }
+
+    // Trailing 1-byte operand at EOF (`implicit_end = true` vs `false`) and truncated 2-byte
+    // operand at EOF (bytes 247..=254 with no following low byte).
+    let trailing_1b = charstring(&[Cs::I(42)]);
+    let mut p_imp = prog::<i32>(&trailing_1b);
+    p_imp.implicit_end = true;
+    let res_imp = p_imp.run(&mut s32, &mut AxisLog::default()).unwrap();
+    assert_eq!(res_imp.width, Some(42 << 16));
+    assert!(res_imp.implicit_end);
+
+    let mut p_no_imp = prog::<i32>(&trailing_1b);
+    p_no_imp.implicit_end = false;
+    assert!(p_no_imp.run(&mut s32, &mut AxisLog::default()).is_none());
+
+    for b in 247u8..=254 {
+        let trunc_2b = [b];
+        assert!(
+            prog::<i32>(&trunc_2b)
+                .run(&mut s32, &mut AxisLog::default())
+                .is_none()
+        );
+        assert!(
+            prog::<f32>(&trunc_2b)
+                .run(&mut s64, &mut AxisLog::default())
+                .is_none()
+        );
+    }
+
+    // `Objects::get` & subroutine calls across all `off_size` values 1..=4.
+    let subrs = vec![
+        charstring(&[Cs::I(150), Cs::Op(6), Cs::Op(11)]),
+        charstring(&[Cs::I(-150), Cs::Op(7), Cs::Op(11)]),
+    ];
+    let bias = 107i32;
+    for off_size in 1u8..=4 {
+        let idx_bytes = cff_index(&subrs, off_size, false);
+        let objs = Index::new(&idx_bytes, Version::Cff)
+            .unwrap()
+            .objects()
+            .unwrap();
+        assert_eq!(objs.get(0), Some(subrs[0].as_slice()));
+        assert_eq!(objs.get(1), Some(subrs[1].as_slice()));
+        assert_eq!(objs.get(2), None);
+
+        let call_cs = charstring(&[
+            Cs::I(0),
+            Cs::I(0),
+            Cs::Op(21),
+            Cs::I(-bias),
+            Cs::Op(10),
+            Cs::I(1 - bias),
+            Cs::Op(29),
+            Cs::Op(14),
+        ]);
+        let mut p_sub = prog(&call_cs);
+        p_sub.local_subrs = objs;
+        p_sub.global_subrs = objs;
+        let mut log = AxisLog::default();
+        assert!(p_sub.run(&mut s32, &mut log).is_some());
+        assert_eq!(log.h_calls, 1);
+        assert_eq!(log.v_calls, 1);
+    }
+}

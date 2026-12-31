@@ -1300,3 +1300,102 @@ fn adr0436_i1_i2_plain_path_and_program_matches_bare_cff() {
         }
     }
 }
+
+#[test]
+fn adr0444_i1_i2_fused_replay_axis_lines_and_matrix_parity() {
+    // Tests fused transform + cbox + replay, axis-specific h_line_to / v_line_to,
+    // zero-length device suppression on single axis, contour Close parity,
+    // identity vs non-identity FontMatrix + offset, and Fixed(i32::MAX) scale.
+    let glyph_cases = vec![
+        charstring(&[Op(14)]),
+        // Mixed 1/2/5-byte operands with hlineto (1 arg, zero-length step) and vlineto (3 args).
+        charstring(&[
+            I(10),
+            I(20),
+            Op(21),
+            F(0x0000_0001), // sub-unit delta that rounds to zero device move
+            Op(6),          // hlineto (suppressed)
+            I(250),
+            I(-120),
+            I(-250),
+            Op(7), // vlineto (3 args: v, h, v)
+            Op(14),
+        ]),
+        // Curves + contour Close parity.
+        charstring(&[
+            I(0),
+            I(0),
+            Op(21),
+            I(200),
+            I(100),
+            I(300),
+            I(-50),
+            I(-100),
+            I(-50),
+            Op(8),
+            I(150),
+            I(25),
+            I(-150),
+            I(25),
+            Op(31),
+            Op(14),
+        ]),
+    ];
+
+    // Case A: identity FontMatrix (0.001 0 0 0.001 0 0).
+    let id_table = cff1(&Cff1Spec::new(glyph_cases.clone()));
+    // Case B: non-identity FontMatrix + non-zero translation.
+    let mut non_id_spec = Cff1Spec::new(glyph_cases);
+    let mut top = Vec::new();
+    for s in ["0.002", "0.0005", "-0.0002", "0.0015", "10", "-5"] {
+        top.extend(d_real(s));
+    }
+    top.extend(d_op(op::FONT_MATRIX));
+    non_id_spec.top = top;
+    let non_id_table = cff1(&non_id_spec);
+
+    for (label, table) in [("identity", id_table), ("non_identity", non_id_table)] {
+        let bytes = otto_font(3, vec![(b"CFF ", table.clone())]);
+        let font = Font::new(&bytes, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let bare = sofel_font::Cff::from_bare(&table, 0).unwrap();
+        let (mut fast, mut full) = (Scratch::default(), Scratch::default());
+
+        let huge_scale = Scale::Scaled {
+            x: Fixed(i32::MAX),
+            y: Fixed(i32::MAX),
+        };
+        for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48), huge_scale] {
+            for g in 0..3u32 {
+                let mut fast_cmds = Vec::new();
+                let mut full_cmds = Vec::new();
+                let d_fast = outlines.draw(
+                    GlyphId(g),
+                    scale,
+                    &mut fast,
+                    &mut FnPen(|c| fast_cmds.push(c)),
+                );
+                let d_full = sofel_outline::draw_bare_cff(
+                    &bare,
+                    GlyphId(g),
+                    scale,
+                    &mut full,
+                    &mut FnPen(|c| full_cmds.push(c)),
+                );
+                assert_eq!(d_fast, d_full, "{label} draw g={g} scale={scale:?}");
+                assert_eq!(fast_cmds, full_cmds, "{label} cmds g={g} scale={scale:?}");
+
+                let l_fast = outlines.load(GlyphId(g), scale, &mut fast);
+                let l_full = sofel_outline::load_bare_cff(&bare, GlyphId(g), scale, &mut full);
+                assert_eq!(l_fast, l_full, "{label} load g={g} scale={scale:?}");
+                assert_eq!(fast.points(), full.points(), "{label} points g={g}");
+                assert_eq!(fast.point_tags(), full.point_tags(), "{label} tags g={g}");
+                assert_eq!(
+                    fast.contour_ends(),
+                    full.contour_ends(),
+                    "{label} ends g={g}"
+                );
+            }
+        }
+    }
+}

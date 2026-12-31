@@ -382,9 +382,9 @@ fn mul_fix(a: i32, b: i64) -> i32 {
 
 /// `cff_slot_load` with the Private DICT and charstring blend at `location`,
 /// using the pre-resolved `CffAccel` cache.
-pub(crate) fn load_cff_at_accel(
+pub(crate) fn load_cff_at_accel<'l>(
     font: &Font<'_>,
-    location: &Location<'_>,
+    prepared_location: impl FnOnce() -> &'l Location<'l>,
     accel: &CffAccel<'_>,
     glyph: GlyphId,
     scale: Scale,
@@ -403,7 +403,7 @@ pub(crate) fn load_cff_at_accel(
     if let Some(info) = load_plain(accel, glyph, scale, s) {
         return Ok(info);
     }
-    let instance = font.instance(location);
+    let instance = font.instance(prepared_location());
     let blend = instance.ft_blend_weights(cff);
     let sub = accel
         .subfont(glyph)
@@ -413,9 +413,9 @@ pub(crate) fn load_cff_at_accel(
 }
 
 /// 1-pass streaming `cff_slot_load` without hinting, sending commands directly to `pen`.
-pub(crate) fn draw_cff_at_accel<P: Pen, const COMPUTE_CBOX: bool>(
+pub(crate) fn draw_cff_at_accel<'l, P: Pen, const COMPUTE_CBOX: bool>(
     font: &Font<'_>,
-    location: &Location<'_>,
+    prepared_location: impl FnOnce() -> &'l Location<'l>,
     accel: &CffAccel<'_>,
     glyph: GlyphId,
     scale: Scale,
@@ -433,7 +433,7 @@ pub(crate) fn draw_cff_at_accel<P: Pen, const COMPUTE_CBOX: bool>(
     if let Some(info) = draw_plain::<P, COMPUTE_CBOX>(accel, glyph, scale, s, pen) {
         return Ok(info);
     }
-    let instance = font.instance(location);
+    let instance = font.instance(prepared_location());
     let blend = instance.ft_blend_weights(cff);
     let sub = accel
         .subfont(glyph)
@@ -706,9 +706,9 @@ enum Step {
 }
 
 /// The path of a [`plain::Program`] as [`DirectCffPenSink`] draws it.
-struct PlainPath<'s> {
-    points: &'s mut Tape<Point>,
-    steps: &'s mut Tape<Step>,
+struct PlainPath {
+    points: Tape<Point>,
+    steps: Tape<Step>,
     contours: usize,
     /// Where the open contour starts in `points`; equals `points.len` when no
     /// point has been emitted for the current contour yet.
@@ -735,9 +735,22 @@ fn device_point(v: i32) -> i32 {
     ((i64::from(v) + 32 + i64::from(v >> 31)) >> 16) as i32
 }
 
-impl PlainPath<'_> {
+impl PlainPath {
+    #[inline(always)]
+    fn push_line_point(&mut self, p: Point) {
+        if self.first == self.points.len {
+            self.points.push([self.start_point, p]);
+        } else {
+            self.points.push([p]);
+        }
+        self.steps.push([Step::Line]);
+    }
+
     #[inline(always)]
     fn close(&mut self) {
+        if self.first >= self.points.len {
+            return;
+        }
         let Some(&first) = self.points.as_slice().get(self.first) else {
             return;
         };
@@ -746,7 +759,8 @@ impl PlainPath<'_> {
             self.steps.push([Step::Line]);
         }
         let last = self.points.as_slice().last().copied().unwrap_or(first);
-        if let Some([Step::Line]) = self.steps.as_slice().get(self.first_step..)
+        if self.steps.len == self.first_step.saturating_add(1)
+            && self.steps.as_slice().get(self.first_step) == Some(&Step::Line)
             && last == first
         {
             // `cf2_builder` drops a contour of one line that goes nowhere.
@@ -765,7 +779,7 @@ impl PlainPath<'_> {
     }
 }
 
-impl plain::Sink<i32> for PlainPath<'_> {
+impl plain::Sink<i32> for PlainPath {
     #[inline(always)]
     fn move_to(&mut self, x: i32, y: i32) {
         if self.first < self.points.len {
@@ -782,13 +796,31 @@ impl plain::Sink<i32> for PlainPath<'_> {
         let to = (device(x), device(y));
         if to != self.device {
             self.device = to;
-            let p = point(to);
-            if self.first == self.points.len {
-                self.points.push([self.start_point, p]);
-            } else {
-                self.points.push([p]);
-            }
-            self.steps.push([Step::Line]);
+            self.push_line_point(point(to));
+        }
+    }
+
+    #[inline(always)]
+    fn h_line_to(&mut self, x: i32, _y: i32) {
+        let dx = device(x);
+        if dx != self.device.0 {
+            self.device.0 = dx;
+            self.push_line_point(Point {
+                x: dx >> 10,
+                y: self.device.1 >> 10,
+            });
+        }
+    }
+
+    #[inline(always)]
+    fn v_line_to(&mut self, _x: i32, y: i32) {
+        let dy = device(y);
+        if dy != self.device.1 {
+            self.device.1 = dy;
+            self.push_line_point(Point {
+                x: self.device.0 >> 10,
+                y: dy >> 10,
+            });
         }
     }
 
@@ -814,28 +846,28 @@ impl plain::Sink<i32> for PlainPath<'_> {
     }
 }
 
-/// The outline of a plain charstring.
-struct PlainOutline<'s> {
-    points: &'s [Point],
+/// The outline of a plain charstring before FontMatrix/scale transform.
+struct PlainRawOutline<'s> {
+    points: &'s mut [Point],
     steps: &'s [Step],
     contours: usize,
-    slot: (i32, sofel_font::CffMatrix, (i64, i64)),
+    width: i32,
+    matrix: sofel_font::CffMatrix,
+    scale: (i64, i64),
+    apply_scale: bool,
 }
 
 /// Reads a glyph whose charstring is plain. `None` for others, and for
 /// outlines near the limits.
-fn plain_outline<'s>(
+fn plain_raw_outline<'s>(
     accel: &CffAccel<'_>,
     glyph: GlyphId,
     scale: Scale,
     work: &'s mut PlainWork,
-) -> Option<PlainOutline<'s>> {
+) -> Option<PlainRawOutline<'s>> {
     let (program, sub) = accel.plain(glyph)?;
-    let PlainWork {
-        stack,
-        points,
-        steps,
-    } = work;
+    let mut points = core::mem::take(&mut work.points);
+    let mut steps = core::mem::take(&mut work.steps);
     points.len = 0;
     steps.len = 0;
     let mut path = PlainPath {
@@ -848,10 +880,15 @@ fn plain_outline<'s>(
         start_point: Point::default(),
         device: (0, 0),
     };
-    let finished = program.run(stack, &mut path)?;
-    path.close();
+    let finished = program.run(&mut work.stack, &mut path);
+    if finished.is_some() {
+        path.close();
+    }
     let contours = path.contours;
-    let (points, steps) = (points.as_mut_slice(), steps.as_slice());
+    work.points = path.points;
+    work.steps = path.steps;
+    let finished = finished?;
+    let (points, steps) = (work.points.as_mut_slice(), work.steps.as_slice());
     // The builder also counts points that it drops: at most two for each
     // contour, and a contour with no point left has none here.
     if points.len() > outline_limits::MAX_POINTS / 2 || contours > outline_limits::MAX_CONTOURS / 2
@@ -861,17 +898,19 @@ fn plain_outline<'s>(
     let m = sub.matrix;
     let (x_scale, y_scale, force) = cff_scales(accel.cff(), m, scale);
     let apply_scale = force || matches!(scale, Scale::Scaled { .. });
-    transform(points, &m, apply_scale.then_some((x_scale, y_scale)));
     let private = &sub.private;
     let width = finished.width.map_or_else(
         || int_to_fixed(private.default_width_x),
         |width| width.wrapping_add(int_to_fixed(private.nominal_width_x)),
     );
-    Some(PlainOutline {
+    Some(PlainRawOutline {
         points,
         steps,
         contours,
-        slot: (width, m, (x_scale, y_scale)),
+        width,
+        matrix: m,
+        scale: (x_scale, y_scale),
+        apply_scale,
     })
 }
 
@@ -884,15 +923,33 @@ fn draw_plain<P: Pen, const COMPUTE_CBOX: bool>(
     s: &mut Scratch,
     pen: &mut P,
 ) -> Option<OutlineInfo> {
-    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
-    let cbox = if COMPUTE_CBOX {
-        control_box(outline.points)
+    let outline = plain_raw_outline(accel, glyph, scale, &mut s.plain)?;
+    let offset = (
+        ft::to_i32(outline.matrix.offset.0),
+        ft::to_i32(outline.matrix.offset.1),
+    );
+    let cbox = if outline.matrix.is_identity() && offset == (0, 0) {
+        if !outline.apply_scale {
+            replay_unscaled::<P, COMPUTE_CBOX>(outline.points, outline.steps, pen)
+        } else if let (Ok(sx), Ok(sy)) = (
+            i32::try_from(outline.scale.0),
+            i32::try_from(outline.scale.1),
+        ) {
+            replay_scaled::<P, COMPUTE_CBOX>(outline.points, outline.steps, sx, sy, pen)
+        } else {
+            transform(outline.points, &outline.matrix, Some(outline.scale));
+            replay_unscaled::<P, COMPUTE_CBOX>(outline.points, outline.steps, pen)
+        }
     } else {
-        CBox::default()
+        transform(
+            outline.points,
+            &outline.matrix,
+            outline.apply_scale.then_some(outline.scale),
+        );
+        replay_unscaled::<P, COMPUTE_CBOX>(outline.points, outline.steps, pen)
     };
-    replay(outline.points, outline.steps, pen);
     s.limit = None;
-    s.cff_slot = Some(outline.slot);
+    s.cff_slot = Some((outline.width, outline.matrix, outline.scale));
     Some(OutlineInfo {
         overlap: false,
         cbox,
@@ -908,9 +965,23 @@ fn load_plain(
     s: &mut Scratch,
 ) -> Option<OutlineInfo> {
     s.clear();
-    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
-    let slot = outline.slot;
-    if fill(&outline, &mut s.points, &mut s.tags, &mut s.ends).is_none() {
+    let outline = plain_raw_outline(accel, glyph, scale, &mut s.plain)?;
+    transform(
+        outline.points,
+        &outline.matrix,
+        outline.apply_scale.then_some(outline.scale),
+    );
+    let slot = (outline.width, outline.matrix, outline.scale);
+    if fill(
+        outline.points,
+        outline.steps,
+        outline.contours,
+        &mut s.points,
+        &mut s.tags,
+        &mut s.ends,
+    )
+    .is_none()
+    {
         s.clear();
         return None;
     }
@@ -931,19 +1002,21 @@ fn load_plain(
 /// `rmoveto`.
 #[allow(clippy::arithmetic_side_effects)] // Counts of at most MAX_POINTS.
 fn fill(
-    outline: &PlainOutline<'_>,
+    outline_points: &[Point],
+    outline_steps: &[Step],
+    outline_contours: usize,
     points: &mut Vec<Point>,
     tags: &mut Vec<u8>,
     ends: &mut Vec<usize>,
 ) -> Option<()> {
-    points.reserve(outline.points.len());
-    tags.reserve(outline.points.len());
-    ends.reserve(outline.contours);
+    points.reserve(outline_points.len());
+    tags.reserve(outline_points.len());
+    ends.reserve(outline_contours);
     // Where the contour starts in the outline.
     let mut first = 0;
     let mut open = false;
     let mut at = 0;
-    for step in outline.steps {
+    for step in outline_steps {
         if !open {
             open = true;
             first = at;
@@ -960,7 +1033,7 @@ fn fill(
                 tags.extend_from_slice(&[TAG_CUBIC, TAG_CUBIC, TAG_ON]);
             }
             Step::Close | Step::CloseWithLine => {
-                let mut contour = outline.points.get(first..at)?;
+                let mut contour = outline_points.get(first..at)?;
                 if let Step::Close = step {
                     // The last point is the first.
                     contour = contour.split_last()?.1;
@@ -1029,18 +1102,44 @@ fn transform(points: &mut [Point], m: &sofel_font::CffMatrix, scale: Option<(i64
     }
 }
 
-/// Calls the pen for each step.
-fn replay<P: Pen>(points: &[Point], steps: &[Step], pen: &mut P) {
+#[inline]
+fn cbox_update<const COMPUTE_CBOX: bool>(cbox: &mut CBox, p: Point) {
+    if COMPUTE_CBOX {
+        cbox.x_min = cbox.x_min.min(p.x);
+        cbox.y_min = cbox.y_min.min(p.y);
+        cbox.x_max = cbox.x_max.max(p.x);
+        cbox.y_max = cbox.y_max.max(p.y);
+    }
+}
+
+#[inline(always)]
+fn replay_with<P: Pen, const COMPUTE_CBOX: bool>(
+    points: &[Point],
+    steps: &[Step],
+    pen: &mut P,
+    mut map: impl FnMut(Point) -> Point,
+) -> CBox {
+    if points.is_empty() {
+        return CBox::default();
+    }
+    let mut cbox = CBox {
+        x_min: i32::MAX,
+        y_min: i32::MAX,
+        x_max: i32::MIN,
+        y_max: i32::MIN,
+    };
     let mut rest = points;
     let mut first = None;
     for step in steps {
         let start = match first {
             Some(start) => start,
             None => {
-                let Some((&start, after)) = rest.split_first() else {
-                    return;
+                let Some((&raw_start, after)) = rest.split_first() else {
+                    break;
                 };
                 rest = after;
+                let start = map(raw_start);
+                cbox_update::<COMPUTE_CBOX>(&mut cbox, start);
                 first = Some(start);
                 pen.move_to(start);
                 start
@@ -1048,17 +1147,25 @@ fn replay<P: Pen>(points: &[Point], steps: &[Step], pen: &mut P) {
         };
         match step {
             Step::Line => {
-                let Some((&to, after)) = rest.split_first() else {
-                    return;
+                let Some((&raw_to, after)) = rest.split_first() else {
+                    break;
                 };
                 rest = after;
+                let to = map(raw_to);
+                cbox_update::<COMPUTE_CBOX>(&mut cbox, to);
                 pen.line_to(to);
             }
             Step::Cubic => {
-                let Some((&[a, b, to], after)) = rest.split_first_chunk::<3>() else {
-                    return;
+                let Some((&[raw_a, raw_b, raw_to], after)) = rest.split_first_chunk::<3>() else {
+                    break;
                 };
                 rest = after;
+                let a = map(raw_a);
+                let b = map(raw_b);
+                let to = map(raw_to);
+                cbox_update::<COMPUTE_CBOX>(&mut cbox, a);
+                cbox_update::<COMPUTE_CBOX>(&mut cbox, b);
+                cbox_update::<COMPUTE_CBOX>(&mut cbox, to);
                 pen.cubic_to(a, b, to);
             }
             Step::Close => {
@@ -1072,6 +1179,30 @@ fn replay<P: Pen>(points: &[Point], steps: &[Step], pen: &mut P) {
             }
         }
     }
+    if COMPUTE_CBOX { cbox } else { CBox::default() }
+}
+
+/// Calls the pen and updates `CBox` in one pass without scaling.
+fn replay_unscaled<P: Pen, const COMPUTE_CBOX: bool>(
+    points: &[Point],
+    steps: &[Step],
+    pen: &mut P,
+) -> CBox {
+    replay_with::<P, COMPUTE_CBOX>(points, steps, pen, |p| p)
+}
+
+/// Calls the pen and updates `CBox` in one pass while scaling by `i32` factors.
+fn replay_scaled<P: Pen, const COMPUTE_CBOX: bool>(
+    points: &[Point],
+    steps: &[Step],
+    sx: i32,
+    sy: i32,
+    pen: &mut P,
+) -> CBox {
+    replay_with::<P, COMPUTE_CBOX>(points, steps, pen, move |p| Point {
+        x: mul_fix_32(p.x, sx),
+        y: mul_fix_32(p.y, sy),
+    })
 }
 
 fn draw_cff_with_subfont<P: Pen, const COMPUTE_CBOX: bool>(

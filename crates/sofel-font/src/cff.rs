@@ -152,8 +152,9 @@ pub struct CffMatrix {
 
 impl CffMatrix {
     /// Whether the matrix (not the translation) is the identity.
+    #[inline]
     pub fn is_identity(&self) -> bool {
-        self.m == [0x1_0000, 0, 0, 0x1_0000]
+        self.m[0] == 0x1_0000 && self.m[1] == 0 && self.m[2] == 0 && self.m[3] == 0x1_0000
     }
 }
 
