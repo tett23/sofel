@@ -131,7 +131,11 @@ impl PairCache {
             self.font_serial = font_serial;
             self.kinds.clear();
         }
-        if serial_changed || self.scale != scale || self.ppem != ppem || self.coords != coords {
+        if serial_changed
+            || self.scale != scale
+            || self.ppem != ppem
+            || ((!self.coords.is_empty() || !coords.is_empty()) && self.coords.as_slice() != coords)
+        {
             self.scale = scale;
             self.ppem = ppem;
             self.coords.clear();

@@ -226,6 +226,88 @@ impl SkipLinks {
         target
     }
 
+    /// Closure-free [`Self::back`] when `props` only tests `IGNORE_FLAGS` (`props & !0x0E == 0`).
+    #[inline]
+    pub(crate) fn back_ignore(
+        &mut self,
+        props: u32,
+        from: usize,
+        glyph_props: &[u16],
+    ) -> Option<usize> {
+        if u32::from(glyph_props.get(from).copied().unwrap_or(0)) & props == 0 {
+            return Some(from);
+        }
+        let slot = self.slot(props)?;
+        let epoch = slot.back_gen;
+        let mut at = from;
+        let target = loop {
+            if at < slot.back_end
+                && let Some(t) = slot.back.get(at).copied().and_then(|w| decode(epoch, w))
+            {
+                break t;
+            }
+            if at == 0 {
+                break None;
+            }
+            at = at.wrapping_sub(1);
+            if u32::from(glyph_props.get(at).copied().unwrap_or(0)) & props == 0 {
+                break Some(at);
+            }
+        };
+        if slot.back.len() <= from {
+            slot.back
+                .resize(from.saturating_add(from >> 1).saturating_add(32), 0);
+        }
+        if slot.back_end <= from {
+            slot.back_end = from.wrapping_add(1);
+        }
+        if let Some(link) = slot.back.get_mut(from) {
+            *link = encode(epoch, target);
+        }
+        target
+    }
+
+    /// Closure-free [`Self::fore`] when `props` only tests `IGNORE_FLAGS` (`props & !0x0E == 0`).
+    #[inline]
+    pub(crate) fn fore_ignore(
+        &mut self,
+        props: u32,
+        from: usize,
+        len: usize,
+        glyph_props: &[u16],
+    ) -> Option<usize> {
+        if u32::from(glyph_props.get(from).copied().unwrap_or(0)) & props == 0 {
+            return Some(from);
+        }
+        let slot = self.slot(props)?;
+        let epoch = slot.fore_gen;
+        let mut at = from;
+        let target = loop {
+            if at >= slot.fore_start
+                && let Some(t) = slot.fore.get(at).copied().and_then(|w| decode(epoch, w))
+            {
+                break t;
+            }
+            at = at.wrapping_add(1);
+            if at >= len {
+                break None;
+            }
+            if u32::from(glyph_props.get(at).copied().unwrap_or(0)) & props == 0 {
+                break Some(at);
+            }
+        };
+        if slot.fore.len() < len {
+            slot.fore.resize(len, 0);
+        }
+        if slot.fore_start > from {
+            slot.fore_start = from;
+        }
+        if let Some(link) = slot.fore.get_mut(from) {
+            *link = encode(epoch, target);
+        }
+        target
+    }
+
     /// The backward links from `start` on are stale.
     #[inline]
     pub(crate) fn forget_back(&mut self, start: usize) {

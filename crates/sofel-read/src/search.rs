@@ -8,12 +8,13 @@ use core::cmp::Ordering;
 /// middle of `[min, max]` rounded down. `None` when not found or when
 /// an entry cannot be read.
 pub(crate) fn hb_bsearch(len: usize, cmp: impl Fn(usize) -> Option<Ordering>) -> Option<usize> {
-    let (mut min, mut max) = (0usize, len.checked_sub(1)?);
-    while min <= max {
-        let mid = min.saturating_add(max) / 2;
+    let mut lo = 0usize;
+    let mut hi = len;
+    while lo < hi {
+        let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
         match cmp(mid)? {
-            Ordering::Less => max = mid.checked_sub(1)?,
-            Ordering::Greater => min = mid.saturating_add(1),
+            Ordering::Less => hi = mid,
+            Ordering::Greater => lo = mid.wrapping_add(1),
             Ordering::Equal => return Some(mid),
         }
     }
@@ -28,13 +29,14 @@ pub(crate) fn hb_bsearch_records<const N: usize>(
     records: &[[u8; N]],
     cmp: impl Fn(&[u8; N]) -> Ordering,
 ) -> Option<(usize, &[u8; N])> {
-    let (mut min, mut max) = (0usize, records.len().checked_sub(1)?);
-    while min <= max {
-        let mid = min.saturating_add(max) / 2;
+    let mut lo = 0usize;
+    let mut hi = records.len();
+    while lo < hi {
+        let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
         let record = records.get(mid)?;
         match cmp(record) {
-            Ordering::Less => max = mid.checked_sub(1)?,
-            Ordering::Greater => min = mid.saturating_add(1),
+            Ordering::Less => hi = mid,
+            Ordering::Greater => lo = mid.wrapping_add(1),
             Ordering::Equal => return Some((mid, record)),
         }
     }

@@ -156,11 +156,11 @@ impl GlyphLookups {
                 return Some((i, cp));
             };
             let slot = (cp & 31) as usize;
-            let b = page_bits.get(slot).copied().unwrap_or(u64::MAX);
-            if b == u64::MAX && (k & (1u32 << slot)) == 0 {
+            if ((k >> slot) & 1) == 0 {
                 *all = acc;
                 return Some((i, cp));
             }
+            let b = page_bits.get(slot).copied().unwrap_or(u64::MAX);
             acc |= b;
             *dst = b;
         }

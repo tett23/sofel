@@ -113,13 +113,15 @@ pub(crate) fn need(data: &[u8], len: usize) -> Result<(), ReadError> {
 /// HarfBuzz's binary search (`hb_bsearch_impl`): the index of an entry
 /// for which `cmp` (the key compared with entry `i`) is `Equal`, probing
 /// the middle of `[min, max]` rounded down.
+#[inline]
 pub(crate) fn hb_bsearch(len: usize, cmp: impl Fn(usize) -> Option<Ordering>) -> Option<usize> {
-    let (mut min, mut max) = (0usize, len.checked_sub(1)?);
-    while min <= max {
-        let mid = min.saturating_add(max) / 2;
+    let mut lo = 0usize;
+    let mut hi = len;
+    while lo < hi {
+        let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
         match cmp(mid)? {
-            Ordering::Less => max = mid.checked_sub(1)?,
-            Ordering::Greater => min = mid.saturating_add(1),
+            Ordering::Less => hi = mid,
+            Ordering::Greater => lo = mid.wrapping_add(1),
             Ordering::Equal => return Some(mid),
         }
     }
@@ -245,30 +247,55 @@ impl<'a> Coverage<'a> {
     /// `startCoverageIndex + glyph - start` of the range found, unless
     /// the range starts after its end.
     pub fn get(&self, glyph: GlyphId) -> Option<u32> {
+        if self.count == 0 {
+            return None;
+        }
         let g = glyph.0;
         match self.format {
             // Root ADR 0131: formats 1 and 2 search the records as
             // fixed-size arrays and decode the record found once.
             1 => {
-                let (i, _) = hb_bsearch_records(self.records.as_chunks::<2>().0, |&[a, b]| {
-                    g.cmp(&u32::from(u16::from_be_bytes([a, b])))
-                })?;
+                let g16 = u16::try_from(g).ok()?;
+                let chunks = self.records.as_chunks::<2>().0;
+                if let [only] = chunks {
+                    return (u16::from_be_bytes(*only) == g16).then_some(0);
+                }
+                let (i, _) =
+                    hb_bsearch_records(chunks, |&[a, b]| g16.cmp(&u16::from_be_bytes([a, b])))?;
                 u32::try_from(i).ok()
             }
             2 => {
-                let (_, &[a, b, c, d, e, f]) =
-                    hb_bsearch_records(self.records.as_chunks::<6>().0, |&[a, b, c, d, ..]| {
-                        range_order(g, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))
-                    })?;
+                let g16 = u16::try_from(g).ok()?;
+                let chunks = self.records.as_chunks::<6>().0;
+                if let [[a, b, c, d, e, f]] = chunks {
+                    let (first, last) =
+                        (u16::from_be_bytes([*a, *b]), u16::from_be_bytes([*c, *d]));
+                    if g16 < first || g16 > last || first > last {
+                        return None;
+                    }
+                    let start = u32::from(u16::from_be_bytes([*e, *f]));
+                    return Some(start.wrapping_add(u32::from(g16.wrapping_sub(first))));
+                }
+                let (_, &[a, b, c, d, e, f]) = hb_bsearch_records(chunks, |&[a, b, c, d, ..]| {
+                    range_order(g, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))
+                })?;
                 let (first, last) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
                 let start = u32::from(u16::from_be_bytes([e, f]));
                 (first <= last).then(|| start.wrapping_add(g.wrapping_sub(u32::from(first))))
             }
             3 => {
+                if self.count == 1 {
+                    return (self.glyph(0)?.0 == g).then_some(0);
+                }
                 let i = hb_bsearch(self.count, |i| self.glyph(i).map(|x| g.cmp(&x.0)))?;
                 u32::try_from(i).ok()
             }
             4 => {
+                if self.count == 1 {
+                    let (first, last, start) = self.range(0)?;
+                    return (first <= last && g >= first.0 && g <= last.0)
+                        .then(|| start.wrapping_add(g.wrapping_sub(first.0)));
+                }
                 let i = hb_bsearch(self.count, |i| {
                     self.range(i).map(|(first, last, _)| {
                         if g < first.0 {
