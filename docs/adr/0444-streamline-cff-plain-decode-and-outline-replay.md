@@ -72,8 +72,8 @@ Status: accepted-pending
 ## 実装しないこと
 
 - `crates/sofel-read/src/glyf/`、`gvar/`、および `sofel-font/src/var/`（[ADR 0440](0440-streamline-gvar-scanning-deltas-and-location.md) 対象範囲）の変更。
-- `crates/sofel-outline/src/tt_prepared.rs` および自動ヒンティング領域（ADR 0442 対象範囲）の変更。
-- `crates/sofel-shape/` および `crates/sofel-read/src/layout/`（ADR 0443 対象範囲）の変更。
+- `crates/sofel-outline/src/tt_prepared.rs` および自動ヒンティング領域（[ADR 0442](0442-compact-autohint-slot-ring-within-budget.md) 対象範囲）の変更。
+- `crates/sofel-shape/` および `crates/sofel-read/src/layout/`（[ADR 0443](0443-streamline-warm-shaping-dispatch-buffer-pairs-and-vertical-cache.md) 対象範囲）の変更。
 - `sofel-read` の `#![no_std]` と `alloc` 不使用、およびワークスペース全体の `#![forbid(unsafe_code)]` の緩和。
 - `Outlines::draw` の戻り値 `OutlineInfo`（`CBox` を含む）、`Pen` 呼出し列、`Outlines::load` の点配列、および `HbExtents` の出力値の変更。
 
