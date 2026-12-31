@@ -745,3 +745,250 @@ fn halves(block: &[[f32; 2]; 4]) -> &[[f32; 4]; 2] {
         None => &[[0.0; 4]; 2],
     }
 }
+
+/// Blends one row of coverage `line` in straight `bgra` over premultiplied
+/// BGRA pixels `out` using NEON `vmlal_u8` / `vmlal_high_u8` and
+/// `vsraq_n_u16::<8>` evaluating `(t + 1 + ((t + 1) >> 8)) >> 8`.
+#[cfg(target_feature = "neon")]
+pub(crate) fn blend_bgra_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_row_inner::<false>(line, out, bgra);
+    }
+}
+
+#[cfg(target_feature = "neon")]
+#[inline]
+fn blend_bgra_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::aarch64::{
+        vaddq_u8, vcombine_u8, vdup_n_u8, vdupq_n_u16, veorq_u8, vget_low_u8, vld1_u8, vld1q_u8,
+        vmlal_high_u8, vmlal_u8, vqtbl1q_u8, vshrn_high_n_u16, vshrn_n_u16, vsraq_n_u16, vst1q_u8,
+    };
+    const TBL_LO: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    const TBL_HI: [u8; 16] = [4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7];
+
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l8, l_rem) = line_sub.as_chunks::<8>();
+    let (o8, o_rem) = out_sub.as_chunks_mut::<32>();
+    let [b, g, r, alpha] = bgra;
+    let src_arr = [b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255];
+
+    // SAFETY: target has `neon`; each chunk provides 8 `u8` coverages and 32 `u8` output bytes,
+    // and each table/constant load reads a 16-byte array.
+    unsafe {
+        let ones = vdupq_n_u16(1);
+        let v255 = vdup_n_u8(255);
+        let v255_q = vcombine_u8(v255, v255);
+        let v_alpha = vdup_n_u8(alpha);
+        let src_q = vld1q_u8(src_arr.as_ptr());
+        let tbl_lo = vld1q_u8(TBL_LO.as_ptr());
+        let tbl_hi = vld1q_u8(TBL_HI.as_ptr());
+
+        for (aa8_arr, out32) in l8.iter().zip(o8.iter_mut()) {
+            if u64::from_ne_bytes(*aa8_arr) == 0 {
+                continue;
+            }
+            let aa8 = vld1_u8(aa8_arr.as_ptr());
+            let fa8 = if ALPHA_255 {
+                aa8
+            } else {
+                let t1 = vmlal_u8(ones, aa8, v_alpha);
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(t1, t1))
+            };
+            let fa_q = vcombine_u8(fa8, fa8);
+            let fa_03 = vqtbl1q_u8(fa_q, tbl_lo);
+            let fa_47 = vqtbl1q_u8(fa_q, tbl_hi);
+            let ba2_03 = veorq_u8(fa_03, v255_q);
+            let ba2_47 = veorq_u8(fa_47, v255_q);
+
+            let ptr = out32.as_mut_ptr();
+            let dst0 = vld1q_u8(ptr);
+            let dst1 = vld1q_u8(ptr.add(16));
+
+            let fg0_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_03));
+            let fg0_hi = vmlal_high_u8(ones, src_q, fa_03);
+            let fg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg0_lo, fg0_lo)),
+                vsraq_n_u16::<8>(fg0_hi, fg0_hi),
+            );
+            let bg0_lo = vmlal_u8(ones, vget_low_u8(dst0), vget_low_u8(ba2_03));
+            let bg0_hi = vmlal_high_u8(ones, dst0, ba2_03);
+            let bg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(bg0_lo, bg0_lo)),
+                vsraq_n_u16::<8>(bg0_hi, bg0_hi),
+            );
+            vst1q_u8(ptr, vaddq_u8(bg0, fg0));
+
+            let fg1_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_47));
+            let fg1_hi = vmlal_high_u8(ones, src_q, fa_47);
+            let fg1 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg1_lo, fg1_lo)),
+                vsraq_n_u16::<8>(fg1_hi, fg1_hi),
+            );
+            let bg1_lo = vmlal_u8(ones, vget_low_u8(dst1), vget_low_u8(ba2_47));
+            let bg1_hi = vmlal_high_u8(ones, dst1, ba2_47);
+            let bg1 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(bg1_lo, bg1_lo)),
+                vsraq_n_u16::<8>(bg1_hi, bg1_hi),
+            );
+            vst1q_u8(ptr.add(16), vaddq_u8(bg1, fg1));
+        }
+
+        let (l4, l_tail) = l_rem.as_chunks::<4>();
+        let (o4, o_tail) = o_rem.as_chunks_mut::<16>();
+        for (aa4_arr, out16) in l4.iter().zip(o4.iter_mut()) {
+            if u32::from_ne_bytes(*aa4_arr) == 0 {
+                continue;
+            }
+            let buf = [aa4_arr[0], aa4_arr[1], aa4_arr[2], aa4_arr[3], 0, 0, 0, 0];
+            let aa8 = vld1_u8(buf.as_ptr());
+            let fa8 = if ALPHA_255 {
+                aa8
+            } else {
+                let t1 = vmlal_u8(ones, aa8, v_alpha);
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(t1, t1))
+            };
+            let fa_03 = vqtbl1q_u8(vcombine_u8(fa8, fa8), tbl_lo);
+            let ba2_03 = veorq_u8(fa_03, v255_q);
+            let ptr = out16.as_mut_ptr();
+            let dst0 = vld1q_u8(ptr);
+            let fg0_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_03));
+            let fg0_hi = vmlal_high_u8(ones, src_q, fa_03);
+            let fg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg0_lo, fg0_lo)),
+                vsraq_n_u16::<8>(fg0_hi, fg0_hi),
+            );
+            let bg0_lo = vmlal_u8(ones, vget_low_u8(dst0), vget_low_u8(ba2_03));
+            let bg0_hi = vmlal_high_u8(ones, dst0, ba2_03);
+            let bg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(bg0_lo, bg0_lo)),
+                vsraq_n_u16::<8>(bg0_hi, bg0_hi),
+            );
+            vst1q_u8(ptr, vaddq_u8(bg0, fg0));
+        }
+
+        crate::scalar::blend_bgra_row(l_tail, o_tail, bgra);
+    }
+}
+
+/// Writes one first-layer row of coverage `line` in straight `bgra` into
+/// premultiplied BGRA `out` using NEON `vmlal_u8` / `vmlal_high_u8` and
+/// `vsraq_n_u16::<8>` evaluating `(t + 1 + ((t + 1) >> 8)) >> 8`.
+#[cfg(target_feature = "neon")]
+pub(crate) fn blend_bgra_first_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        let n = line.len().min(out.len() / 4).saturating_mul(4);
+        if let Some(dst) = out.get_mut(..n) {
+            dst.fill(0);
+        }
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_first_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_first_row_inner::<false>(line, out, bgra);
+    }
+}
+
+#[cfg(target_feature = "neon")]
+#[inline]
+fn blend_bgra_first_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::aarch64::{
+        vcombine_u8, vdup_n_u8, vdupq_n_u8, vdupq_n_u16, vget_low_u8, vld1_u8, vld1q_u8,
+        vmlal_high_u8, vmlal_u8, vqtbl1q_u8, vshrn_high_n_u16, vshrn_n_u16, vsraq_n_u16, vst1q_u8,
+    };
+    const TBL_LO: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    const TBL_HI: [u8; 16] = [4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7];
+
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l8, l_rem) = line_sub.as_chunks::<8>();
+    let (o8, o_rem) = out_sub.as_chunks_mut::<32>();
+    let [b, g, r, alpha] = bgra;
+    let src_arr = [b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255];
+
+    // SAFETY: target has `neon`; each chunk provides 8 `u8` coverages and 32 `u8` output bytes,
+    // and each table/constant load reads a 16-byte array.
+    unsafe {
+        let ones = vdupq_n_u16(1);
+        let zero = vdupq_n_u8(0);
+        let v_alpha = vdup_n_u8(alpha);
+        let src_q = vld1q_u8(src_arr.as_ptr());
+        let tbl_lo = vld1q_u8(TBL_LO.as_ptr());
+        let tbl_hi = vld1q_u8(TBL_HI.as_ptr());
+
+        for (aa8_arr, out32) in l8.iter().zip(o8.iter_mut()) {
+            let ptr = out32.as_mut_ptr();
+            if u64::from_ne_bytes(*aa8_arr) == 0 {
+                vst1q_u8(ptr, zero);
+                vst1q_u8(ptr.add(16), zero);
+                continue;
+            }
+            let aa8 = vld1_u8(aa8_arr.as_ptr());
+            let fa8 = if ALPHA_255 {
+                aa8
+            } else {
+                let t1 = vmlal_u8(ones, aa8, v_alpha);
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(t1, t1))
+            };
+            let fa_q = vcombine_u8(fa8, fa8);
+            let fa_03 = vqtbl1q_u8(fa_q, tbl_lo);
+            let fa_47 = vqtbl1q_u8(fa_q, tbl_hi);
+
+            let fg0_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_03));
+            let fg0_hi = vmlal_high_u8(ones, src_q, fa_03);
+            let fg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg0_lo, fg0_lo)),
+                vsraq_n_u16::<8>(fg0_hi, fg0_hi),
+            );
+            vst1q_u8(ptr, fg0);
+
+            let fg1_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_47));
+            let fg1_hi = vmlal_high_u8(ones, src_q, fa_47);
+            let fg1 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg1_lo, fg1_lo)),
+                vsraq_n_u16::<8>(fg1_hi, fg1_hi),
+            );
+            vst1q_u8(ptr.add(16), fg1);
+        }
+
+        let (l4, l_tail) = l_rem.as_chunks::<4>();
+        let (o4, o_tail) = o_rem.as_chunks_mut::<16>();
+        for (aa4_arr, out16) in l4.iter().zip(o4.iter_mut()) {
+            let ptr = out16.as_mut_ptr();
+            if u32::from_ne_bytes(*aa4_arr) == 0 {
+                vst1q_u8(ptr, zero);
+                continue;
+            }
+            let buf = [aa4_arr[0], aa4_arr[1], aa4_arr[2], aa4_arr[3], 0, 0, 0, 0];
+            let aa8 = vld1_u8(buf.as_ptr());
+            let fa8 = if ALPHA_255 {
+                aa8
+            } else {
+                let t1 = vmlal_u8(ones, aa8, v_alpha);
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(t1, t1))
+            };
+            let fa_03 = vqtbl1q_u8(vcombine_u8(fa8, fa8), tbl_lo);
+            let fg0_lo = vmlal_u8(ones, vget_low_u8(src_q), vget_low_u8(fa_03));
+            let fg0_hi = vmlal_high_u8(ones, src_q, fa_03);
+            let fg0 = vshrn_high_n_u16::<8>(
+                vshrn_n_u16::<8>(vsraq_n_u16::<8>(fg0_lo, fg0_lo)),
+                vsraq_n_u16::<8>(fg0_hi, fg0_hi),
+            );
+            vst1q_u8(ptr, fg0);
+        }
+
+        crate::scalar::blend_bgra_first_row(l_tail, o_tail, bgra);
+    }
+}

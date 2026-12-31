@@ -49,6 +49,7 @@ fn usize_of(v: u32) -> usize {
 /// `a * b / 255` in `int`, truncated. With `t = a * b` at most 65,025,
 /// `(t + 1 + (t >> 8)) >> 8` equals the quotient for every pair of bytes
 /// and needs no division, so the pixel loop can be vectorized (ADR 0168).
+#[cfg(test)]
 #[allow(clippy::cast_possible_truncation)] // The result is at most 255.
 fn mul_div255(a: u8, b: u8) -> u8 {
     let t = u16::from(a).wrapping_mul(u16::from(b));
@@ -58,16 +59,7 @@ fn mul_div255(a: u8, b: u8) -> u8 {
 /// Blends one row of coverage `line` in color `bgra` over the BGRA
 /// pixels `out`, as [`blend_layer`] describes.
 fn blend_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
-    let [b, g, r, alpha] = bgra;
-    for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
-        let fa = mul_div255(alpha, aa);
-        let (fb, fg, fr) = (mul_div255(b, fa), mul_div255(g, fa), mul_div255(r, fa));
-        let ba2 = 255u8.wrapping_sub(fa);
-        // FreeType adds in `int` and keeps the low byte.
-        let mix = |d: u8, f: u8| mul_div255(d, ba2).wrapping_add(f);
-        let [db, dg, dr, da] = *px;
-        *px = [mix(db, fb), mix(dg, fg), mix(dr, fr), mix(da, fa)];
-    }
+    sofel_simd::blend_bgra_row(line, out, bgra);
 }
 
 #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
@@ -182,12 +174,44 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
         dst.width = src.width;
         dst.rows = src.rows;
         dst.pixels.clear();
-        dst.pixels.resize(
-            usize_of(src.width)
-                .saturating_mul(4)
-                .saturating_mul(usize_of(src.rows)),
-            0,
-        );
+        let src_pitch = usize_of(src.width);
+        let row_bytes = src_pitch.saturating_mul(4);
+        let rows = usize_of(src.rows);
+        let total = row_bytes.saturating_mul(rows);
+        if total == 0 {
+            return;
+        }
+        if bgra[3] == 0 {
+            dst.pixels.resize(total, 0);
+            return;
+        }
+        let expected_src = src_pitch.saturating_mul(rows);
+        if let Some(src_all) = src.pixels.get(..expected_src) {
+            dst.pixels.reserve(total);
+            const CHUNK_PX: usize = 64;
+            let mut buf = [0u8; CHUNK_PX * 4];
+            for chunk in src_all.chunks(CHUNK_PX) {
+                let bytes = chunk.len().saturating_mul(4);
+                if let Some(out) = buf.get_mut(..bytes) {
+                    sofel_simd::blend_bgra_first_row(chunk, out, bgra);
+                    dst.pixels.extend_from_slice(out);
+                }
+            }
+            return;
+        }
+        dst.pixels.resize(total, 0);
+        for y in 0..rows {
+            let start = y.saturating_mul(src_pitch);
+            let Some(line) = src.pixels.get(start..start.saturating_add(src_pitch)) else {
+                break;
+            };
+            let at = y.saturating_mul(row_bytes);
+            let Some(out) = dst.pixels.get_mut(at..at.saturating_add(row_bytes)) else {
+                break;
+            };
+            sofel_simd::blend_bgra_first_row(line, out, bgra);
+        }
+        return;
     } else {
         let (dl, dt) = (i64::from(dst.left), i64::from(dst.top));
         let (sl, st) = (i64::from(src.left), i64::from(src.top));
@@ -245,6 +269,9 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
             dst.width = width;
             dst.rows = rows;
         }
+    }
+    if bgra[3] == 0 {
+        return;
     }
     let pitch = usize_of(dst.width).saturating_mul(4);
     let oy = usize::try_from(i64::from(dst.top).saturating_sub(i64::from(src.top))).unwrap_or(0);
@@ -536,6 +563,124 @@ mod adr0168_tests {
             assert_eq!(actual, expected, "dx={dx} dy={dy}");
             assert_eq!(actual.pixels.as_ptr(), ptr, "dx={dx} dy={dy}");
             assert_eq!(actual.pixels.capacity(), cap, "dx={dx} dy={dy}");
+        }
+    }
+
+    #[test]
+    fn adr0431_i2_first_layer_and_zero_coverage_match_scalar_blend() {
+        fn ref_blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
+            if dst.pixels.is_empty() {
+                dst.left = src.left;
+                dst.top = src.top;
+                dst.width = src.width;
+                dst.rows = src.rows;
+                dst.pixels.clear();
+                dst.pixels
+                    .resize(usize_of(src.width) * 4 * usize_of(src.rows), 0);
+            } else {
+                let (dl, dt) = (i64::from(dst.left), i64::from(dst.top));
+                let (sl, st) = (i64::from(src.left), i64::from(src.top));
+                let d_right = dl + i64::from(dst.width);
+                let d_bottom = dt - i64::from(dst.rows);
+                let x_min = dl.min(sl);
+                let x_max = d_right.max(sl + i64::from(src.width));
+                let y_min = d_bottom.min(st - i64::from(src.rows));
+                let y_max = dt.max(st);
+                if x_min != dl || x_max != d_right || y_min != d_bottom || y_max != dt {
+                    let width = u32::try_from(x_max - x_min).unwrap_or(0);
+                    let rows = u32::try_from(y_max - y_min).unwrap_or(0);
+                    let pitch = usize_of(width) * 4;
+                    let mut buf = alloc::vec![0u8; pitch * usize_of(rows)];
+                    let oy = usize::try_from(y_max - dt).unwrap_or(0);
+                    let ox = usize::try_from(dl - x_min).unwrap_or(0) * 4;
+                    let old_pitch = usize_of(dst.width) * 4;
+                    for (y, row) in dst.pixels.chunks(old_pitch.max(1)).enumerate() {
+                        let at = (oy + y) * pitch + ox;
+                        buf[at..at + row.len()].copy_from_slice(row);
+                    }
+                    dst.pixels = buf;
+                    dst.top = y_max as i32;
+                    dst.left = x_min as i32;
+                    dst.width = width;
+                    dst.rows = rows;
+                }
+            }
+            let pitch = usize_of(dst.width) * 4;
+            let oy = usize::try_from(i64::from(dst.top) - i64::from(src.top)).unwrap_or(0);
+            let ox = usize::try_from(i64::from(src.left) - i64::from(dst.left)).unwrap_or(0) * 4;
+            let src_pitch = usize_of(src.width);
+            for y in 0..usize_of(src.rows) {
+                let start = y * src_pitch;
+                let Some(line) = src.pixels.get(start..start + src_pitch) else {
+                    break;
+                };
+                let at = (oy + y) * pitch + ox;
+                let Some(out) = dst.pixels.get_mut(at..at + src_pitch * 4) else {
+                    break;
+                };
+                old_blend_row(line, out, bgra);
+            }
+        }
+
+        // First layer fast path across widths, alpha=0/180/255, zero spans, and truncated bitmap.
+        let cov_11x3: Vec<u8> = (0..33u8)
+            .map(|i| match i % 4 {
+                0 => 0,
+                1 => 255,
+                _ => i.wrapping_mul(29),
+            })
+            .collect();
+        let cases: &[(&[u8], u32, u32, [u8; 4])] = &[
+            (&cov_11x3, 11, 3, [10, 20, 30, 0]),
+            (&cov_11x3, 11, 3, [10, 20, 30, 180]),
+            (&cov_11x3, 11, 3, [200, 100, 50, 255]),
+            (&cov_11x3[..15], 11, 3, [10, 20, 30, 255]), // truncated src.pixels
+            (&[], 0, 0, [10, 20, 30, 255]),
+            (
+                &[0, 0, 0, 0, 128, 255, 0, 0, 0, 0],
+                5,
+                2,
+                [50, 150, 250, 200],
+            ),
+        ];
+        for &(pixels, width, rows, bgra) in cases {
+            let src = Bitmap {
+                left: -3,
+                top: 7,
+                width,
+                rows,
+                pixels,
+            };
+            let mut expected = BgraImage::default();
+            ref_blend_layer(&mut expected, &src, bgra);
+
+            let mut actual = BgraImage {
+                pixels: Vec::with_capacity(512),
+                ..BgraImage::default()
+            };
+            let ptr = actual.pixels.as_ptr();
+            let cap = actual.pixels.capacity();
+            blend_layer(&mut actual, &src, bgra);
+            assert_eq!(actual, expected, "width={width} rows={rows} bgra={bgra:?}");
+            assert_eq!(actual.pixels.as_ptr(), ptr);
+            assert_eq!(actual.pixels.capacity(), cap);
+
+            // Second layer with zero coverage pixels and zero alpha.
+            let mut second_actual = actual.clone();
+            let mut second_expected = expected.clone();
+            let second = Bitmap {
+                left: -2,
+                top: 7,
+                width: 5,
+                rows: 2,
+                pixels: &[0, 0, 0, 0, 0, 0, 120, 0, 255, 0],
+            };
+            blend_layer(&mut second_actual, &second, [70, 80, 90, 180]);
+            ref_blend_layer(&mut second_expected, &second, [70, 80, 90, 180]);
+            assert_eq!(second_actual, second_expected);
+            blend_layer(&mut second_actual, &second, [70, 80, 90, 0]);
+            ref_blend_layer(&mut second_expected, &second, [70, 80, 90, 0]);
+            assert_eq!(second_actual, second_expected);
         }
     }
 }

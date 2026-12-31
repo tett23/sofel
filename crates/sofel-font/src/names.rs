@@ -930,6 +930,8 @@ impl<'a> Font<'a> {
             *slot = g;
         }
         let post = self.hb_post();
+        let has_post_names =
+            post.is_some_and(|p| matches!(p.version(), post::VERSION_1 | post::VERSION_2));
         let post_pool = post
             .filter(|p| p.version() == post::VERSION_2)
             .and_then(|p| self.table(post::TAG)?.get(p.names_offset()..))
@@ -941,6 +943,7 @@ impl<'a> Font<'a> {
             offsets,
             post,
             post_pool,
+            has_post_names,
             ft: self.ft_face(),
             cff,
             cff_gids: &[],
@@ -971,6 +974,8 @@ impl<'a> Font<'a> {
         let count = self.glyph_name_count();
         let (gids, offsets) = buf.split_at(count);
         let post = self.hb_post();
+        let has_post_names =
+            post.is_some_and(|p| matches!(p.version(), post::VERSION_1 | post::VERSION_2));
         let post_pool = post
             .filter(|p| p.version() == post::VERSION_2)
             .and_then(|p| self.table(post::TAG)?.get(p.names_offset()..))
@@ -981,6 +986,7 @@ impl<'a> Font<'a> {
             offsets,
             post,
             post_pool,
+            has_post_names,
             ft: self.ft_face(),
             cff,
             cff_gids,
@@ -1091,6 +1097,7 @@ pub struct GlyphNames<'a, 'b> {
     offsets: &'b [u32],
     post: Option<Post<'a>>,
     post_pool: &'a [u8],
+    has_post_names: bool,
     cff: Option<HbCff1<'a>>,
     /// The glyphs sorted by CFF name, equal names by glyph id.
     cff_gids: &'b [u32],
@@ -1131,19 +1138,24 @@ impl<'a> GlyphNames<'a, '_> {
 
     #[inline]
     fn post_name(&self, glyph: GlyphId) -> Option<&'a [u8]> {
+        if !self.has_post_names {
+            return None;
+        }
         hb_glyph_name_with_post(self.post, glyph, |k| self.string(k))
     }
 
     /// The CFF name of `glyph` from the SIDs in the index.
+    #[inline]
     fn cff_name(&self, glyph: u32) -> Option<&'a [u8]> {
-        let c = self.cff?;
+        let c = self.cff.as_ref()?;
         let sid = *self.cff_sids.get(be::to_usize(glyph))?;
         let s = c.string(sid);
         (!s.is_empty()).then_some(s)
     }
 
+    #[inline]
     fn name(&self, glyph: GlyphId) -> Option<&'a [u8]> {
-        if self.gids.is_empty() {
+        if !self.has_post_names || self.gids.is_empty() {
             return self.cff_name(glyph.0);
         }
         self.post_name(glyph).or_else(|| self.cff_name(glyph.0))
@@ -1382,7 +1394,7 @@ mod tests {
             }
             for (_, data) in &list {
                 out.extend_from_slice(data);
-                while out.len() % 4 != 0 {
+                while !out.len().is_multiple_of(4) {
                     out.push(0);
                 }
             }
@@ -1448,6 +1460,136 @@ mod tests {
                     assert_eq!(restored.glyph_from_name(name), Some(gid));
                 }
             }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0431_i3_has_post_names_matches_font_across_post_versions() {
+        extern crate alloc;
+        use alloc::vec;
+        use alloc::vec::Vec;
+
+        fn otf(tables: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+            let mut list: Vec<(&[u8; 4], &[u8])> = tables.to_vec();
+            list.sort_by_key(|(t, _)| *t);
+            let n = u16::try_from(list.len()).unwrap();
+            let mut out = b"OTTO".to_vec();
+            out.extend_from_slice(&n.to_be_bytes());
+            let mut entry = 1u16;
+            let mut selector = 0u16;
+            while usize::from(entry * 2) <= usize::from(n) {
+                entry *= 2;
+                selector += 1;
+            }
+            let search = entry * 16;
+            out.extend_from_slice(&search.to_be_bytes());
+            out.extend_from_slice(&selector.to_be_bytes());
+            out.extend_from_slice(&(n * 16 - search).to_be_bytes());
+            let mut offset = 12 + usize::from(n) * 16;
+            for (tag, data) in &list {
+                out.extend_from_slice(*tag);
+                out.extend_from_slice(&0u32.to_be_bytes());
+                out.extend_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+                out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+                offset += (data.len() + 3) & !3;
+            }
+            for (_, data) in &list {
+                out.extend_from_slice(data);
+                while !out.len().is_multiple_of(4) {
+                    out.push(0);
+                }
+            }
+            out
+        }
+
+        // Minimal valid CFF table with 2 glyphs (.notdef and custom "myglyph" at SID 391).
+        let mut cff = vec![1, 0, 4, 1]; // header: major 1, minor 0, hdrSize 4, offSize 1
+        // Name INDEX (1 entry: "Test")
+        cff.extend_from_slice(&[0, 1, 1, 1, 5]);
+        cff.extend_from_slice(b"Test");
+        // Top DICT INDEX (1 entry: charset at offset, CharStrings at offset)
+        // Build placeholder and patch offsets after layout.
+        let top_dict_start = cff.len();
+        let top_dict = [
+            29, 0, 0, 0, 0, 15, // charset (int32 + op 15)
+            29, 0, 0, 0, 0, 17, // CharStrings (int32 + op 17)
+            29, 0, 0, 0, 0, 18, // Private size=0, off=0 -> wait: 0, 0, 18
+        ];
+        // Wait: use 1-byte 0 (byte 139) for Private size/off, and int32 for charset/CharStrings.
+        let _ = top_dict;
+        let top_dict = [
+            29, 0, 0, 0, 0, 15, // 0..6: charset offset at +1..+5
+            29, 0, 0, 0, 0, 17, // 6..12: CharStrings offset at +7..+11
+            139, 139, 18, // Private (0, 0)
+        ];
+        cff.extend_from_slice(&[0, 1, 1, 1, u8::try_from(1 + top_dict.len()).unwrap()]);
+        let top_dict_bytes_at = cff.len();
+        cff.extend_from_slice(&top_dict);
+        // String INDEX (1 entry: "myglyph", len 7)
+        cff.extend_from_slice(&[0, 1, 1, 1, 8]);
+        cff.extend_from_slice(b"myglyph");
+        // Global Subrs INDEX (empty)
+        cff.extend_from_slice(&[0, 0]);
+        // Charset format 0 (1 non-.notdef glyph -> SID 391 = 0x0187)
+        let charset_off = u32::try_from(cff.len()).unwrap();
+        cff.extend_from_slice(&[0, 0x01, 0x87]);
+        // CharStrings INDEX (2 entries: each 1 byte `endchar` = 14)
+        let cs_off = u32::try_from(cff.len()).unwrap();
+        cff.extend_from_slice(&[0, 2, 1, 1, 2, 3, 14, 14]);
+        let _ = top_dict_start;
+        cff.get_mut(top_dict_bytes_at + 1..top_dict_bytes_at + 5)
+            .unwrap()
+            .copy_from_slice(&charset_off.to_be_bytes());
+        cff.get_mut(top_dict_bytes_at + 7..top_dict_bytes_at + 11)
+            .unwrap()
+            .copy_from_slice(&cs_off.to_be_bytes());
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp_2 = [0, 0, 0x50, 0, 0, 2];
+
+        let post_v1: Vec<u8> = [0u8, 1, 0, 0].into_iter().chain([0u8; 28]).collect();
+        let mut post_v2 = vec![0u8, 2, 0, 0];
+        post_v2.resize(32, 0);
+        post_v2.extend_from_slice(&2u16.to_be_bytes());
+        post_v2.extend_from_slice(&0u16.to_be_bytes());
+        post_v2.extend_from_slice(&258u16.to_be_bytes());
+        post_v2.push(4);
+        post_v2.extend_from_slice(b"pv2g");
+        let post_v3: Vec<u8> = [0u8, 3, 0, 0].into_iter().chain([0u8; 28]).collect();
+
+        for (expected_has_post, post_opt, expected_g1) in [
+            (true, Some(&post_v1[..]), b".null".as_slice()),
+            (true, Some(&post_v2[..]), b"pv2g".as_slice()),
+            (false, Some(&post_v3[..]), b"myglyph".as_slice()),
+            (false, None, b"myglyph".as_slice()),
+        ] {
+            let mut tables: Vec<(&[u8; 4], &[u8])> =
+                vec![(b"head", &head), (b"maxp", &maxp_2), (b"CFF ", &cff)];
+            if let Some(p) = post_opt {
+                tables.push((b"post", p));
+            }
+            let bytes = otf(&tables);
+            let font = Font::new(&bytes, 0).unwrap();
+            let mut buf = vec![0u32; font.glyph_names_len()];
+            {
+                let names = font.glyph_names(&mut buf).unwrap();
+                assert_eq!(names.has_post_names, expected_has_post);
+                assert_eq!(names.glyph_name(GlyphId(1)), Some(expected_g1));
+                assert_eq!(names.glyph_name(GlyphId(1)), font.glyph_name(GlyphId(1)));
+                assert_eq!(names.glyph_from_name(expected_g1), Some(GlyphId(1)));
+                assert_eq!(
+                    names.ft_glyph_name(GlyphId(1)),
+                    font.ft_glyph_name(GlyphId(1))
+                );
+            }
+            let restored = font.glyph_names_from(&buf).unwrap();
+            assert_eq!(restored.has_post_names, expected_has_post);
+            assert_eq!(restored.glyph_name(GlyphId(1)), Some(expected_g1));
+            assert_eq!(restored.glyph_from_name(expected_g1), Some(GlyphId(1)));
         }
     }
 }

@@ -343,3 +343,135 @@ pub(crate) fn sweep_deltas_4x4(
         crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
     }
 }
+
+#[inline(always)]
+fn wasm_mul_div255(
+    a: core::arch::wasm32::v128,
+    b: core::arch::wasm32::v128,
+    ones: core::arch::wasm32::v128,
+) -> core::arch::wasm32::v128 {
+    use core::arch::wasm32::{
+        i16x8_add, u8x16_narrow_i16x8, u16x8_extmul_high_u8x16, u16x8_extmul_low_u8x16, u16x8_shr,
+    };
+    let t_lo = u16x8_extmul_low_u8x16(a, b);
+    let t_hi = u16x8_extmul_high_u8x16(a, b);
+    let t1_lo = i16x8_add(t_lo, ones);
+    let t1_hi = i16x8_add(t_hi, ones);
+    let r_lo = u16x8_shr(i16x8_add(t1_lo, u16x8_shr(t_lo, 8)), 8);
+    let r_hi = u16x8_shr(i16x8_add(t1_hi, u16x8_shr(t_hi, 8)), 8);
+    u8x16_narrow_i16x8(r_lo, r_hi)
+}
+
+/// [`crate::scalar::blend_bgra_row`].
+pub(crate) fn blend_bgra_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_row_inner::<false>(line, out, bgra);
+    }
+}
+
+fn blend_bgra_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::wasm32::{
+        i8x16_add, i8x16_shuffle, i16x8_splat, u8x16, u8x16_splat, u32x4, v128, v128_load,
+        v128_store, v128_xor,
+    };
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l4, l_rem) = line_sub.as_chunks::<4>();
+    let (o4, o_rem) = out_sub.as_chunks_mut::<16>();
+    let [b, g, r, alpha] = bgra;
+    let ones = i16x8_splat(1);
+    let v255 = u8x16_splat(255);
+    let v_alpha = u8x16_splat(alpha);
+    let src_q = u8x16(b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255);
+
+    for (aa4, out16) in l4.iter().zip(o4.iter_mut()) {
+        let packed = u32::from_le_bytes(*aa4);
+        if packed == 0 {
+            continue;
+        }
+        let aa_v = u32x4(packed, 0, 0, 0);
+        let fa_v = if ALPHA_255 {
+            aa_v
+        } else {
+            wasm_mul_div255(aa_v, v_alpha, ones)
+        };
+        let fa_16 = i8x16_shuffle::<0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3>(fa_v, fa_v);
+        let fg = wasm_mul_div255(src_q, fa_16, ones);
+        let ba2_16 = v128_xor(fa_16, v255);
+        // SAFETY: target has `simd128` and `out16` has 16 valid bytes.
+        unsafe {
+            let ptr = out16.as_mut_ptr().cast::<v128>();
+            let dst = v128_load(ptr);
+            let bg = wasm_mul_div255(dst, ba2_16, ones);
+            v128_store(ptr, i8x16_add(bg, fg));
+        }
+    }
+    crate::scalar::blend_bgra_row(l_rem, o_rem, bgra);
+}
+
+/// [`crate::scalar::blend_bgra_first_row`].
+pub(crate) fn blend_bgra_first_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        let n = line.len().min(out.len() / 4).saturating_mul(4);
+        if let Some(dst) = out.get_mut(..n) {
+            dst.fill(0);
+        }
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_first_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_first_row_inner::<false>(line, out, bgra);
+    }
+}
+
+fn blend_bgra_first_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::wasm32::{
+        i8x16_shuffle, i16x8_splat, u8x16, u8x16_splat, u32x4, v128, v128_store,
+    };
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l4, l_rem) = line_sub.as_chunks::<4>();
+    let (o4, o_rem) = out_sub.as_chunks_mut::<16>();
+    let [b, g, r, alpha] = bgra;
+    let ones = i16x8_splat(1);
+    let zero = u8x16_splat(0);
+    let v_alpha = u8x16_splat(alpha);
+    let src_q = u8x16(b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255);
+
+    for (aa4, out16) in l4.iter().zip(o4.iter_mut()) {
+        let ptr = out16.as_mut_ptr().cast::<v128>();
+        let packed = u32::from_le_bytes(*aa4);
+        if packed == 0 {
+            // SAFETY: target has `simd128` and `out16` has 16 valid bytes.
+            unsafe {
+                v128_store(ptr, zero);
+            }
+            continue;
+        }
+        let aa_v = u32x4(packed, 0, 0, 0);
+        let fa_v = if ALPHA_255 {
+            aa_v
+        } else {
+            wasm_mul_div255(aa_v, v_alpha, ones)
+        };
+        let fa_16 = i8x16_shuffle::<0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3>(fa_v, fa_v);
+        let fg = wasm_mul_div255(src_q, fa_16, ones);
+        // SAFETY: target has `simd128` and `out16` has 16 valid bytes.
+        unsafe {
+            v128_store(ptr, fg);
+        }
+    }
+    crate::scalar::blend_bgra_first_row(l_rem, o_rem, bgra);
+}

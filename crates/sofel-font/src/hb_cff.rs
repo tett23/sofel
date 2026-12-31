@@ -314,12 +314,13 @@ impl<'a> HbCff1<'a> {
     /// The string of `sid` as HarfBuzz reads it for glyph names: a
     /// standard string below 391, else the String INDEX element (empty
     /// when it cannot be read).
+    #[inline]
     pub fn string(&self, sid: u32) -> &'a [u8] {
         match sid.checked_sub(NUM_STANDARD_STRINGS) {
             None => STANDARD_STRINGS
                 .get(to_usize(sid))
                 .map_or(&[], |s| s.as_bytes()),
-            Some(k) => self.strings.get(k).unwrap_or_default(),
+            Some(k) => self.strings.get_pair(k).unwrap_or_default(),
         }
     }
 
