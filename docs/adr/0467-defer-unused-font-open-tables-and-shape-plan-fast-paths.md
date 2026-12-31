@@ -1,6 +1,6 @@
 # ADR 0467: Font::open 未使用テーブルの遅延構築および ShapePlan::new 速径路の統合
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
