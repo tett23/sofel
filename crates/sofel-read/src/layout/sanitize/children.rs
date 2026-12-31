@@ -3,6 +3,7 @@ use super::super::{Coverage, counted, uint};
 use super::target;
 use crate::{be, gpos::ValueFormat};
 
+#[derive(Clone, Copy)]
 pub(super) struct Budget(usize);
 impl Budget {
     pub(super) fn new(bytes: usize) -> Self {

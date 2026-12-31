@@ -11,7 +11,6 @@ use alloc::{format, string::String};
 use sofel_geom::float::{hb_clamp_to_i32, hb_roundf32, i32_to_f32};
 use sofel_geom::{div_fix, mul_div, mul_fix};
 use sofel_read::item_variation::{ItemVariationData, ItemVariationStore, Region};
-use sofel_read::sfnt::Sfnt;
 use sofel_read::{
     Fixed, GlyphId, ReadError, Tag,
     avar::{Avar, SegmentMap},
@@ -227,18 +226,19 @@ pub struct VarTables<'data> {
 }
 
 impl<'data> VarTables<'data> {
-    pub(crate) fn open(sfnt: &Sfnt<'data>, wide_glyf: bool) -> Self {
-        let hvar_bytes = sfnt.table(Tag::new(b"HVAR"));
-        let vvar_bytes = sfnt.table(Tag::new(b"VVAR"));
-        let has_mvar = sfnt.table(Tag::new(b"MVAR")).is_some();
+    pub(crate) fn open_from_tables(
+        hvar_bytes: Option<&'data [u8]>,
+        vvar_bytes: Option<&'data [u8]>,
+        has_mvar: bool,
+        gvar_bytes: Option<&'data [u8]>,
+        wide_glyf: bool,
+    ) -> Self {
         let gvar_tag = if wide_glyf {
             read_gvar::GVAR_TAG
         } else {
             read_gvar::TAG
         };
-        let gvar = sfnt
-            .table(gvar_tag)
-            .and_then(|bytes| Gvar::new(bytes, gvar_tag).ok());
+        let gvar = gvar_bytes.and_then(|bytes| Gvar::new(bytes, gvar_tag).ok());
         Self {
             has_fvar: true,
             has_hvar_table: hvar_bytes.is_some(),

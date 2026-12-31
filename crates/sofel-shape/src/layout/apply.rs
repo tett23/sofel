@@ -964,7 +964,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             let props = if has_classes {
                 let gdef = &self.plan.layout.gdef;
                 lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
-                lc.ensure_gdef_classes(gdef);
+                if lc.warm {
+                    lc.ensure_gdef_classes(gdef);
+                }
                 lc.gdef_glyph_props(gdef, glyph)
             } else {
                 0
@@ -11296,8 +11298,8 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                     lc.candidates.make_room();
                     lc.rules.make_room();
                 }
-            } else {
-                // Later runs then need no memory of their own.
+            } else if buffer.len >= 64 {
+                // Warmup lines >= 64 establish capacity so subsequent short runs allocate zero.
                 let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
                 let words = words.checked_div(stages.len().wrapping_add(1)).unwrap_or(0);
                 lc.candidates.reserve();
@@ -11308,10 +11310,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                 lc.present.reserve(words);
                 lc.row.reserve(words);
                 lc.column.reserve(buffer.len);
-                if buffer.len > COLD_SMALL_LIMIT
-                    && lc.subtables.capacity() == 0
-                    && (!lc.gsub.is_empty() || !lc.gpos.is_empty())
-                {
+                if lc.subtables.capacity() == 0 && (!lc.gsub.is_empty() || !lc.gpos.is_empty()) {
                     lc.subtables.reserve(64);
                 }
             }

@@ -651,36 +651,6 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
     true
 }
 
-fn extension_subtable(data: &[u8], positioning: bool, extension: u16, budget: &mut Budget) -> bool {
-    let Some(fmt) = be::u16_at(data, 0) else {
-        return false;
-    };
-    if fmt != 1 {
-        return true;
-    }
-    let (Some(inner), Some(offset)) = (be::u16_at(data, 2), be::u32_at(data, 4)) else {
-        return false;
-    };
-    inner != extension
-        && (!known(inner, positioning)
-            || target(data, offset, |t| {
-                subtable_body(t, inner, positioning, budget)
-            }))
-}
-
-fn ext_type_of(lookup_data: &[u8], off: u16, extension: u16) -> u16 {
-    if off == 0 {
-        return 0;
-    }
-    let Some(d) = lookup_data.get(usize::from(off)..) else {
-        return 0;
-    };
-    match (be::u16_at(d, 0), be::u16_at(d, 2), d.len() >= 8) {
-        (Some(1), Some(t), true) if t != extension => t,
-        _ => 0,
-    }
-}
-
 fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mut Budget) -> bool {
     let Some(&[t0, t1, f0, f1, c0, c1]) = data.first_chunk::<6>() else {
         return false;
@@ -719,46 +689,58 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
         if n == 0 {
             return true;
         }
-        if let &[first_b] = chunks {
-            let off = u16::from_be_bytes(first_b);
-            return off == 0
-                || data
-                    .get(usize::from(off)..)
-                    .is_some_and(|d| extension_subtable(d, positioning, extension, budget));
+        let saved = *budget;
+        let mut first: Option<u16> = None;
+        let mut known_first = false;
+        type ExtHeader<'a> = (u16, Option<(&'a [u8], u32)>);
+        let header_type = |b: [u8; 2]| -> Option<ExtHeader<'_>> {
+            let off = u16::from_be_bytes(b);
+            if off == 0 {
+                return Some((0, None));
+            }
+            let d = data.get(usize::from(off)..)?;
+            let fmt = be::u16_at(d, 0)?;
+            if fmt != 1 {
+                return Some((0, None));
+            }
+            let inner = be::u16_at(d, 2)?;
+            let inner_off = be::u32_at(d, 4)?;
+            if inner == 0 || inner == extension {
+                return None;
+            }
+            Some((inner, Some((d, inner_off))))
+        };
+        for (i, &b) in chunks.iter().enumerate() {
+            let Some((cur, body)) = header_type(b) else {
+                *budget = saved;
+                return false;
+            };
+            match first {
+                None => {
+                    first = Some(cur);
+                    known_first = cur != 0 && known(cur, positioning);
+                }
+                Some(f) if cur != f => {
+                    *budget = saved;
+                    return false;
+                }
+                _ => {}
+            }
+            if known_first
+                && let Some((d, inner_off)) = body
+                && !target(d, inner_off, |t| subtable_body(t, cur, positioning, budget))
+            {
+                let rest = chunks.get(i.saturating_add(1)..).unwrap_or(&[]);
+                if rest
+                    .iter()
+                    .any(|&rb| header_type(rb).is_none_or(|(rc, _)| Some(rc) != first))
+                {
+                    *budget = saved;
+                }
+                return false;
+            }
         }
-        let first = chunks
-            .first()
-            .map_or(0, |&b| ext_type_of(data, u16::from_be_bytes(b), extension));
-        if chunks
-            .get(1..)
-            .unwrap_or(&[])
-            .iter()
-            .any(|&b| ext_type_of(data, u16::from_be_bytes(b), extension) != first)
-        {
-            return false;
-        }
-        if first == 0 {
-            return chunks.iter().all(|&b| {
-                let off = u16::from_be_bytes(b);
-                off == 0
-                    || data
-                        .get(usize::from(off)..)
-                        .and_then(|d| be::u16_at(d, 0))
-                        .is_some_and(|fmt| fmt != 1)
-            });
-        }
-        return !known(first, positioning)
-            || chunks.iter().all(|&b| {
-                let off = u16::from_be_bytes(b);
-                off != 0
-                    && data.get(usize::from(off)..).is_some_and(|d| {
-                        be::u32_at(d, 4).is_some_and(|inner_off| {
-                            target(d, inner_off, |t| {
-                                subtable_body(t, first, positioning, budget)
-                            })
-                        })
-                    })
-            });
+        return true;
     }
     !known(ty, positioning)
         || chunks.iter().all(|&b| {

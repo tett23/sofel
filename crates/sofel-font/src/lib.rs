@@ -114,10 +114,7 @@ use sofel_read::os2::Os2;
 use sofel_read::post::Post;
 use sofel_read::sfnt::{FontFile, Sfnt};
 use sofel_read::vorg::Vorg;
-use sofel_read::{
-    CountWidth, GlyphId, ReadError, Tag, base, cmap, glyf, head, hhea, hmtx, math, maxp, os2, post,
-    vhea, vmtx, vorg,
-};
+use sofel_read::{CountWidth, GlyphId, ReadError, Tag, head, post};
 
 /// Why a font could not be opened.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -181,17 +178,24 @@ impl<'a> Metrics<'a> {
     /// tables when they give any metrics, otherwise the narrow ones. The
     /// header must pass HarfBuzz's checks (version 1, all fields
     /// present); otherwise it counts as giving no long metrics.
-    fn dual(sfnt: &Sfnt<'a>, tags: [(Tag, Tag, CountWidth); 2], num_glyphs: u32) -> Metrics<'a> {
-        let one = |(hea_tag, mtx_tag, width): (Tag, Tag, CountWidth)| {
-            let long = hea(sfnt, hea_tag, width).map_or(0, |h| h.number_of_h_metrics());
-            Metrics::new(sfnt.table(mtx_tag), long, num_glyphs)
-        };
-        let [narrow, wide] = tags;
-        let upper = one(wide);
+    fn dual_parsed(
+        narrow: (Option<Hhea<'a>>, Option<&'a [u8]>),
+        wide: (Option<Hhea<'a>>, Option<&'a [u8]>),
+        num_glyphs: u32,
+    ) -> Metrics<'a> {
+        let upper = Metrics::new(
+            wide.1,
+            wide.0.map_or(0, |h| h.number_of_h_metrics()),
+            num_glyphs,
+        );
         if upper.num_bearings != 0 {
             upper
         } else {
-            one(narrow)
+            Metrics::new(
+                narrow.1,
+                narrow.0.map_or(0, |h| h.number_of_h_metrics()),
+                num_glyphs,
+            )
         }
     }
 
@@ -248,15 +252,96 @@ impl<'a> Metrics<'a> {
     }
 }
 
-/// An `hhea`-shaped header that can be read: version 1 and all fields
-/// present (HarfBuzz's `_hea::sanitize`).
-fn hea<'a>(sfnt: &Sfnt<'a>, tag: Tag, width: CountWidth) -> Option<Hhea<'a>> {
-    sfnt.table(tag).and_then(|d| Hhea::new(d, width).ok())
+/// The first-match slices collected in one linear pass over `sfnt.records()`.
+#[derive(Default)]
+struct FontTables<'a> {
+    head: Option<&'a [u8]>,
+    bhed: Option<&'a [u8]>,
+    maxp: Option<&'a [u8]>,
+    maxp_wide: Option<&'a [u8]>,
+    hhea: Option<&'a [u8]>,
+    hhea_wide: Option<&'a [u8]>,
+    hmtx: Option<&'a [u8]>,
+    hmtx_wide: Option<&'a [u8]>,
+    vhea: Option<&'a [u8]>,
+    vhea_wide: Option<&'a [u8]>,
+    vmtx: Option<&'a [u8]>,
+    vmtx_wide: Option<&'a [u8]>,
+    cmap: Option<&'a [u8]>,
+    os2: Option<&'a [u8]>,
+    post: Option<&'a [u8]>,
+    vorg: Option<&'a [u8]>,
+    base: Option<&'a [u8]>,
+    math: Option<&'a [u8]>,
+    glyf: Option<&'a [u8]>,
+    glyf_wide: Option<&'a [u8]>,
+    loca: Option<&'a [u8]>,
+    loca_wide: Option<&'a [u8]>,
+    cff: Option<&'a [u8]>,
+    cff2: Option<&'a [u8]>,
+    sbix: Option<&'a [u8]>,
+    fvar: Option<&'a [u8]>,
+    mvar: Option<&'a [u8]>,
+    hvar: Option<&'a [u8]>,
+    vvar: Option<&'a [u8]>,
+    gvar: Option<&'a [u8]>,
+    gvar_wide: Option<&'a [u8]>,
 }
 
-/// HarfBuzz's pair of headers: the wide one when it is there.
-fn dual_hea<'a>(sfnt: &Sfnt<'a>, narrow: Tag, wide: Tag) -> Option<Hhea<'a>> {
-    hea(sfnt, wide, CountWidth::U24).or_else(|| hea(sfnt, narrow, CountWidth::U16))
+impl<'a> FontTables<'a> {
+    /// Collects all tables needed by [`Font::open`] in one pass over the SFNT
+    /// directory, preserving first-match semantics even when a directory is
+    /// unsorted or has duplicate tags with an out-of-bounds first record.
+    fn collect(sfnt: &Sfnt<'a>) -> Self {
+        let mut t = Self::default();
+        let mut seen = 0u32;
+        let file = sfnt.file();
+        for r in sfnt.records() {
+            let (bit, slot) = match &r.tag.0 {
+                b"head" => (1 << 0, &mut t.head),
+                b"bhed" => (1 << 1, &mut t.bhed),
+                b"maxp" => (1 << 2, &mut t.maxp),
+                b"MAXP" => (1 << 3, &mut t.maxp_wide),
+                b"hhea" => (1 << 4, &mut t.hhea),
+                b"HHEA" => (1 << 5, &mut t.hhea_wide),
+                b"hmtx" => (1 << 6, &mut t.hmtx),
+                b"HMTX" => (1 << 7, &mut t.hmtx_wide),
+                b"vhea" => (1 << 8, &mut t.vhea),
+                b"VHEA" => (1 << 9, &mut t.vhea_wide),
+                b"vmtx" => (1 << 10, &mut t.vmtx),
+                b"VMTX" => (1 << 11, &mut t.vmtx_wide),
+                b"cmap" => (1 << 12, &mut t.cmap),
+                b"OS/2" => (1 << 13, &mut t.os2),
+                b"post" => (1 << 14, &mut t.post),
+                b"VORG" => (1 << 15, &mut t.vorg),
+                b"BASE" => (1 << 16, &mut t.base),
+                b"MATH" => (1 << 17, &mut t.math),
+                b"glyf" => (1 << 18, &mut t.glyf),
+                b"GLYF" => (1 << 19, &mut t.glyf_wide),
+                b"loca" => (1 << 20, &mut t.loca),
+                b"LOCA" => (1 << 21, &mut t.loca_wide),
+                b"CFF " => (1 << 22, &mut t.cff),
+                b"CFF2" => (1 << 23, &mut t.cff2),
+                b"sbix" => (1 << 24, &mut t.sbix),
+                b"fvar" => (1 << 25, &mut t.fvar),
+                b"MVAR" => (1 << 26, &mut t.mvar),
+                b"HVAR" => (1 << 27, &mut t.hvar),
+                b"VVAR" => (1 << 28, &mut t.vvar),
+                b"gvar" => (1 << 29, &mut t.gvar),
+                b"GVAR" => (1 << 30, &mut t.gvar_wide),
+                _ => continue,
+            };
+            if seen & bit == 0 {
+                seen |= bit;
+                *slot = r.data(file);
+            }
+        }
+        t
+    }
+
+    fn has_outline(&self) -> bool {
+        self.glyf.is_some() || self.glyf_wide.is_some() || self.cff.is_some() || self.cff2.is_some()
+    }
 }
 
 /// The horizontal metrics as FreeType reads them (`tt_face_load_hhea`,
@@ -273,18 +358,18 @@ impl<'a> FtMetrics<'a> {
     /// `HHEA` and `HMTX` when there is no `hhea`. Empty when the header
     /// cannot be read or the metrics table is missing (FreeType then
     /// fails to open the face).
-    fn new(sfnt: &Sfnt<'a>) -> FtMetrics<'a> {
-        let wide = sfnt.table(glyf::TAG_WIDE).is_some() || sfnt.table(hhea::TAG).is_none();
-        let (hhea_tag, hmtx_tag, width) = if wide {
-            (hhea::TAG_WIDE, hmtx::TAG_WIDE, CountWidth::U24)
+    fn from_tables(
+        tables: &FontTables<'a>,
+        hhea_narrow: Option<Hhea<'a>>,
+        hhea_wide: Option<Hhea<'a>>,
+    ) -> FtMetrics<'a> {
+        let wide = tables.glyf_wide.is_some() || tables.hhea.is_none();
+        let (long_metrics, hmtx) = if wide {
+            (hhea_wide.map(|h| h.number_of_h_metrics()), tables.hmtx_wide)
         } else {
-            (hhea::TAG, hmtx::TAG, CountWidth::U16)
+            (hhea_narrow.map(|h| h.number_of_h_metrics()), tables.hmtx)
         };
-        let long_metrics = sfnt
-            .table(hhea_tag)
-            .and_then(|d| Hhea::new(d, width).ok())
-            .map(|h| h.number_of_h_metrics());
-        match (long_metrics, sfnt.table(hmtx_tag)) {
+        match (long_metrics, hmtx) {
             (Some(long_metrics), Some(hmtx)) => FtMetrics { hmtx, long_metrics },
             _ => FtMetrics::default(),
         }
@@ -294,11 +379,6 @@ impl<'a> FtMetrics<'a> {
     fn left_side_bearing(&self, glyph: GlyphId) -> i16 {
         crate::ft::ft_metrics_bearing(self.hmtx, self.long_metrics, glyph)
     }
-}
-
-/// The tag of `sbix`.
-fn sbix_tag() -> Tag {
-    Tag::new(b"sbix")
 }
 
 /// FreeType's `has_outline` (`sfnt_load_face`): `glyf`, `GLYF`, `CFF `
@@ -515,15 +595,6 @@ fn best_subtable<'a>(c: &Cmap<'a>) -> Option<(Option<Subtable<'a>>, (u16, u16))>
             (subtable, key)
         })
     })
-}
-
-/// HarfBuzz's head (`head::sanitize`): the `head` table, never `bhed`,
-/// when it is at least 54 bytes long, its major version is 1 and its
-/// `magicNumber` is 0x5F0F3CF5 (root ADR 0220).
-fn hb_head<'a>(sfnt: &Sfnt<'a>) -> Option<Head<'a>> {
-    sfnt.table(head::TAG)
-        .and_then(|d| Head::new(d).ok())
-        .filter(|h| h.magic_number() == head::MAGIC_NUMBER)
 }
 
 /// HarfBuzz's `unicode_to_macroman`. Like HarfBuzz on little-endian
@@ -752,46 +823,50 @@ impl<'a> Font<'a> {
             }
             FontFile::Dfont(_) => return Err(FontError::IndexOutOfRange),
         };
+        let tables = FontTables::collect(&sfnt);
         // FreeType reads Apple's `bhed` instead of `head` for fonts
         // without outlines, unless they have `sbix` (sfobjs.c).
-        let apple_sbit = !has_outline(&sfnt) && sfnt.table(sbix_tag()).is_none();
+        let apple_sbit = !tables.has_outline() && tables.sbix.is_none();
+        let head_view = tables.head.and_then(|d| Head::new(d).ok());
         let head = apple_sbit
-            .then(|| sfnt.table(head::TAG_BHED).and_then(|d| Head::new(d).ok()))
+            .then(|| tables.bhed.and_then(|d| Head::new(d).ok()))
             .flatten()
-            .or_else(|| sfnt.table(head::TAG).and_then(|d| Head::new(d).ok()))
+            .or(head_view)
             .or(fallback)
             .ok_or(FontError::NoHead)?;
-        let hb_head = hb_head(&sfnt);
+        let hb_head = head_view.filter(|h| h.magic_number() == head::MAGIC_NUMBER);
 
-        let glyphs = |tag, width| {
-            sfnt.table(tag)
-                .and_then(|d| Maxp::new(d, width).ok())
+        let glyphs = |data: Option<&'a [u8]>, width| {
+            data.and_then(|d| Maxp::new(d, width).ok())
                 .map(|m| m.num_glyphs())
         };
-        let num_glyphs = glyphs(maxp::TAG_WIDE, CountWidth::U24)
-            .or_else(|| glyphs(maxp::TAG, CountWidth::U16))
+        let num_glyphs = glyphs(tables.maxp_wide, CountWidth::U24)
+            .or_else(|| glyphs(tables.maxp, CountWidth::U16))
             .unwrap_or(0);
 
-        let metrics = Metrics::dual(
-            &sfnt,
-            [
-                (hhea::TAG, hmtx::TAG, CountWidth::U16),
-                (hhea::TAG_WIDE, hmtx::TAG_WIDE, CountWidth::U24),
-            ],
+        let hhea_wide = tables
+            .hhea_wide
+            .and_then(|d| Hhea::new(d, CountWidth::U24).ok());
+        let hhea_narrow = tables.hhea.and_then(|d| Hhea::new(d, CountWidth::U16).ok());
+        let vhea_wide = tables
+            .vhea_wide
+            .and_then(|d| Hhea::new(d, CountWidth::U24).ok());
+        let vhea_narrow = tables.vhea.and_then(|d| Hhea::new(d, CountWidth::U16).ok());
+
+        let metrics = Metrics::dual_parsed(
+            (hhea_narrow, tables.hmtx),
+            (hhea_wide, tables.hmtx_wide),
             num_glyphs,
         );
-        let vmetrics = Metrics::dual(
-            &sfnt,
-            [
-                (vhea::TAG, vmtx::TAG, CountWidth::U16),
-                (vhea::TAG_WIDE, vmtx::TAG_WIDE, CountWidth::U24),
-            ],
+        let vmetrics = Metrics::dual_parsed(
+            (vhea_narrow, tables.vmtx),
+            (vhea_wide, tables.vmtx_wide),
             num_glyphs,
         );
 
-        let cmap_table = sfnt.table(cmap::TAG).and_then(|d| Cmap::new(d).ok());
+        let cmap_table = tables.cmap.and_then(|d| Cmap::new(d).ok());
         let best = cmap_table.as_ref().and_then(best_subtable);
-        let os2_view = sfnt.table(os2::TAG).and_then(|d| Os2::new(d).ok());
+        let os2_view = tables.os2.and_then(|d| Os2::new(d).ok());
         // OS2::get_font_page: the high byte of fsSelection in version 0.
         let page = os2_view
             .filter(|o| o.version() == 0)
@@ -810,18 +885,15 @@ impl<'a> Font<'a> {
         let cmap = best.and_then(|(s, _)| s);
         let uvs = cmap_table.as_ref().and_then(uvs_subtable);
 
-        let post = sfnt
-            .table(post::TAG)
-            .and_then(|d| Post::new(d).ok())
-            .filter(|p| {
-                matches!(
-                    p.version(),
-                    post::VERSION_1 | post::VERSION_2 | post::VERSION_3
-                )
-            });
+        let post = tables.post.and_then(|d| Post::new(d).ok()).filter(|p| {
+            matches!(
+                p.version(),
+                post::VERSION_1 | post::VERSION_2 | post::VERSION_3
+            )
+        });
 
-        let has_variable_h_extents = sfnt
-            .table(sofel_read::mvar::TAG)
+        let has_variable_h_extents = tables
+            .mvar
             .and_then(|data| sofel_read::mvar::Mvar::new(data).ok())
             .is_some_and(|mvar| {
                 [b"hasc", b"hdsc", b"hlgp"]
@@ -833,19 +905,45 @@ impl<'a> Font<'a> {
         let ft_formats = (head.index_to_loc_format(), head.glyph_data_format());
         let hb_formats =
             hb_head.map_or((0, 0), |h| (h.index_to_loc_format(), h.glyph_data_format()));
-        let glyf = glyf_data::Glyf::new(&sfnt, ft_formats, num_glyphs);
+        let glyf = glyf_data::Glyf::from_tables(
+            tables.glyf,
+            tables.loca,
+            tables.glyf_wide,
+            tables.loca_wide,
+            ft_formats,
+            num_glyphs,
+        );
         let hb_glyf = if hb_formats == ft_formats {
             glyf
         } else {
-            glyf_data::Glyf::new(&sfnt, hb_formats, num_glyphs)
+            glyf_data::Glyf::from_tables(
+                tables.glyf,
+                tables.loca,
+                tables.glyf_wide,
+                tables.loca_wide,
+                hb_formats,
+                num_glyphs,
+            )
         };
-        let var_tables = if sfnt.table(sofel_read::fvar::TAG).is_some() {
-            var::VarTables::open(&sfnt, sfnt.table(glyf::TAG_WIDE).is_some())
+        let wide_glyf = tables.glyf_wide.is_some();
+        let var_tables = if tables.fvar.is_some() {
+            var::VarTables::open_from_tables(
+                tables.hvar,
+                tables.vvar,
+                tables.mvar.is_some(),
+                if wide_glyf {
+                    tables.gvar_wide
+                } else {
+                    tables.gvar
+                },
+                wide_glyf,
+            )
         } else {
             var::VarTables::default()
         };
 
-        let hhea = dual_hea(&sfnt, hhea::TAG, hhea::TAG_WIDE);
+        let hhea = hhea_wide.or(hhea_narrow);
+        let ft_metrics = FtMetrics::from_tables(&tables, hhea_narrow, hhea_wide);
         Ok(Font {
             sfnt,
             face_index: index,
@@ -856,24 +954,24 @@ impl<'a> Font<'a> {
             metrics,
             vmetrics,
             has_variable_h_extents,
-            ft_metrics: FtMetrics::new(&sfnt),
+            ft_metrics,
             cmap,
             remap,
             uvs,
             os2: os2_view,
             hhea,
             hb_h_line: metrics::hb_h_line(os2_view, hhea),
-            vhea: dual_hea(&sfnt, vhea::TAG, vhea::TAG_WIDE),
+            vhea: vhea_wide.or(vhea_narrow),
             post,
-            vorg: sfnt.table(vorg::TAG).and_then(|d| Vorg::new(d).ok()),
+            vorg: tables.vorg.and_then(|d| Vorg::new(d).ok()),
             glyf,
             hb_glyf,
-            base: sfnt
-                .table(base::TAG)
+            base: tables
+                .base
                 .filter(|d| base_sanitize::sane(d))
                 .and_then(|d| Base::new(d).ok()),
-            math: sfnt
-                .table(math::TAG)
+            math: tables
+                .math
                 .filter(|d| math_sanitize::sane(d))
                 .and_then(|d| Math::new(d).ok()),
             shaping_tables: None,
