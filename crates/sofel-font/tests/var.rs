@@ -4446,3 +4446,299 @@ fn adr0448_i3_hb_glyf_metrics_and_unscaled_component_parity() {
     assert_eq!(cbox.y_min, 2.0);
     assert_eq!(cbox.y_max, 112.0);
 }
+
+#[test]
+#[allow(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::arithmetic_side_effects
+)]
+fn adr0450_i4_hb_child_cache_parity_and_boundaries() {
+    use std::path::PathBuf;
+
+    // Build a variable glyf font with:
+    // - 36 simple glyphs of 500 points each (> 16,384 total points to wrap HbChildCache ring)
+    // - composites testing delayed USE_MY_METRICS, 2-way collisions, >64 depth, and budget exhaustion
+    let make_simple = |pts: usize| {
+        let mut g = Buf::new()
+            .i16(1)
+            .i16(10)
+            .i16(0)
+            .i16(1000)
+            .i16(100)
+            .u16((pts - 1) as u16)
+            .u16(0);
+        for _ in 0..pts {
+            g = g.u8(0x01 | 0x02 | 0x10 | 0x20);
+        }
+        for i in 0..pts {
+            g = g.u8(if i == 0 { 10 } else { 2 });
+        }
+        g.done()
+    };
+    let composite = |c0: u16, m0: bool, c1: u16, m1: bool| {
+        let f0 = 0x0002 | 0x0020 | if m0 { 0x0200 } else { 0 };
+        let f1 = 0x0002 | if m1 { 0x0200 } else { 0 };
+        Buf::new()
+            .i16(-1)
+            .i16(0)
+            .i16(0)
+            .i16(1000)
+            .i16(200)
+            .u16(f0)
+            .u16(c0)
+            .u8(5)
+            .u8(7)
+            .u16(f1)
+            .u16(c1)
+            .u8(15)
+            .u8(25)
+            .done()
+    };
+
+    // GIDs 30, 263, 640 all map to bucket 277 under `(g * 0x9E37_79B1 >> 23) & 0x1ff`.
+    let mut glyphs = vec![Vec::new()];
+    for _ in 1..=36 {
+        glyphs.push(make_simple(500));
+    }
+    glyphs.resize(641, Vec::new());
+    glyphs[263] = make_simple(500);
+    glyphs[640] = make_simple(500);
+    let comp_start = glyphs.len() as u16;
+    // comp_start: (1 without USE_MY_METRICS, 2 without)
+    glyphs.push(composite(1, false, 2, false));
+    // comp_start + 1: (1 WITH USE_MY_METRICS, 3 without) -> tests delayed USE_MY_METRICS
+    glyphs.push(composite(1, true, 3, false));
+    // comp_start + 2..4: genuine 2-way collision & eviction on bucket 277 (30, 263, 640)
+    glyphs.push(composite(30, false, 263, false));
+    glyphs.push(composite(640, true, 30, false));
+    // Ring wrap across 1..=36
+    for pair in 0..18u16 {
+        let a = 1 + (pair * 2) % 36;
+        let b = 1 + (pair * 2 + 1) % 36;
+        glyphs.push(composite(a, pair % 2 == 0, b, false));
+    }
+    let comp_end = glyphs.len() as u16;
+    // Deep chain (> 64 depth = MAX_DEPTH) ending at simple glyph 1
+    let deep_start = glyphs.len() as u16;
+    for d in 0..68u16 {
+        let target = if d == 0 { 1 } else { deep_start + d - 1 };
+        glyphs.push(
+            Buf::new()
+                .i16(-1)
+                .i16(0)
+                .i16(0)
+                .i16(100)
+                .i16(100)
+                .u16(0x0002)
+                .u16(target)
+                .u8(0)
+                .u8(0)
+                .done(),
+        );
+    }
+    let deep_gid = glyphs.len() as u32 - 1;
+
+    let n_glyphs = glyphs.len() as u16;
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[50..52].copy_from_slice(&1i16.to_be_bytes());
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&n_glyphs.to_be_bytes());
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[34..36].copy_from_slice(&n_glyphs.to_be_bytes());
+    let mut hmtx = Vec::new();
+    for g in 0..n_glyphs {
+        hmtx.extend_from_slice(&(500u16 + g).to_be_bytes());
+        hmtx.extend_from_slice(&((g as i16) * 2 - 10).to_be_bytes());
+    }
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in &glyphs {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(400 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let mut gvar = vec![0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    let shared_off = 20 + (usize::from(n_glyphs) + 1) * 4;
+    gvar[8..12].copy_from_slice(&(shared_off as u32).to_be_bytes());
+    gvar[12..14].copy_from_slice(&n_glyphs.to_be_bytes());
+    gvar[14..16].copy_from_slice(&1u16.to_be_bytes());
+    let data_off = shared_off + 2;
+    gvar[16..20].copy_from_slice(&(data_off as u32).to_be_bytes());
+    gvar.resize(data_off, 0);
+    gvar[shared_off..shared_off + 2].copy_from_slice(&0x4000i16.to_be_bytes());
+    for g in 0..n_glyphs {
+        let off = gvar.len() - data_off;
+        gvar[20 + usize::from(g) * 4..24 + usize::from(g) * 4]
+            .copy_from_slice(&(off as u32).to_be_bytes());
+        if (1..=36).contains(&g) || g == 263 || g == 640 {
+            let mut deltas = Vec::new();
+            let mut rem = 504usize;
+            while rem > 0 {
+                let n = rem.min(64);
+                deltas.push((n - 1) as u8);
+                deltas.extend(core::iter::repeat_n(4u8, n));
+                rem -= n;
+            }
+            let mut rem = 504usize;
+            while rem > 0 {
+                let n = rem.min(64);
+                deltas.push((n - 1) as u8);
+                deltas.extend(core::iter::repeat_n(2u8, n));
+                rem -= n;
+            }
+            let mut chunk = vec![0, 1, 0, 8];
+            chunk.extend_from_slice(&(deltas.len() as u16).to_be_bytes());
+            chunk.extend_from_slice(&0u16.to_be_bytes());
+            chunk.extend_from_slice(&deltas);
+            gvar.extend_from_slice(&chunk);
+        }
+    }
+    let end = gvar.len() - data_off;
+    gvar[20 + usize::from(n_glyphs) * 4..24 + usize::from(n_glyphs) * 4]
+        .copy_from_slice(&(end as u32).to_be_bytes());
+
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let bytes = sfnt(&tables);
+    let font1 = Font::new(&bytes, 0).unwrap();
+    let copy_bytes = bytes.clone();
+    let font2 = Font::new(&copy_bytes, 0).unwrap();
+
+    let mut loc500 = Location::new(
+        &font1,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 500.0,
+        }],
+    );
+    loc500.prepare(&font1);
+    let mut loc750 = Location::new(
+        &font1,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 750.0,
+        }],
+    );
+    loc750.prepare(&font1);
+    let loc_f2 = Location::new(
+        &font2,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 600.0,
+        }],
+    );
+
+    let mut reused = GlyphScratch::default();
+    for inst in [
+        font1.instance(&loc500),
+        font1.instance(&loc750),
+        font2.instance(&loc_f2),
+        font1.instance(&loc500),
+    ] {
+        for _ in 0..2 {
+            for gid in u32::from(comp_start)..u32::from(comp_end) {
+                let mut fresh = GlyphScratch::default();
+                assert_eq!(
+                    inst.glyf_extents_with_scratch(GlyphId(gid), &mut reused),
+                    inst.glyf_extents_with_scratch(GlyphId(gid), &mut fresh),
+                    "extents mismatch gid={gid}"
+                );
+                assert_eq!(
+                    inst.varied_glyf_control_box(GlyphId(gid), &mut reused),
+                    inst.varied_glyf_control_box(GlyphId(gid), &mut fresh),
+                    "cbox mismatch gid={gid}"
+                );
+            }
+        }
+        reused.clear();
+    }
+
+    // Exceeding MAX_DEPTH (64) must still return None even after child gid 1 is cached.
+    let inst = font1.instance(&loc500);
+    inst.glyf_extents_with_scratch(GlyphId(u32::from(comp_start) + 1), &mut reused)
+        .unwrap();
+    assert_eq!(
+        inst.glyf_extents_with_scratch(GlyphId(deep_gid), &mut reused),
+        None
+    );
+    assert_eq!(
+        inst.glyf_extents_with_scratch(GlyphId(deep_gid), &mut GlyphScratch::default()),
+        None
+    );
+
+    // Real variable fonts parity check (wght=500).
+    let root = std::env::var_os("SOFEL_TESTDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"));
+    for rel in [
+        "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
+        "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
+    ] {
+        let path = root.join(rel);
+        let Ok(data) = std::fs::read(&path) else {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "missing {}",
+                path.display()
+            );
+            continue;
+        };
+        let font = Font::new(&data, 0).unwrap();
+        let mut loc = Location::new(
+            &font,
+            None,
+            &[Variation {
+                tag: Tag::new(b"wght"),
+                value: 500.0,
+            }],
+        );
+        loc.prepare(&font);
+        let inst = font.instance(&loc);
+        let mut reused = GlyphScratch::default();
+        for pass in 0..2 {
+            for gid in 0..font.num_glyphs() {
+                let mut fresh = GlyphScratch::default();
+                assert_eq!(
+                    inst.glyf_extents_with_scratch(GlyphId(gid), &mut reused),
+                    inst.glyf_extents_with_scratch(GlyphId(gid), &mut fresh),
+                    "{rel} pass={pass} gid={gid}"
+                );
+            }
+        }
+    }
+}
