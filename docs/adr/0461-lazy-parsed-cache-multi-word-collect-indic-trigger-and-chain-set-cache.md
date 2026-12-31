@@ -1,6 +1,6 @@
 # ADR 0461: `LazyParsedCache` 遅延初期化、多ワード `collect_words_into`、Indic トリガ短絡、`chain_rules` 添字キャッシュ、および冷経路 `hit_mask` 維持
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
