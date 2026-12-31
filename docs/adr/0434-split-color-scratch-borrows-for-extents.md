@@ -1,6 +1,6 @@
 # ADR 0434: カラー字形範囲計算での Scratch 分離借用と COLR 重複探索の削減
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
