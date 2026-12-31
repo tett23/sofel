@@ -1,6 +1,6 @@
 # ADR 0458: 短行シェーピングの 3 バイト UTF-8 復号、CJK 判定、正規化短絡、および `collect_present` の整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
