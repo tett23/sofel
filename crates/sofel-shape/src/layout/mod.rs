@@ -350,6 +350,26 @@ impl MarkSetPages {
         }
     }
 
+    #[inline]
+    pub(crate) fn ensure_prepared(&mut self, mark_sets: Option<MarkGlyphSets<'_>>, set: u32) {
+        let Ok(set_u16) = u16::try_from(set) else {
+            return;
+        };
+        let Some(marks) = mark_sets else {
+            return;
+        };
+        let idx = usize::from(set_u16);
+        if idx >= marks.len() {
+            return;
+        }
+        if matches!(self.sets.get(idx), Some(MarkSetState::Unbuilt) | None) {
+            if self.sets.len() < marks.len() {
+                self.sets.resize(marks.len(), MarkSetState::Unbuilt);
+            }
+            let _ = self.ensure_set(marks, idx);
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn covers(
         &mut self,

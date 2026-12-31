@@ -923,10 +923,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let has_classes = self.has_glyph_classes;
         let cur_idx = self.buffer.idx;
         let cur_len = self.buffer.len;
-        let in_place = !ligature
-            && !component
-            && (!self.buffer.have_output
-                || (!self.buffer.have_separate_output && self.buffer.out_len == cur_idx));
         let gdef_props = if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
             let props = if has_classes {
                 let gdef = &self.plan.layout.gdef;
@@ -940,6 +936,11 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
                 note_glyph(self.plan, lc, self.table, glyph);
                 if self.table == GSUB && lc.column_word != usize::MAX {
                     let cw = lc.column_word;
+                    let in_place = !ligature
+                        && !component
+                        && (!self.buffer.have_output
+                            || (!self.buffer.have_separate_output
+                                && self.buffer.out_len == cur_idx));
                     if in_place && lc.column_len == cur_len {
                         if let (Some(g), Some(slot)) =
                             (lc.glyph_lookups.get(self.table), lc.column.get_mut(cur_idx))
@@ -957,9 +958,14 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         } else {
             0
         };
-        let at = self.buffer.idx;
-        let mut props =
-            self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0) | gprops::SUBSTITUTED;
+        let mut props = self
+            .buffer
+            .soa
+            .glyph_props
+            .get(cur_idx)
+            .copied()
+            .unwrap_or(0)
+            | gprops::SUBSTITUTED;
         if ligature {
             props |= gprops::LIGATED;
             props &= !gprops::MULTIPLIED;
@@ -967,7 +973,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if component {
             props |= gprops::MULTIPLIED;
         }
-        if let Some(gp) = self.buffer.soa.glyph_props.get_mut(at) {
+        if let Some(gp) = self.buffer.soa.glyph_props.get_mut(cur_idx) {
             *gp = if has_classes {
                 (props & gprops::PRESERVE) | gdef_props
             } else if class_guess != 0 {
@@ -2449,10 +2455,21 @@ fn read_rule_match<'a>(
         if let Some(idx) = rm.checked_sub(crate::buffer::RULE_META_CLASSES_BASE)
             && let Some(&meta) = lc.rule_class_metas.get(idx as usize)
         {
+            let resolve_cd = |cd_idx: Option<u16>, off: u32, len: u32| {
+                if cd_idx.is_some_and(|i| {
+                    lc.class_defs
+                        .get(i as usize)
+                        .is_some_and(|(_, v)| v.is_some())
+                }) {
+                    ClassDef::empty()
+                } else {
+                    class_def_from_slice(raw_bytes, off, len)
+                }
+            };
             return RuleMatch::Classes {
-                backtrack: class_def_from_slice(raw_bytes, meta.bt_off, meta.bt_len),
-                input: class_def_from_slice(raw_bytes, meta.in_off, meta.in_len),
-                lookahead: class_def_from_slice(raw_bytes, meta.la_off, meta.la_len),
+                backtrack: resolve_cd(meta.bt_cd_idx, meta.bt_off, meta.bt_len),
+                input: resolve_cd(meta.in_cd_idx, meta.in_off, meta.in_len),
+                lookahead: resolve_cd(meta.la_cd_idx, meta.la_off, meta.la_len),
                 bt_cd_idx: meta.bt_cd_idx,
                 in_cd_idx: meta.in_cd_idx,
                 la_cd_idx: meta.la_cd_idx,
@@ -3024,6 +3041,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
             .and_then(|lc| candidates(c.plan, lc, table, index, (sub_start, sub_len), cur_cp))
     };
     while from_pos < sub_len {
+        let mut cov_index: Option<u32> = None;
         let hit = {
             let Some(lc) = c.buffer.lazy_cache.as_deref() else {
                 break;
@@ -3044,6 +3062,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                     c.replace_glyph(one.value);
                     return true;
                 }
+                cov_index = Some(one.value);
                 end = from_pos.wrapping_add(1);
             }
             next_lazy_sub_hit::<TRACK_UNSAFE>(
@@ -3150,6 +3169,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         meta.pair_index,
                         meta.pair_cov_map,
                         meta.digest_second,
+                        cov_index,
                     )
                 {
                     if applied {
@@ -3165,6 +3185,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         &meta,
                         raw_bytes,
                         &mut raw_lookup_cache,
+                        cov_index,
                     )
                 } else {
                     apply_lazy_other_gpos::<TRACK_UNSAFE>(
@@ -3174,6 +3195,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         &meta,
                         raw_bytes,
                         &mut raw_lookup_cache,
+                        cov_index,
                     )
                 };
                 if applied {
@@ -3193,7 +3215,22 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
     meta: &LazySubMeta,
     raw_bytes: Option<&'a [u8]>,
     raw_lookup_cache: &mut Option<Lookup<'a>>,
+    cov_index: Option<u32>,
 ) -> bool {
+    if cov_index.is_some()
+        && meta.effective_type != gsub_view::CONTEXT
+        && meta.effective_type != gsub_view::CHAIN_CONTEXT
+        && let Some(slice) = meta.raw_slice(raw_bytes)
+        && let Ok(table) = gsub_view::parse(meta.effective_type, slice)
+    {
+        return super::gsub::apply_covered::<TRACK_UNSAFE>(
+            c,
+            &table,
+            meta.digest_second,
+            meta.context_id,
+            cov_index,
+        );
+    }
     let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<SubstSubtable<'a>> {
         if let Some(slice) = meta.raw_slice(raw_bytes) {
             return gsub_view::parse(meta.effective_type, slice).ok();
@@ -3234,14 +3271,26 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
             ..
         }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
-            super::gsub::apply::<TRACK_UNSAFE>(c, table, meta.digest_second, meta.context_id)
+            super::gsub::apply_covered::<TRACK_UNSAFE>(
+                c,
+                table,
+                meta.digest_second,
+                meta.context_id,
+                cov_index,
+            )
         } else {
             false
         };
         c.parsed_cache = Some(pc);
         applied
     } else if let Some(table) = parse_sub(raw_lookup_cache) {
-        super::gsub::apply::<TRACK_UNSAFE>(c, &table, meta.digest_second, meta.context_id)
+        super::gsub::apply_covered::<TRACK_UNSAFE>(
+            c,
+            &table,
+            meta.digest_second,
+            meta.context_id,
+            cov_index,
+        )
     } else {
         false
     }
@@ -3255,7 +3304,25 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
     meta: &LazySubMeta,
     raw_bytes: Option<&'a [u8]>,
     raw_lookup_cache: &mut Option<Lookup<'a>>,
+    cov_index: Option<u32>,
 ) -> bool {
+    if cov_index.is_some()
+        && meta.effective_type != gpos_view::CONTEXT
+        && meta.effective_type != gpos_view::CHAIN_CONTEXT
+        && let Some(slice) = meta.raw_slice(raw_bytes)
+        && let Ok(table) = gpos_view::parse(meta.effective_type, slice)
+    {
+        return super::gpos::apply_covered::<TRACK_UNSAFE>(
+            c,
+            &table,
+            None,
+            meta.pair_index,
+            meta.pair_cov_map,
+            meta.digest_second,
+            meta.context_id,
+            cov_index,
+        );
+    }
     let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<PosSubtable<'a>> {
         if let Some(slice) = meta.raw_slice(raw_bytes) {
             return gpos_view::parse(meta.effective_type, slice).ok();
@@ -3296,7 +3363,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
             ..
         }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
-            super::gpos::apply::<TRACK_UNSAFE>(
+            super::gpos::apply_covered::<TRACK_UNSAFE>(
                 c,
                 table,
                 None,
@@ -3304,6 +3371,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
                 meta.pair_cov_map,
                 meta.digest_second,
                 meta.context_id,
+                cov_index,
             )
         } else {
             false
@@ -3311,7 +3379,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
         c.parsed_cache = Some(pc);
         applied
     } else if let Some(table) = parse_sub(raw_lookup_cache) {
-        super::gpos::apply::<TRACK_UNSAFE>(
+        super::gpos::apply_covered::<TRACK_UNSAFE>(
             c,
             &table,
             None,
@@ -3319,6 +3387,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
             meta.pair_cov_map,
             meta.digest_second,
             meta.context_id,
+            cov_index,
         )
     } else {
         false
@@ -3767,9 +3836,71 @@ where
     Ok(start)
 }
 
+struct LazyMatchParts<'a> {
+    class_defs: &'a [((usize, usize), Option<super::pair_index::ClassValues>)],
+    class_cache: Option<&'a mut ClassCache>,
+    context_entries: &'a [crate::buffer::LazyCoverageEntry],
+    context_slots: &'a [u32],
+    context_subtables: &'a [super::context_index::ContextSubtable],
+}
+
+#[inline(always)]
+fn split_lazy_for_match<'a>(
+    lc: Option<&'a mut LazyLayoutCache>,
+    gdef: &super::Gdef<'_>,
+    props: u32,
+) -> (Option<&'a super::MarkSetPages>, Option<LazyMatchParts<'a>>) {
+    let Some(lc) = lc else {
+        return (None, None);
+    };
+    if props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 && !gdef.has_eager_mark_index() {
+        lc.mark_pages.ensure_prepared(gdef.mark_sets(), props >> 16);
+    }
+    let mark_pages = &lc.mark_pages;
+    let parts = LazyMatchParts {
+        class_defs: lc.class_defs.as_slice(),
+        class_cache: lc.class_cache.as_deref_mut(),
+        context_entries: lc.context_entries.as_slice(),
+        context_slots: lc.context_slots.as_slice(),
+        context_subtables: lc.context_subtables.as_slice(),
+    };
+    (Some(mark_pages), Some(parts))
+}
+
+#[inline(always)]
+fn kept_with_mark_pages(
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    props: u32,
+    soa: &SoaColumns,
+    at: usize,
+) -> bool {
+    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+    if u32::from(gp) & props & IGNORE_FLAGS != 0 {
+        return false;
+    }
+    if gp & gprops::MARK != 0 {
+        if props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
+            let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+            let set = props >> 16;
+            if let Some(mp) = mark_pages
+                && let Some(hit) = mp.covers_prepared(set as usize, cp)
+            {
+                return hit;
+            }
+            return gdef.mark_set_covers(set, cp);
+        }
+        let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
+        if props & mat != 0 {
+            return props & mat == u32::from(gp) & mat;
+        }
+    }
+    true
+}
+
 macro_rules! with_props0_matcher {
     ($matcher:expr, $lc:expr, $gsub_bytes:expr, $gpos_bytes:expr, |$pred:ident| $body:expr) => {{
-        let lc_opt: Option<&mut LazyLayoutCache> = $lc;
+        let lc_opt: Option<LazyMatchParts<'_>> = $lc;
         let gsub_bytes: Option<&[u8]> = $gsub_bytes;
         let gpos_bytes: Option<&[u8]> = $gpos_bytes;
         match $matcher {
@@ -3794,7 +3925,7 @@ macro_rules! with_props0_matcher {
                 let is_chained = matches!($matcher, MatchFn::ChainedClass(..));
                 let cached_cv = cd_idx.and_then(|idx| {
                     lc_opt
-                        .as_deref()
+                        .as_ref()
                         .and_then(|l| l.class_defs.get(idx as usize).and_then(|(_, v)| v.as_ref()))
                 });
                 if let Some(cv) = cached_cv {
@@ -3815,7 +3946,7 @@ macro_rules! with_props0_matcher {
                         $body
                     }
                 } else if is_chained {
-                    let mut cc = lc_opt.and_then(|l| l.class_cache.as_deref_mut());
+                    let mut cc = lc_opt.and_then(|l| l.class_cache);
                     #[allow(unused_mut)]
                     let mut $pred = |rel: usize, cp: u32| {
                         let cls = if let Some(cc) = cc.as_deref_mut() {
@@ -3834,18 +3965,47 @@ macro_rules! with_props0_matcher {
                 }
             }
             MatchFn::LazyCoverage { id, part, offset } => {
-                if let Some(lc) = lc_opt.as_deref() {
+                if let Some(lc) = lc_opt.as_ref() {
                     let slots = match part {
-                        LAZY_PART_SEQUENCE => lc.context_sequence(id),
-                        LAZY_PART_CHAIN_BT => lc.context_chained(id).map(|t| t.0),
-                        LAZY_PART_CHAIN_IN => lc.context_chained(id).map(|t| t.1),
-                        LAZY_PART_CHAIN_LA => lc.context_chained(id).map(|t| t.2),
-                        LAZY_PART_REV_BT => lc.context_reverse_chain(id).map(|t| t.0),
-                        LAZY_PART_REV_LA => lc.context_reverse_chain(id).map(|t| t.1),
+                        LAZY_PART_SEQUENCE => crate::buffer::context_sequence_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        ),
+                        LAZY_PART_CHAIN_BT => crate::buffer::context_chained_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        )
+                        .map(|t| t.0),
+                        LAZY_PART_CHAIN_IN => crate::buffer::context_chained_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        )
+                        .map(|t| t.1),
+                        LAZY_PART_CHAIN_LA => crate::buffer::context_chained_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        )
+                        .map(|t| t.2),
+                        LAZY_PART_REV_BT => crate::buffer::context_reverse_chain_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        )
+                        .map(|t| t.0),
+                        LAZY_PART_REV_LA => crate::buffer::context_reverse_chain_in(
+                            lc.context_subtables,
+                            lc.context_slots,
+                            id,
+                        )
+                        .map(|t| t.1),
                         _ => None,
                     };
                     let slots = slots.and_then(|s| s.get(offset..)).unwrap_or(&[]);
-                    let entries = lc.context_entries.as_slice();
+                    let entries = lc.context_entries;
                     #[allow(unused_mut)]
                     let mut $pred = |rel: usize, cp: u32| {
                         slots.get(rel).is_some_and(|&slot| {
@@ -3874,12 +4034,20 @@ macro_rules! with_props0_matcher {
                 };
                 $body
             }
-            other @ (MatchFn::Coverage(..) | MatchFn::Always) => {
-                let lc_ref = lc_opt.as_deref();
+            MatchFn::Coverage(coverages, offset) => {
                 #[allow(unused_mut)]
                 let mut $pred = |rel: usize, cp: u32| {
-                    other.matches_codepoint(cp, rel, lc_ref, gsub_bytes, gpos_bytes)
+                    coverages
+                        .get(offset.wrapping_add(rel))
+                        .ok()
+                        .flatten()
+                        .is_some_and(|cov| cov.get(GlyphId(cp)).is_some())
                 };
+                $body
+            }
+            MatchFn::Always => {
+                #[allow(unused_mut)]
+                let mut $pred = |_rel: usize, _cp: u32| true;
                 $body
             }
         }
@@ -4054,6 +4222,281 @@ where
     Ok(pos.wrapping_add(1))
 }
 
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn step_fore_kept(
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    props: u32,
+    next: usize,
+    end: usize,
+    soa: &SoaColumns,
+    links: &mut SkipLinks,
+) -> Option<usize> {
+    if props == 0 {
+        Some(next)
+    } else if props & !IGNORE_FLAGS == 0 {
+        links.fore_ignore(props, next, end, soa.glyph_props.as_slice())
+    } else {
+        links.fore(props, next, end, |at| {
+            kept_with_mark_pages(gdef, mark_pages, props, soa, at)
+        })
+    }
+}
+
+#[inline(always)]
+fn step_back_kept(
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    props: u32,
+    prev: usize,
+    out_soa: &SoaColumns,
+    links: &mut SkipLinks,
+) -> Option<usize> {
+    if props == 0 {
+        Some(prev)
+    } else if props & !IGNORE_FLAGS == 0 {
+        links.back_ignore(props, prev, out_soa.glyph_props.as_slice())
+    } else {
+        links.back(props, prev, |at| {
+            kept_with_mark_pages(gdef, mark_pages, props, out_soa, at)
+        })
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn match_input_general_with<F>(
+    has_di: bool,
+    idx: usize,
+    count: usize,
+    props: u32,
+    syl_limit: usize,
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    soa: &SoaColumns,
+    links: &mut SkipLinks,
+    positions: &mut MatchPositions,
+    iter_input: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<(usize, u32), usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let end = iter_input.end;
+    let Some(last) = end.checked_sub(1) else {
+        return Err(0);
+    };
+    let lmask = iter_input.mask;
+    let per_syl = iter_input.per_syllable && iter_input.syllable != 0;
+    let syl = iter_input.syllable;
+    let mut pos = idx;
+    let mut total: u32 = 0;
+    for rel in 0..count.wrapping_sub(1) {
+        let matched_at = loop {
+            if pos >= last {
+                iter_input.idx = last;
+                return Err(end);
+            }
+            let Some(at) = step_fore_kept(
+                gdef,
+                mark_pages,
+                props,
+                pos.wrapping_add(1),
+                end,
+                soa,
+                links,
+            ) else {
+                iter_input.idx = last;
+                return Err(end);
+            };
+            let skip = if has_di {
+                may_skip_kept(true, iter_input, soa, at)
+            } else {
+                Skip::No
+            };
+            let mask = soa.masks.get(at).copied().unwrap_or(0);
+            let syl_ok = if has_di {
+                !per_syl || soa.syllables.get(at).copied().unwrap_or(0) == syl
+            } else {
+                at < syl_limit
+            };
+            let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+            if mask & lmask != 0 && syl_ok && matches(rel, cp) {
+                break at;
+            }
+            if skip == Skip::No {
+                iter_input.idx = at;
+                return Err(at.wrapping_add(1));
+            }
+            pos = at;
+        };
+        pos = matched_at;
+        positions.set(rel.wrapping_add(1), matched_at);
+        let lp = soa.lig_props_at(matched_at);
+        if lp == 0 {
+            total = total.wrapping_add(1);
+        } else {
+            let this_lig_id = lp >> 5;
+            let this_lig_comp = if lp & crate::buffer::IS_LIG_BASE != 0 {
+                0
+            } else {
+                lp & 0x0F
+            };
+            if this_lig_id != 0 && this_lig_comp != 0 {
+                return Err(idx);
+            }
+            let gp = soa.glyph_props.get(matched_at).copied().unwrap_or(0);
+            let comps = if (gp & gprops::MULTIPLIED != 0) && this_lig_comp != 0 {
+                0
+            } else if (gp & gprops::LIGATURE != 0) && (lp & crate::buffer::IS_LIG_BASE != 0) {
+                lp & 0x0F
+            } else {
+                1
+            };
+            total = total.wrapping_add(u32::from(comps));
+        }
+    }
+    iter_input.idx = pos;
+    iter_input.data_pos = count.wrapping_sub(1);
+    let first_comps = u32::from(soa.lig_num_comps_at(idx));
+    positions.set(0, idx);
+    Ok((pos.wrapping_add(1), total.wrapping_add(first_comps)))
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn match_backtrack_general_with<F>(
+    has_di: bool,
+    bl: usize,
+    count: usize,
+    props: u32,
+    lmask: Mask,
+    per_syllable: bool,
+    syllable: u8,
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    out_soa: &SoaColumns,
+    links: &mut SkipLinks,
+    iter_context: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<usize, usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let check_syl = per_syllable && syllable != 0;
+    let mut pos = bl;
+    for rel in 0..count {
+        let matched_at = loop {
+            if pos == 0 {
+                iter_context.idx = 0;
+                return Err(0);
+            }
+            let Some(at) =
+                step_back_kept(gdef, mark_pages, props, pos.wrapping_sub(1), out_soa, links)
+            else {
+                iter_context.idx = 0;
+                return Err(0);
+            };
+            let skip = if has_di {
+                may_skip_kept(true, iter_context, out_soa, at)
+            } else {
+                Skip::No
+            };
+            let mask = out_soa.masks.get(at).copied().unwrap_or(0);
+            let syl_ok = !check_syl || out_soa.syllables.get(at).copied().unwrap_or(0) == syllable;
+            let cp = out_soa.codepoints.get(at).copied().unwrap_or(0);
+            if mask & lmask != 0 && syl_ok && matches(rel, cp) {
+                break at;
+            }
+            if skip == Skip::No {
+                iter_context.idx = at;
+                return Err(at.max(1).wrapping_sub(1));
+            }
+            pos = at;
+        };
+        pos = matched_at;
+    }
+    iter_context.idx = pos;
+    iter_context.data_pos = count;
+    Ok(pos)
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn match_lookahead_general_with<F>(
+    has_di: bool,
+    start: usize,
+    count: usize,
+    props: u32,
+    lmask: Mask,
+    syl_limit: usize,
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    soa: &SoaColumns,
+    links: &mut SkipLinks,
+    iter_context: &mut Iter<'_>,
+    mut matches: F,
+) -> Result<usize, usize>
+where
+    F: FnMut(usize, u32) -> bool,
+{
+    let end = iter_context.end;
+    let Some(last) = end.checked_sub(1) else {
+        return Err(0);
+    };
+    if start == 0 {
+        return Err(end);
+    }
+    let per_syl = iter_context.per_syllable && iter_context.syllable != 0;
+    let syl = iter_context.syllable;
+    let mut pos = start.wrapping_sub(1);
+    for rel in 0..count {
+        let matched_at = loop {
+            if pos >= last {
+                iter_context.idx = last;
+                return Err(end);
+            }
+            let Some(at) = step_fore_kept(
+                gdef,
+                mark_pages,
+                props,
+                pos.wrapping_add(1),
+                end,
+                soa,
+                links,
+            ) else {
+                iter_context.idx = last;
+                return Err(end);
+            };
+            let skip = if has_di {
+                may_skip_kept(true, iter_context, soa, at)
+            } else {
+                Skip::No
+            };
+            let mask = soa.masks.get(at).copied().unwrap_or(0);
+            let syl_ok = if has_di {
+                !per_syl || soa.syllables.get(at).copied().unwrap_or(0) == syl
+            } else {
+                at < syl_limit
+            };
+            let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+            if mask & lmask != 0 && syl_ok && matches(rel, cp) {
+                break at;
+            }
+            if skip == Skip::No {
+                iter_context.idx = at;
+                return Err(at.wrapping_add(1));
+            }
+            pos = at;
+        };
+        pos = matched_at;
+    }
+    iter_context.idx = pos;
+    iter_context.data_pos = count;
+    Ok(pos.wrapping_add(1))
+}
+
 /// `match_input`: matches the glyphs after the current one against
 /// `count - 1` values. `Ok((end, total_component_count))` on a match;
 /// `Err(unsafe_to)` otherwise.
@@ -4092,8 +4535,9 @@ pub(crate) fn match_input<'p>(
         let lmask = c.iter_input.mask;
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let soa = &c.buffer.soa;
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_input = &mut c.iter_input;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             if first_lig_id == 0 {
@@ -4122,13 +4566,35 @@ pub(crate) fn match_input<'p>(
         };
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let soa = &c.buffer.soa;
         let links = &mut c.buffer.skip_links;
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_input = &mut c.iter_input;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_input_ignore_zero_lig_with(
                 idx, count, lprops, syl_limit, soa, links, positions, iter_input, pred,
+            )
+        });
+    }
+    if first_lig_id == 0 {
+        let syl_limit = if c.iter_input.per_syllable && c.iter_input.syllable != 0 {
+            c.iter_input.syllable_end.min(c.iter_input.end)
+        } else {
+            c.iter_input.end
+        };
+        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
+        let soa = &c.buffer.soa;
+        let links = &mut c.buffer.skip_links;
+        let (mark_pages, lc) =
+            split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+        let iter_input = &mut c.iter_input;
+        return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+            match_input_general_with(
+                has_di, idx, count, lprops, syl_limit, gdef, mark_pages, soa, links, positions,
+                iter_input, pred,
             )
         });
     }
@@ -4265,12 +4731,13 @@ pub(crate) fn match_backtrack<'p>(
         let syllable = c.iter_context.syllable;
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let out_soa = if c.buffer.have_separate_output {
             &c.buffer.out_soa
         } else {
             &c.buffer.soa
         };
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_context = &mut c.iter_context;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_backtrack_props0_with(
@@ -4291,13 +4758,14 @@ pub(crate) fn match_backtrack<'p>(
         let syllable = c.iter_context.syllable;
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let out_soa = if c.buffer.have_separate_output {
             &c.buffer.out_soa
         } else {
             &c.buffer.soa
         };
         let links = &mut c.buffer.skip_links;
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_context = &mut c.iter_context;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_backtrack_ignore_with(
@@ -4314,11 +4782,37 @@ pub(crate) fn match_backtrack<'p>(
             )
         });
     }
-    c.iter_context.set_match(Some(matcher));
-    for _ in 0..count {
-        c.iter_prev(Which::Context)?;
-    }
-    Ok(c.iter_context.idx)
+    let lmask = c.iter_context.mask;
+    let per_syllable = c.iter_context.per_syllable;
+    let syllable = c.iter_context.syllable;
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let gdef = &c.plan.layout.gdef;
+    let out_soa = if c.buffer.have_separate_output {
+        &c.buffer.out_soa
+    } else {
+        &c.buffer.soa
+    };
+    let links = &mut c.buffer.skip_links;
+    let (mark_pages, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+    let iter_context = &mut c.iter_context;
+    with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+        match_backtrack_general_with(
+            has_di,
+            bl,
+            count,
+            lprops,
+            lmask,
+            per_syllable,
+            syllable,
+            gdef,
+            mark_pages,
+            out_soa,
+            links,
+            iter_context,
+            pred,
+        )
+    })
 }
 
 /// `match_lookahead`: `Ok(end)` or `Err(unsafe_to)`.
@@ -4343,8 +4837,9 @@ pub(crate) fn match_lookahead<'p>(
         };
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let soa = &c.buffer.soa;
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_context = &mut c.iter_context;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_lookahead_props0_with(start, count, lmask, syl_limit, soa, iter_context, pred)
@@ -4359,9 +4854,10 @@ pub(crate) fn match_lookahead<'p>(
         };
         let gsub_bytes = c.plan.layout.gsub.raw_bytes;
         let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        let gdef = &c.plan.layout.gdef;
         let soa = &c.buffer.soa;
         let links = &mut c.buffer.skip_links;
-        let lc = c.buffer.lazy_cache.as_deref_mut();
+        let (_, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, 0);
         let iter_context = &mut c.iter_context;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_lookahead_ignore_with(
@@ -4377,11 +4873,35 @@ pub(crate) fn match_lookahead<'p>(
             )
         });
     }
-    c.iter_context.set_match(Some(matcher));
-    for _ in 0..count {
-        c.iter_next(Which::Context)?;
-    }
-    Ok(c.iter_context.idx.wrapping_add(1))
+    let lmask = c.iter_context.mask;
+    let syl_limit = if c.iter_context.per_syllable && c.iter_context.syllable != 0 {
+        c.iter_context.syllable_end.min(c.iter_context.end)
+    } else {
+        c.iter_context.end
+    };
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let gdef = &c.plan.layout.gdef;
+    let soa = &c.buffer.soa;
+    let links = &mut c.buffer.skip_links;
+    let (mark_pages, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+    let iter_context = &mut c.iter_context;
+    with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+        match_lookahead_general_with(
+            has_di,
+            start,
+            count,
+            lprops,
+            lmask,
+            syl_limit,
+            gdef,
+            mark_pages,
+            soa,
+            links,
+            iter_context,
+            pred,
+        )
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -4589,10 +5109,12 @@ impl<'a> RuleMatch<'a> {
         }
     }
     #[inline]
-    fn input_value(&self, cp: u32, v: u32) -> bool {
-        match self {
-            RuleMatch::Glyphs => cp == v,
-            RuleMatch::Classes { input, .. } => input.get(GlyphId(cp)) == v,
+    fn input_val(&self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, cp: u32) -> u32 {
+        match *self {
+            RuleMatch::Glyphs => cp,
+            RuleMatch::Classes {
+                input, in_cd_idx, ..
+            } => c.chain_class_with_idx(in_cd_idx, input, GlyphId(cp)),
         }
     }
     #[inline]
@@ -4760,17 +5282,16 @@ fn rule_set_apply<'a>(
         }
         return ret;
     };
+    let first_val = m.input_val(c, first_cp);
+    let second_val = second.map(|s_cp| m.input_val(c, s_cp));
     let mut unsafe_to: Option<usize> = None;
     let mut next = rules.next();
     while let Some(r) = next {
-        let first_ok =
-            r.input.is_empty() || r.input.get(0).is_some_and(|v| m.input_value(first_cp, v));
+        let first_ok = r.input.is_empty() || r.input.get(0) == Some(first_val);
         if first_ok {
-            let second_ok = match second {
+            let second_ok = match second_val {
                 None => true,
-                Some(s_cp) => {
-                    r.input.len() < 2 || r.input.get(1).is_some_and(|v| m.input_value(s_cp, v))
-                }
+                Some(s_val) => r.input.len() < 2 || r.input.get(1) == Some(s_val),
             };
             if second_ok {
                 if rule_apply(c, &r, m) {
@@ -7492,16 +8013,20 @@ struct ColdEntry<T> {
     hit_mask: u32,
 }
 
-struct ColdUnique {
+struct ColdBufferUnique {
+    valid: bool,
+    buf_len: usize,
     cps: [u32; COLD_LEN_LIMIT],
     masks: [u32; COLD_LEN_LIMIT],
     len: usize,
 }
 
-impl ColdUnique {
+impl ColdBufferUnique {
     #[inline]
     fn new() -> Self {
         Self {
+            valid: false,
+            buf_len: 0,
             cps: [0; COLD_LEN_LIMIT],
             masks: [0; COLD_LEN_LIMIT],
             len: 0,
@@ -7509,15 +8034,18 @@ impl ColdUnique {
     }
 
     #[inline]
-    fn populate(&mut self, codepoints: &[u32], active_props: u32) {
+    fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    #[inline]
+    fn ensure(&mut self, codepoints: &[u32]) {
+        if self.valid && self.buf_len == codepoints.len() {
+            return;
+        }
         self.len = 0;
-        let mut rem = active_props;
-        while rem != 0 {
-            let j = rem.trailing_zeros() as usize;
-            rem &= rem.wrapping_sub(1);
-            let Some(&cp) = codepoints.get(j) else {
-                break;
-            };
+        self.buf_len = codepoints.len();
+        for (j, &cp) in codepoints.iter().take(COLD_LEN_LIMIT).enumerate() {
             let bit = 1u32 << j;
             let mut found = false;
             for (u_cp, u_mask) in self
@@ -7542,10 +8070,11 @@ impl ColdUnique {
                 self.len = self.len.wrapping_add(1);
             }
         }
+        self.valid = true;
     }
 
     #[inline]
-    fn hit_mask(&self, cov: &Coverage<'_>) -> u32 {
+    fn hit_mask(&self, cov: &Coverage<'_>, active_props: u32) -> u32 {
         let count = cov.num_records();
         if count == 0 || self.len == 0 {
             return 0;
@@ -7564,12 +8093,17 @@ impl ColdUnique {
                 if let [only] = records {
                     let target = u32::from(u16::from_be_bytes(*only));
                     for (&cp, &mask) in pairs {
-                        if cp == target {
-                            hit_mask |= mask;
+                        let m = mask & active_props;
+                        if m != 0 && cp == target {
+                            hit_mask |= m;
                         }
                     }
                 } else {
                     for (&cp, &mask) in pairs {
+                        let m = mask & active_props;
+                        if m == 0 {
+                            continue;
+                        }
                         if let Ok(g16) = u16::try_from(cp) {
                             let (mut lo, mut hi) = (0usize, records.len());
                             while lo < hi {
@@ -7581,7 +8115,7 @@ impl ColdUnique {
                                     core::cmp::Ordering::Less => hi = mid,
                                     core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
                                     core::cmp::Ordering::Equal => {
-                                        hit_mask |= mask;
+                                        hit_mask |= m;
                                         break;
                                     }
                                 }
@@ -7598,13 +8132,18 @@ impl ColdUnique {
                     if first <= last {
                         let (lo_g, hi_g) = (u32::from(first), u32::from(last));
                         for (&cp, &mask) in pairs {
-                            if cp >= lo_g && cp <= hi_g {
-                                hit_mask |= mask;
+                            let m = mask & active_props;
+                            if m != 0 && cp >= lo_g && cp <= hi_g {
+                                hit_mask |= m;
                             }
                         }
                     }
                 } else {
                     for (&cp, &mask) in pairs {
+                        let m = mask & active_props;
+                        if m == 0 {
+                            continue;
+                        }
                         if let Ok(g16) = u16::try_from(cp) {
                             let (mut lo, mut hi) = (0usize, records.len());
                             while lo < hi {
@@ -7620,7 +8159,7 @@ impl ColdUnique {
                                     lo = mid.wrapping_add(1);
                                 } else {
                                     if first <= last {
-                                        hit_mask |= mask;
+                                        hit_mask |= m;
                                     }
                                     break;
                                 }
@@ -7631,8 +8170,9 @@ impl ColdUnique {
             }
             _ => {
                 for (&cp, &mask) in pairs {
-                    if cov.get(GlyphId(cp)).is_some() {
-                        hit_mask |= mask;
+                    let m = mask & active_props;
+                    if m != 0 && cov.get(GlyphId(cp)).is_some() {
+                        hit_mask |= m;
                     }
                 }
             }
@@ -7641,19 +8181,28 @@ impl ColdUnique {
     }
 }
 
-enum ColdGlyphs<'a, 'b> {
-    Single { cp: u32, bit: u32 },
-    Direct { cps: &'a [u32], active_props: u32 },
-    Unique(&'b ColdUnique),
+enum ColdGlyphs<'a> {
+    Single {
+        cp: u32,
+        bit: u32,
+    },
+    Direct {
+        cps: &'a [u32],
+        active_props: u32,
+    },
+    Unique {
+        unique: &'a ColdBufferUnique,
+        active_props: u32,
+    },
 }
 
-impl<'a, 'b> ColdGlyphs<'a, 'b> {
+impl<'a> ColdGlyphs<'a> {
     #[inline]
     fn from_active(
         cps: &'a [u32],
         active_props: u32,
         num_subtables: usize,
-        unique_opt: &'b mut Option<ColdUnique>,
+        unique_opt: &'a mut Option<ColdBufferUnique>,
     ) -> Self {
         if active_props.count_ones() == 1 {
             let j = active_props.trailing_zeros() as usize;
@@ -7662,12 +8211,15 @@ impl<'a, 'b> ColdGlyphs<'a, 'b> {
                 bit: 1u32 << j,
             };
         }
-        if num_subtables <= 1 {
+        if num_subtables <= 1 && !unique_opt.as_ref().is_some_and(|u| u.valid) {
             return Self::Direct { cps, active_props };
         }
-        let unique = unique_opt.get_or_insert_with(ColdUnique::new);
-        unique.populate(cps, active_props);
-        Self::Unique(unique)
+        let unique = unique_opt.get_or_insert_with(ColdBufferUnique::new);
+        unique.ensure(cps);
+        Self::Unique {
+            unique,
+            active_props,
+        }
     }
 
     #[inline]
@@ -7707,7 +8259,10 @@ impl<'a, 'b> ColdGlyphs<'a, 'b> {
                 }
                 hit_mask
             }
-            Self::Unique(unique) => unique.hit_mask(cov),
+            Self::Unique {
+                unique,
+                active_props,
+            } => unique.hit_mask(cov, *active_props),
         }
     }
 }
@@ -8024,12 +8579,12 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
     per_syllable: bool,
     active_mask: u32,
     scratch: &mut ColdScratch<SubstSubtable<'a>>,
-    unique_opt: &mut Option<ColdUnique>,
-) {
+    unique_opt: &mut Option<ColdBufferUnique>,
+) -> bool {
     let props = raw_lookup_props(raw);
     let active_props = filter_props_mask(c, active_mask, props);
     if active_props == 0 {
-        return;
+        return false;
     }
     scratch.clear();
     let len = c.buffer.len.min(COLD_LEN_LIMIT);
@@ -8067,7 +8622,7 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
         pos = pos.wrapping_add(1);
     }
     if scratch.is_empty() {
-        return;
+        return false;
     }
     let reverse = raw.effective_type(gsub_view::EXTENSION) == gsub_view::REVERSE_CHAIN_SINGLE;
     c.lookup_index = index;
@@ -8078,7 +8633,7 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
     c.per_syllable = per_syllable;
     c.set_lookup_props(props);
     if c.buffer.len == 0 || c.lookup_mask == 0 {
-        return;
+        return false;
     }
     if !reverse {
         apply_forward_cold_gsub::<TRACK_UNSAFE>(
@@ -8088,9 +8643,9 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
             union_hit_mask,
             skipped_any,
             has_context,
-        );
+        )
     } else {
-        apply_backward_cold_gsub::<TRACK_UNSAFE>(c, index, scratch, skipped_any, has_context);
+        apply_backward_cold_gsub::<TRACK_UNSAFE>(c, index, scratch, skipped_any, has_context)
     }
 }
 
@@ -8107,7 +8662,7 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
     per_syllable: bool,
     active_mask: u32,
     scratch: &mut ColdScratch<PosSubtable<'a>>,
-    unique_opt: &mut Option<ColdUnique>,
+    unique_opt: &mut Option<ColdBufferUnique>,
 ) {
     let props = raw_lookup_props(raw);
     let active_props = filter_props_mask(c, active_mask, props);
@@ -8184,8 +8739,11 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
         if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
             lc.warm |= warm;
             if lc.warm {
-                lc.candidates.make_room();
-                lc.rules.make_room();
+                if lc.make_room_seq != buffer.shape_count || buffer.shape_count == u32::MAX {
+                    lc.make_room_seq = buffer.shape_count;
+                    lc.candidates.make_room();
+                    lc.rules.make_room();
+                }
             } else {
                 // Later runs then need no memory of their own.
                 let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
@@ -8236,7 +8794,7 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
     };
     let mut cold_scratch = ColdTableScratch::Uninit;
     let mut parsed_cache = use_lazy.then(LazyParsedCache::default);
-    let mut cold_unique: Option<ColdUnique> = None;
+    let mut cold_unique: Option<ColdBufferUnique> = None;
     let is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
     let mut i = 0usize;
     for stage in stages {
@@ -8295,7 +8853,7 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                                         1
                                     };
                                     if raw.num_subtables() <= max_subs {
-                                        apply_cold_gsub_lookup::<TRACK_UNSAFE>(
+                                        if apply_cold_gsub_lookup::<TRACK_UNSAFE>(
                                             &mut c,
                                             raw,
                                             index,
@@ -8307,7 +8865,10 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                                             active_mask,
                                             cold_scratch.gsub_mut(),
                                             &mut cold_unique,
-                                        );
+                                        ) && let Some(u) = cold_unique.as_mut()
+                                        {
+                                            u.invalidate();
+                                        }
                                         continue;
                                     }
                                 } else if !c
@@ -8350,7 +8911,7 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                         else {
                             continue;
                         };
-                        apply_cold_gsub_lookup::<TRACK_UNSAFE>(
+                        if apply_cold_gsub_lookup::<TRACK_UNSAFE>(
                             &mut c,
                             raw,
                             index,
@@ -8362,7 +8923,10 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                             active_mask,
                             cold_scratch.gsub_mut(),
                             &mut cold_unique,
-                        );
+                        ) && let Some(u) = cold_unique.as_mut()
+                        {
+                            u.invalidate();
+                        }
                         continue;
                     } else {
                         let len = c.buffer.len;
@@ -8551,13 +9115,21 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                 c.auto_zwnj = lookup.auto_zwnj;
                 c.random = lookup.random;
                 c.per_syllable = lookup.per_syllable;
-                apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, None);
+                if apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, None)
+                    && table == GSUB
+                    && let Some(u) = cold_unique.as_mut()
+                {
+                    u.invalidate();
+                }
             }
         }
-        if let Some(pause) = stage.pause
-            && pause(plan, font, buffer)
-        {
-            buffer.update_digest();
+        if let Some(pause) = stage.pause {
+            if pause(plan, font, buffer) {
+                buffer.update_digest();
+            }
+            if let Some(u) = cold_unique.as_mut() {
+                u.invalidate();
+            }
         }
     }
 }

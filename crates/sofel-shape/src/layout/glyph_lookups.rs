@@ -347,6 +347,9 @@ pub(crate) fn position(column: &[u64], bit: u64) -> Option<usize> {
     if column.first().is_some_and(|c| c & bit != 0) {
         return Some(0);
     }
+    if column.len() <= 8 {
+        return column.iter().position(|c| c & bit != 0);
+    }
     let (chunks, _) = column.as_chunks::<8>();
     let skip = chunks
         .iter()

@@ -271,6 +271,7 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
     pair_index: Option<u32>,
     pair_cov_map: Option<u32>,
     digest_second: Digest,
+    cov_index: Option<u32>,
 ) -> Option<bool> {
     if !c.direction.is_horizontal() {
         return None;
@@ -296,14 +297,16 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
         let c1_count = u32::from(be::u16_at(sub_slice, 12)?);
         let c2_count = u32::from(be::u16_at(sub_slice, 14)?);
         let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
-        let covers = c
-            .buffer
-            .lazy_cache
-            .as_deref()
-            .and_then(|lc| lc.pair_indexes.get(pi_idx))
-            .is_some_and(|p| p.covers_indexed(glyph));
-        if !covers {
-            return Some(false);
+        if cov_index.is_none() {
+            let covers = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.pair_indexes.get(pi_idx))
+                .is_some_and(|p| p.covers_indexed(glyph));
+            if !covers {
+                return Some(false);
+            }
         }
         let idx = c.buffer.idx;
         let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
@@ -366,21 +369,27 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
         return Some(true);
     }
     if format == 1 {
-        let map_idx = pair_cov_map? as usize;
         let f1 = be::u16_at(sub_slice, 4)?;
         let f2 = be::u16_at(sub_slice, 6)?;
         if (f1 != ValueFormat::X_ADVANCE && f1 != X_ADV_DEV) || f2 != 0 {
             return None;
         }
-        let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
-        let cov_index = c
-            .buffer
-            .lazy_cache
-            .as_deref()
-            .and_then(|lc| lc.pair_cov_maps.get(map_idx))
-            .and_then(|m| m.get(glyph));
-        let Some(index) = cov_index else {
-            return Some(false);
+        let index = match cov_index {
+            Some(i) => i,
+            None => {
+                let map_idx = pair_cov_map? as usize;
+                let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
+                let Some(i) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.pair_cov_maps.get(map_idx))
+                    .and_then(|m| m.get(glyph))
+                else {
+                    return Some(false);
+                };
+                i
+            }
         };
         let idx = c.buffer.idx;
         let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
@@ -559,6 +568,31 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
         lazy_pair_cov_map,
         digest_second,
         context_id,
+        None,
+    )
+}
+
+/// Applies a positioning subtable with an optional pre-resolved primary coverage index.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+    index: Option<&super::pair_index::PairIndex>,
+    lazy_pair_idx: Option<u32>,
+    lazy_pair_cov_map: Option<u32>,
+    digest_second: Digest,
+    context_id: Option<super::context_index::ContextSubtableId>,
+    cov_index: Option<u32>,
+) -> bool {
+    apply_with::<TRACK_UNSAFE, false>(
+        c,
+        s,
+        index,
+        lazy_pair_idx,
+        lazy_pair_cov_map,
+        digest_second,
+        context_id,
+        cov_index,
     )
 }
 
@@ -568,10 +602,11 @@ pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, true>(c, s, None, None, None, Digest::full(), None)
+    apply_with::<TRACK_UNSAFE, true>(c, s, None, None, None, Digest::full(), None, None)
 }
 
-#[inline(always)]
+#[inline]
+#[allow(clippy::too_many_arguments)]
 fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
@@ -580,25 +615,26 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     lazy_pair_cov_map: Option<u32>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
+    cov_index: Option<u32>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
     match s {
         PosSubtable::Context(ctx) => {
-            if FIRST_COVERED {
+            if FIRST_COVERED || cov_index.is_some() {
                 apply_context_cold::<TRACK_UNSAFE>(c, ctx)
             } else {
                 apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
             }
         }
         PosSubtable::ChainContext(ctx) => {
-            if FIRST_COVERED {
+            if FIRST_COVERED || cov_index.is_some() {
                 apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
             } else {
                 apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
             }
         }
         PosSubtable::Single { .. } | PosSubtable::SingleArray { .. } => {
-            apply_single_pos(c, s, glyph)
+            apply_single_pos(c, s, glyph, cov_index)
         }
         PosSubtable::PairGlyphs { .. } | PosSubtable::PairClasses { .. } => {
             apply_pair_subtable::<TRACK_UNSAFE>(
@@ -609,12 +645,13 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
                 lazy_pair_idx,
                 lazy_pair_cov_map,
                 digest_second,
+                cov_index,
             )
         }
         PosSubtable::Cursive { .. }
         | PosSubtable::MarkBase { .. }
         | PosSubtable::MarkLig { .. }
-        | PosSubtable::MarkMark { .. } => apply_attach_pos::<TRACK_UNSAFE>(c, s, glyph),
+        | PosSubtable::MarkMark { .. } => apply_attach_pos::<TRACK_UNSAFE>(c, s, glyph, cov_index),
     }
 }
 
@@ -623,10 +660,11 @@ fn apply_single_pos<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     glyph: GlyphId,
+    cov_index: Option<u32>,
 ) -> bool {
     match s {
         PosSubtable::Single { coverage, value } => {
-            if coverage.get(glyph).is_none() {
+            if cov_index.is_none() && coverage.get(glyph).is_none() {
                 return false;
             }
             let mut p = *c.buffer.cur_pos_mut();
@@ -636,7 +674,7 @@ fn apply_single_pos<'a>(
             true
         }
         PosSubtable::SingleArray { coverage, values } => {
-            let Some(index) = coverage.get(glyph) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(glyph)) else {
                 return false;
             };
             let Some(v) = usize::try_from(index).ok().and_then(|i| values.get(i)) else {
@@ -653,6 +691,7 @@ fn apply_single_pos<'a>(
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
+#[allow(clippy::too_many_arguments)]
 fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
@@ -661,6 +700,7 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
     lazy_pair_idx: Option<u32>,
     lazy_pair_cov_map: Option<u32>,
     digest_second: Digest,
+    cov_index: Option<u32>,
 ) -> bool {
     match s {
         PosSubtable::PairGlyphs {
@@ -669,7 +709,9 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
             format2,
             pair_sets,
         } => {
-            let cov_idx = if let Some(mi) = lazy_pair_cov_map
+            let cov_idx = if cov_index.is_some() {
+                cov_index
+            } else if let Some(mi) = lazy_pair_cov_map
                 && let Some(m) = c
                     .buffer
                     .lazy_cache
@@ -728,7 +770,9 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
             class2_count,
             values,
         } => {
-            let covers = if let Some(p) = index {
+            let covers = if cov_index.is_some() {
+                true
+            } else if let Some(p) = index {
                 p.covers(coverage, glyph)
             } else if let Some(pi) = lazy_pair_idx
                 && let Some(p) = c
@@ -829,19 +873,19 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     glyph: GlyphId,
+    cov_index: Option<u32>,
 ) -> bool {
     match s {
         PosSubtable::Cursive {
             coverage,
             entry_exits,
         } => {
-            let record = |g: GlyphId| {
-                coverage
-                    .get(g)
-                    .and_then(|i| usize::try_from(i).ok())
-                    .and_then(|i| entry_exits.get(i))
-            };
-            let Some(entry) = record(glyph).and_then(|(entry, _)| anchor(entry)) else {
+            let entry_idx = cov_index.or_else(|| coverage.get(glyph));
+            let Some(entry) = entry_idx
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| entry_exits.get(i))
+                .and_then(|(entry, _)| anchor(entry))
+            else {
                 return false;
             };
             let idx = c.buffer.idx;
@@ -857,7 +901,12 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
                 }
             };
             let prev_glyph = GlyphId(c.buffer.soa.codepoint_at(i));
-            let Some(exit) = record(prev_glyph).and_then(|(_, exit)| anchor(exit)) else {
+            let Some(exit) = coverage
+                .get(prev_glyph)
+                .and_then(|k| usize::try_from(k).ok())
+                .and_then(|k| entry_exits.get(k))
+                .and_then(|(_, exit)| anchor(exit))
+            else {
                 if TRACK_UNSAFE {
                     c.buffer
                         .unsafe_to_concat_from_outbuffer(i, idx.wrapping_add(1));
@@ -874,7 +923,7 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             marks,
             bases,
         } => {
-            let Some(mark_index) = mark_coverage.get(glyph) else {
+            let Some(mark_index) = cov_index.or_else(|| mark_coverage.get(glyph)) else {
                 return false;
             };
             let accept = |b: &Buffer, i: usize| {
@@ -911,7 +960,7 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             marks,
             ligatures,
         } => {
-            let Some(mark_index) = mark_coverage.get(glyph) else {
+            let Some(mark_index) = cov_index.or_else(|| mark_coverage.get(glyph)) else {
                 return false;
             };
             let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
@@ -963,7 +1012,7 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             marks,
             mark2s,
         } => {
-            let Some(mark1_index) = mark1_coverage.get(glyph) else {
+            let Some(mark1_index) = cov_index.or_else(|| mark1_coverage.get(glyph)) else {
                 return false;
             };
             let idx = c.buffer.idx;

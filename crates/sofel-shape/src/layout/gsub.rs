@@ -23,7 +23,18 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, None)
+}
+
+/// Applies a subtable with an optional pre-resolved primary coverage index.
+pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &SubstSubtable<'a>,
+    digest_second: Digest,
+    context_id: Option<super::context_index::ContextSubtableId>,
+    cov_index: Option<u32>,
+) -> bool {
+    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, cov_index)
 }
 
 /// Applies a subtable on the cold path when the current glyph is already
@@ -32,15 +43,16 @@ pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+    apply_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None, None)
 }
 
-#[inline(always)]
+#[inline]
 fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
+    cov_index: Option<u32>,
 ) -> bool {
     let glyph = c.buffer.soa.codepoint_at(c.buffer.idx);
     let g = GlyphId(glyph);
@@ -50,7 +62,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             delta,
             mask,
         } => {
-            if coverage.get(g).is_none() {
+            if !FIRST_COVERED && cov_index.is_none() && coverage.get(g).is_none() {
                 return false;
             }
             c.replace_glyph(glyph.wrapping_add(*delta) & mask);
@@ -60,7 +72,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             coverage,
             substitutes,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(g)) else {
                 return false;
             };
             let Some(sub) = usize::try_from(index).ok().and_then(|i| substitutes.get(i)) else {
@@ -73,7 +85,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             coverage,
             sequences,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(g)) else {
                 return false;
             };
             let seq = usize::try_from(index)
@@ -85,7 +97,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             coverage,
             alternate_sets,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(g)) else {
                 return false;
             };
             let set = usize::try_from(index)
@@ -97,7 +109,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             coverage,
             ligature_sets,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(g)) else {
                 return false;
             };
             let Some(set) = usize::try_from(index)
@@ -110,14 +122,14 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             apply_ligature_set::<TRACK_UNSAFE>(c, ligs, digest_second)
         }
         SubstSubtable::Context(ctx) => {
-            if FIRST_COVERED {
+            if FIRST_COVERED || cov_index.is_some() {
                 apply_context_cold::<TRACK_UNSAFE>(c, ctx)
             } else {
                 apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
             }
         }
         SubstSubtable::ChainContext(ctx) => {
-            if FIRST_COVERED {
+            if FIRST_COVERED || cov_index.is_some() {
                 apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
             } else {
                 apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
@@ -129,7 +141,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
             lookahead,
             substitutes,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = cov_index.or_else(|| coverage.get(g)) else {
                 return false;
             };
             if c.nesting_level_left != MAX_NESTING_LEVEL {
@@ -220,6 +232,9 @@ fn apply_sequence(
     if count == 0 {
         c.buffer.delete_glyph();
         return true;
+    }
+    if !c.buffer.make_room_for(1, count) {
+        return false;
     }
     let idx = c.buffer.idx;
     let klass = if c.buffer.soa.is_ligature_at(idx) {

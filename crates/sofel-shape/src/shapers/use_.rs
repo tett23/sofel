@@ -8,17 +8,16 @@
 //! `find_syllables_use` of `src/hb-ot-shaper-use-machine.rl`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
-
 use sofel_font::Font;
 use sofel_font::read::Tag;
 
 use super::arabic::{ArabicPlan, plan_data as arabic_plan_data, setup_masks_plan};
 use super::syllabic::{clear_syllables, for_each_syllable, insert_dotted_circles};
 use super::vowel_constraints;
-use crate::buffer::{Buffer, Mask, scratch};
+use crate::buffer::{Buffer, Mask, scratch, uprops};
 use crate::font::ShapeFont;
 use crate::layout::map::flags;
+use crate::machine::KeptIndices;
 use crate::normalize::NormalizeContext;
 use crate::plan::{NormalizationMode, Planner, ShapePlan, ShaperData, ShaperFuncs, ZeroWidthMarks};
 use crate::tables::USE_MACHINE;
@@ -271,33 +270,86 @@ fn setup_topographical_masks(plan: &ShapePlan<'_>, up: &UsePlan, buffer: &mut Bu
     });
 }
 
+struct StackIndices {
+    buf: [usize; 64],
+    len: usize,
+}
+
+impl KeptIndices for StackIndices {
+    #[inline(always)]
+    fn clear_indices(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline(always)]
+    fn push_index(&mut self, i: usize) {
+        if let Some(slot) = self.buf.get_mut(self.len) {
+            *slot = i;
+            self.len = self.len.wrapping_add(1);
+        }
+    }
+
+    #[inline(always)]
+    fn indices(&self) -> &[usize] {
+        self.buf.get(..self.len).unwrap_or(&[])
+    }
+}
+
 /// `find_syllables_use`: the machine skips CGJ, and a ZWNJ before a
 /// Unicode mark (CGJ between them aside). Sets `HAS_BROKEN_SYLLABLE` for
 /// a broken cluster.
 fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer
-        .soa
-        .cold
-        .get(..buffer.len)
-        .unwrap_or_default()
-        .iter()
-        .map(|c| c.shaper_category)
-        .collect();
-    let marks: Vec<bool> = (0..buffer.len)
-        .map(|i| crate::unicode::is_mark_category(buffer.soa.general_category_at(i)))
-        .collect();
-    let mut kept: Vec<usize> = Vec::new();
+    let len = buffer.len;
     let mut broken = false;
-    USE_MACHINE.syllables_use(
-        categories.len(),
-        |i| categories.get(i).copied().unwrap_or(cat::O),
-        |i| marks.get(i).copied().unwrap_or(false),
-        &mut kept,
-        |i, s| {
-            buffer.soa.set_syllable_at(i, s);
-            broken |= s & 0x0F == syllable::BROKEN;
-        },
-    );
+    if len <= 64 {
+        let mut kept = StackIndices {
+            buf: [0; 64],
+            len: 0,
+        };
+        let cold = &buffer.soa.cold;
+        let ups = &buffer.soa.unicode_props;
+        let syls = &mut buffer.soa.syllables;
+        USE_MACHINE.syllables_use(
+            len,
+            |i| cold.get(i).map_or(cat::O, |c| c.shaper_category),
+            |i| {
+                let v = ups.get(i).copied().unwrap_or(0) & uprops::GEN_CAT;
+                let gc = crate::unicode::category_from_u8(u8::try_from(v).unwrap_or(2));
+                crate::unicode::is_mark_category(gc)
+            },
+            &mut kept,
+            |i, s| {
+                if let Some(slot) = syls.get_mut(i) {
+                    *slot = s;
+                }
+                broken |= s & 0x0F == syllable::BROKEN;
+            },
+        );
+    } else {
+        let mut kept = core::mem::take(&mut buffer.use_kept);
+        {
+            let cold = &buffer.soa.cold;
+            let ups = &buffer.soa.unicode_props;
+            let syls = &mut buffer.soa.syllables;
+            USE_MACHINE.syllables_use(
+                len,
+                |i| cold.get(i).map_or(cat::O, |c| c.shaper_category),
+                |i| {
+                    let v = ups.get(i).copied().unwrap_or(0) & uprops::GEN_CAT;
+                    let gc = crate::unicode::category_from_u8(u8::try_from(v).unwrap_or(2));
+                    crate::unicode::is_mark_category(gc)
+                },
+                &mut kept,
+                |i, s| {
+                    if let Some(slot) = syls.get_mut(i) {
+                        *slot = s;
+                    }
+                    broken |= s & 0x0F == syllable::BROKEN;
+                },
+            );
+        }
+        buffer.use_kept = kept;
+    }
     if broken {
         buffer.scratch_flags |= scratch::HAS_BROKEN_SYLLABLE;
     }

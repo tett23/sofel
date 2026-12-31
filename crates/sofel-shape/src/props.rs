@@ -72,11 +72,28 @@ impl SegmentProperties {
 /// right-to-left scripts, `None` for Old Hungarian, Old Italic, Runic and
 /// Tifinagh, which are written both ways, and left to right for every
 /// other script, unknown ones and `None` (`HB_SCRIPT_INVALID`) included.
+#[inline]
 pub fn script_horizontal_direction(script: Option<Script>) -> Option<Direction> {
     let Some(script) = script else {
         return Some(Direction::Ltr);
     };
-    match &script.tag() {
+    let tag = script.tag();
+    if matches!(
+        &tag,
+        b"Latn"
+            | b"Zyyy"
+            | b"Zinh"
+            | b"Hani"
+            | b"Hira"
+            | b"Kana"
+            | b"Hang"
+            | b"Deva"
+            | b"Cyrl"
+            | b"Grek"
+    ) {
+        return Some(Direction::Ltr);
+    }
+    match &tag {
         b"Arab" | b"Hebr" | b"Syrc" | b"Thaa" | b"Cprt" | b"Khar" | b"Phnx" | b"Nkoo" | b"Lydi"
         | b"Avst" | b"Armi" | b"Phli" | b"Prti" | b"Sarb" | b"Orkh" | b"Samr" | b"Mand"
         | b"Merc" | b"Mero" | b"Mani" | b"Mend" | b"Nbat" | b"Narb" | b"Palm" | b"Phlp"

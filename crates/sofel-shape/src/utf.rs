@@ -40,16 +40,67 @@ pub(crate) struct Codepoints;
 /// Latin-1 (`hb_latin1_t`).
 pub(crate) struct Latin1;
 
-/// `t - 0x80` when it is a continuation byte.
-fn cont(t: Option<&u8>) -> Option<u32> {
-    let t = u32::from(*t?).wrapping_sub(0x80);
+#[inline(always)]
+fn cont_u8(b: u8) -> Option<u32> {
+    let t = u32::from(b).wrapping_sub(0x80);
     (t <= 0x3F).then_some(t)
+}
+
+#[inline(always)]
+fn decode_utf8_step(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
+    let &[b0, ref rest @ ..] = text else {
+        return None;
+    };
+    if b0 <= 0x7F {
+        return Some((u32::from(b0), 1));
+    }
+    let c = u32::from(b0);
+    let decoded = match b0 {
+        0xC2..=0xDF => {
+            if let [b1, ..] = *rest {
+                cont_u8(b1).map(|t1| (((c & 0x1F) << 6) | t1, 2))
+            } else {
+                None
+            }
+        }
+        0xE0..=0xEF => {
+            if let [b1, b2, ..] = *rest {
+                match (cont_u8(b1), cont_u8(b2)) {
+                    (Some(t1), Some(t2)) => {
+                        let u = ((c & 0xF) << 12) | (t1 << 6) | t2;
+                        (u >= 0x800 && !(0xD800..=0xDFFF).contains(&u)).then_some((u, 3))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        0xF0..=0xF4 => {
+            if let [b1, b2, b3, ..] = *rest {
+                match (cont_u8(b1), cont_u8(b2), cont_u8(b3)) {
+                    (Some(t1), Some(t2), Some(t3)) => {
+                        let u = ((c & 0x7) << 18) | (t1 << 12) | (t2 << 6) | t3;
+                        (0x10000..=0x10FFFF).contains(&u).then_some((u, 4))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    Some(decoded.unwrap_or((replacement, 1)))
 }
 
 impl Utf for Utf8 {
     type Unit = u8;
     #[inline]
     fn add_ascii(text: &[u8], cps: &mut [u32], clusters: &mut [u32], base_cluster: usize) -> usize {
+        if text.first().is_none_or(|&b| b >= 0x80) {
+            return 0;
+        }
         let n = text.len().min(cps.len()).min(clusters.len());
         let (Some(bytes), Some(dst_cp), Some(dst_cl)) =
             (text.get(..n), cps.get_mut(..n), clusters.get_mut(..n))
@@ -69,29 +120,7 @@ impl Utf for Utf8 {
     }
     #[inline]
     fn next(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
-        let c = u32::from(*text.first()?);
-        if c <= 0x7F {
-            return Some((c, 1));
-        }
-        let decoded = match c {
-            0xC2..=0xDF => cont(text.get(1)).map(|t1| (((c & 0x1F) << 6) | t1, 2)),
-            0xE0..=0xEF => match (cont(text.get(1)), cont(text.get(2))) {
-                (Some(t1), Some(t2)) => {
-                    let u = ((c & 0xF) << 12) | (t1 << 6) | t2;
-                    (u >= 0x800 && !(0xD800..=0xDFFF).contains(&u)).then_some((u, 3))
-                }
-                _ => None,
-            },
-            0xF0..=0xF4 => match (cont(text.get(1)), cont(text.get(2)), cont(text.get(3))) {
-                (Some(t1), Some(t2), Some(t3)) => {
-                    let u = ((c & 0x7) << 18) | (t1 << 12) | (t2 << 6) | t3;
-                    (0x10000..=0x10FFFF).contains(&u).then_some((u, 4))
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        Some(decoded.unwrap_or((replacement, 1)))
+        decode_utf8_step(text, replacement)
     }
     fn prev(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
         let end = text.len();
