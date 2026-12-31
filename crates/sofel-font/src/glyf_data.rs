@@ -6,9 +6,8 @@
 //! `src/hb-decycler.hh`. Copyright © the HarfBuzz authors. Used under
 //! HarfBuzz's "Old MIT" license; see THIRD_PARTY_NOTICES.md.
 
+use sofel_read::GlyphId;
 use sofel_read::be;
-use sofel_read::sfnt::Sfnt;
-use sofel_read::{GlyphId, glyf, loca};
 
 /// `HB_MAX_NESTING_LEVEL`.
 const MAX_NESTING: u32 = 64;
@@ -64,20 +63,22 @@ impl<'a> Glyf<'a> {
     /// `None` when HarfBuzz has no glyf data: unknown `indexToLocFormat`
     /// or `glyphDataFormat` (above 1), or no glyph that loca covers.
     /// `formats` is `(indexToLocFormat, glyphDataFormat)` of the header.
-    pub(crate) fn new(sfnt: &Sfnt<'a>, formats: (i16, i16), num_glyphs: u32) -> Option<Glyf<'a>> {
+    pub(crate) fn from_tables(
+        glyf: Option<&'a [u8]>,
+        loca: Option<&'a [u8]>,
+        glyf_wide: Option<&'a [u8]>,
+        loca_wide: Option<&'a [u8]>,
+        formats: (i16, i16),
+        num_glyphs: u32,
+    ) -> Option<Glyf<'a>> {
         let (index_to_loc_format, glyph_data_format) = formats;
         if index_to_loc_format > 1 || glyph_data_format > 1 {
             return None;
         }
         let short = index_to_loc_format == 0;
-        let wide = (sfnt.table(glyf::TAG_WIDE), sfnt.table(loca::TAG_WIDE));
-        let (glyf, loca, extended) = match wide {
+        let (glyf, loca, extended) = match (glyf_wide, loca_wide) {
             (Some(g), Some(l)) if !g.is_empty() && !l.is_empty() => (g, l, true),
-            _ => (
-                sfnt.table(glyf::TAG).unwrap_or_default(),
-                sfnt.table(loca::TAG).unwrap_or_default(),
-                false,
-            ),
+            _ => (glyf.unwrap_or_default(), loca.unwrap_or_default(), false),
         };
         let entries = if short {
             loca.len() / 2

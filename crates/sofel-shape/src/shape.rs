@@ -769,7 +769,7 @@ fn substitute_pre_ascii_default(
             .lazy_cache
             .get_or_insert_with(|| Box::new(crate::buffer::LazyLayoutCache::new()));
         lc.sync_cmap(font.font.serial());
-        if has_gdef_classes {
+        if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc.warm) {
             lc.sync_gdef_key(plan.layout.font_serial, gdef.mark_set_count());
             lc.ensure_gdef_classes(gdef);
         }
@@ -979,7 +979,10 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         let len = buffer.len;
         // hb_ot_substitute_plan
         let has_gdef_classes = !plan.fallback_glyph_classes && gdef.has_glyph_classes();
-        if has_gdef_classes && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16)
+        if has_gdef_classes
+            && (buffer.shape_count > 0
+                || len >= 128
+                || buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm))
         {
             let lc = buffer.lazy_cache.get_or_insert_with(|| {
                 alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new())
