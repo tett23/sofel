@@ -1,6 +1,6 @@
 # ADR 0445: 未準備 CFF1 サブセット化の直接走査融合とサブルーチン要約
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
