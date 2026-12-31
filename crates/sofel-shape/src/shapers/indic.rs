@@ -446,10 +446,18 @@ fn consonant_position_from_face(
 
 /// `setup_masks_indic`: the category and position of each character.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
+    let mut trigger = false;
     for i in 0..buffer.len {
         let [category, position] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
         buffer.soa.set_shaper_category_at(i, category);
         buffer.soa.set_shaper_position_at(i, position);
+        trigger |= matches!(
+            category,
+            cat::H | cat::REPHA | cat::CM | cat::CS | cat::ZWJ | cat::ZWNJ
+        ) || position == pos::PRE_M;
+    }
+    if trigger {
+        buffer.scratch_flags |= scratch::SHAPER0;
     }
 }
 
@@ -604,12 +612,14 @@ fn initial_reordering_consonant_syllable(
         return;
     }
 
+    let has_trigger = buffer.scratch_flags & scratch::SHAPER0 != 0;
     let layout = &plan.layout;
     let category = |b: &Buffer, i: usize| b.soa.shaper_category_at(i);
 
     // For compatibility with legacy usage in Kannada, Ra, H, ZWJ must
     // behave like Ra, ZWJ, H.
-    if script_is(plan, b"Knda")
+    if has_trigger
+        && script_is(plan, b"Knda")
         && start.wrapping_add(3) <= end
         && is_one_of(&buffer.soa, start, flag(cat::RA))
         && is_one_of(&buffer.soa, start.wrapping_add(1), flag(cat::H))
@@ -626,7 +636,8 @@ fn initial_reordering_consonant_syllable(
     let mut has_reph = false;
     let mut limit = start;
     let mode = ip.config.reph_mode;
-    if ip.mask(RPHF) != 0
+    if has_trigger
+        && ip.mask(RPHF) != 0
         && start.wrapping_add(3) <= end
         && ((mode == RephMode::Implicit && !is_joiner(&buffer.soa, start.wrapping_add(2)))
             || (mode == RephMode::Explicit && category(buffer, start.wrapping_add(2)) == cat::ZWJ))
@@ -653,7 +664,7 @@ fn initial_reordering_consonant_syllable(
             base = start;
             has_reph = true;
         }
-    } else if mode == RephMode::LogRepha && category(buffer, start) == cat::REPHA {
+    } else if has_trigger && mode == RephMode::LogRepha && category(buffer, start) == cat::REPHA {
         limit = limit.wrapping_add(1);
         while limit < end && is_joiner(&buffer.soa, limit) {
             limit = limit.wrapping_add(1);
@@ -715,7 +726,7 @@ fn initial_reordering_consonant_syllable(
     // For the old specifications, move the first post-base halant after
     // the last consonant (not in Kannada when a halant follows the last
     // consonant already).
-    if ip.is_old_spec {
+    if has_trigger && ip.is_old_spec {
         let disallow_double_halants = script_is(plan, b"Knda");
         if let Some(i) = (base.wrapping_add(1)..end).find(|&i| category(buffer, i) == cat::H) {
             let mut j = end.wrapping_sub(1);
@@ -905,7 +916,7 @@ fn initial_reordering_consonant_syllable(
         }
     }
 
-    if ip.is_old_spec && script_is(plan, b"Deva") {
+    if has_trigger && ip.is_old_spec && script_is(plan, b"Deva") {
         // The old specification's eyelash Ra: `blwf` also applies to a
         // Ra, H before the base unless a ZWJ follows (Ra, H, ZWJ asks for
         // the eyelash form).
@@ -924,7 +935,7 @@ fn initial_reordering_consonant_syllable(
 
     // Find a halant, Ra sequence and mark it for pre-base reordering.
     let pref_len = 2usize;
-    if ip.mask(PREF) != 0 && base.wrapping_add(pref_len) < end {
+    if has_trigger && ip.mask(PREF) != 0 && base.wrapping_add(pref_len) < end {
         let mut i = base.wrapping_add(1);
         while i.wrapping_add(pref_len).wrapping_sub(1) < end {
             let glyphs = [
@@ -941,17 +952,19 @@ fn initial_reordering_consonant_syllable(
     }
 
     // Apply the ZWJ and ZWNJ effects: a ZWNJ disables `half`.
-    for i in start.wrapping_add(1)..end {
-        if is_joiner(&buffer.soa, i) {
-            let non_joiner = category(buffer, i) == cat::ZWNJ;
-            let mut j = i;
-            loop {
-                j = j.wrapping_sub(1);
-                if non_joiner {
-                    buffer.soa.and_mask_at(j, !ip.mask(HALF));
-                }
-                if !(j > start && !is_consonant(&buffer.soa, j)) {
-                    break;
+    if has_trigger {
+        for i in start.wrapping_add(1)..end {
+            if is_joiner(&buffer.soa, i) {
+                let non_joiner = category(buffer, i) == cat::ZWNJ;
+                let mut j = i;
+                loop {
+                    j = j.wrapping_sub(1);
+                    if non_joiner {
+                        buffer.soa.and_mask_at(j, !ip.mask(HALF));
+                    }
+                    if !(j > start && !is_consonant(&buffer.soa, j)) {
+                        break;
+                    }
                 }
             }
         }

@@ -189,6 +189,170 @@ impl GlyphLookups {
         None
     }
 
+    /// Collects multi-word lookup bits for `cps` into `present` and word-0 bits into `out_word0`.
+    /// Stops and returns the relative index and glyph on the first unknown glyph.
+    #[inline]
+    pub(crate) fn collect_words_into(
+        &self,
+        cps: &[u32],
+        out_word0: &mut [u64],
+        present: &mut [u64],
+    ) -> Option<(usize, u32)> {
+        let words = self.words;
+        if words == 0 || present.len() != words {
+            return cps.first().copied().map(|cp| (0, cp));
+        }
+        let Some(dir) = self.dir.first_chunk::<DIR>() else {
+            return cps.first().copied().map(|cp| (0, cp));
+        };
+        let known = &self.known;
+        if words == 2 {
+            let (pairs, _) = self.bits.as_chunks::<2>();
+            let Some([s0, s1]) = present.first_chunk_mut::<2>() else {
+                return cps.first().copied().map(|cp| (0, cp));
+            };
+            let (mut p0, mut p1) = (*s0, *s1);
+            let mut hit = None;
+            for (i, (&cp, dst)) in cps.iter().zip(out_word0.iter_mut()).enumerate() {
+                if cp >> 16 != 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let page = ((cp >> 5) as usize) & (DIR - 1);
+                let Some(&p) = dir.get(page) else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                if p == 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let p_idx = usize::from(p);
+                let slot = (cp & 31) as usize;
+                let Some(&k) = known.get(p_idx) else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                if ((k >> slot) & 1) == 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let Some(&[b0, b1]) = pairs.get(p_idx.wrapping_mul(PAGE).wrapping_add(slot)) else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                p0 |= b0;
+                p1 |= b1;
+                *dst = b0;
+            }
+            *s0 = p0;
+            *s1 = p1;
+            if hit.is_some() {
+                return hit;
+            }
+            if out_word0.len() < cps.len() {
+                return cps
+                    .get(out_word0.len())
+                    .copied()
+                    .map(|cp| (out_word0.len(), cp));
+            }
+            return None;
+        }
+        if words == 3 {
+            let (triples, _) = self.bits.as_chunks::<3>();
+            let Some([s0, s1, s2]) = present.first_chunk_mut::<3>() else {
+                return cps.first().copied().map(|cp| (0, cp));
+            };
+            let (mut p0, mut p1, mut p2) = (*s0, *s1, *s2);
+            let mut hit = None;
+            for (i, (&cp, dst)) in cps.iter().zip(out_word0.iter_mut()).enumerate() {
+                if cp >> 16 != 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let page = ((cp >> 5) as usize) & (DIR - 1);
+                let Some(&p) = dir.get(page) else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                if p == 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let p_idx = usize::from(p);
+                let slot = (cp & 31) as usize;
+                let Some(&k) = known.get(p_idx) else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                if ((k >> slot) & 1) == 0 {
+                    hit = Some((i, cp));
+                    break;
+                }
+                let Some(&[b0, b1, b2]) = triples.get(p_idx.wrapping_mul(PAGE).wrapping_add(slot))
+                else {
+                    hit = Some((i, cp));
+                    break;
+                };
+                p0 |= b0;
+                p1 |= b1;
+                p2 |= b2;
+                *dst = b0;
+            }
+            *s0 = p0;
+            *s1 = p1;
+            *s2 = p2;
+            if hit.is_some() {
+                return hit;
+            }
+            if out_word0.len() < cps.len() {
+                return cps
+                    .get(out_word0.len())
+                    .copied()
+                    .map(|cp| (out_word0.len(), cp));
+            }
+            return None;
+        }
+        for (i, (&cp, dst)) in cps.iter().zip(out_word0.iter_mut()).enumerate() {
+            if cp >> 16 != 0 {
+                return Some((i, cp));
+            }
+            let page = ((cp >> 5) as usize) & (DIR - 1);
+            let Some(&p) = dir.get(page) else {
+                return Some((i, cp));
+            };
+            if p == 0 {
+                return Some((i, cp));
+            }
+            let p_idx = usize::from(p);
+            let slot = (cp & 31) as usize;
+            let Some(&k) = known.get(p_idx) else {
+                return Some((i, cp));
+            };
+            if ((k >> slot) & 1) == 0 {
+                return Some((i, cp));
+            }
+            let at = p_idx
+                .wrapping_mul(PAGE)
+                .wrapping_add(slot)
+                .wrapping_mul(words);
+            let Some(bits) = self.bits.get(at..at.wrapping_add(words)) else {
+                return Some((i, cp));
+            };
+            for (pr, &b) in present.iter_mut().zip(bits) {
+                *pr |= b;
+            }
+            *dst = bits.first().copied().unwrap_or(u64::MAX);
+        }
+        if out_word0.len() < cps.len() {
+            return cps
+                .get(out_word0.len())
+                .copied()
+                .map(|cp| (out_word0.len(), cp));
+        }
+        None
+    }
+
     /// Collects word-0 lookup bits for `cps` into `out` and ORs them into `all`.
     /// Stops and returns the relative index and glyph on the first unknown glyph.
     #[cfg(test)]

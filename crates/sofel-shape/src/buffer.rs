@@ -1308,6 +1308,8 @@ pub(crate) struct LazySubtableCache {
     pub(crate) context_records_off: u32,
     pub(crate) context_records_len: u32,
     pub(crate) rule_meta: u32,
+    pub(crate) chain_set_off: u32,
+    pub(crate) chain_set_len: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1531,6 +1533,7 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) context_budget: usize,
     pub(crate) mark_pages: MarkSetPages,
     pub(crate) chain_rules: PreparedChainRules<'static>,
+    pub(crate) chain_set_indices: Vec<u32>,
     pub(crate) chain_scratch: Vec<u32>,
     pub(crate) chain_failed: Vec<(u8, u16, u32, u32)>,
     pub(crate) class_cache: Option<Box<ClassCache>>,
@@ -1591,6 +1594,7 @@ impl LazyLayoutCache {
             context_budget: context_index::CONTEXT_BITS_BUDGET,
             mark_pages: MarkSetPages::default(),
             chain_rules: PreparedChainRules::default(),
+            chain_set_indices: Vec::new(),
             chain_scratch: Vec::new(),
             chain_failed: Vec::new(),
             class_cache: None,
@@ -1790,6 +1794,7 @@ impl LazyLayoutCache {
         self.context_subtables.clear();
         self.context_budget = context_index::CONTEXT_BITS_BUDGET;
         self.chain_rules.clear();
+        self.chain_set_indices.clear();
         self.chain_failed.clear();
         self.class_defs.clear();
         self.class_def_budget = LAZY_CLASS_BUDGET;
