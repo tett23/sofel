@@ -575,6 +575,7 @@ pub(crate) fn int_len(v: i32) -> usize {
 }
 
 /// `str_encoder_t::encode_int`.
+#[inline]
 pub(crate) fn encode_int(out: &mut Vec<u8>, v: i32) {
     let byte = |x: i32| u8::try_from(x & 0xFF).unwrap_or(0);
     if (-1131..=1131).contains(&v) {
@@ -1095,12 +1096,35 @@ enum DirectSlot {
     Parsed,
 }
 
+const SUMMARY_SKIP_SAFE: u8 = 1 << 0;
+const SUMMARY_CLEARS_ARGS: u8 = 1 << 1;
+const SUMMARY_CALLS_LOCAL: u8 = 1 << 2;
+const SUMMARY_HAS_STEM_OR_HINT: u8 = 1 << 3;
+
+/// Compact execution summary recorded when a subroutine is first parsed in
+/// [`parse_direct`], allowing pure repeated calls to skip re-parsing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SubrSummary {
+    pub op_count: u32,
+    pub max_pre_clear_args: u16,
+    pub max_rel_depth: u8,
+    pub flags: u8,
+}
+
+impl SubrSummary {
+    #[inline]
+    pub(crate) fn is_skip_safe(self) -> bool {
+        self.flags & SUMMARY_SKIP_SAFE != 0
+    }
+}
+
 /// On-demand direct-step subroutine storage for `!drop_hints` unprepared
 /// subsetting, bypassing `Parsed::values: Vec<Tok>`.
 pub(crate) struct DirectSubrs {
     len: usize,
     slots: Vec<u32>,
     programs: Vec<DirectProg>,
+    summaries: Vec<SubrSummary>,
     steps: Vec<DirectStep>,
 }
 
@@ -1110,6 +1134,7 @@ impl DirectSubrs {
             len,
             slots: Vec::new(),
             programs: Vec::new(),
+            summaries: Vec::new(),
             steps: Vec::new(),
         }
     }
@@ -1122,6 +1147,15 @@ impl DirectSubrs {
         self.programs.get(slot as usize).copied()
     }
 
+    #[cfg(test)]
+    pub(crate) fn summary(&self, num: u32) -> Option<SubrSummary> {
+        let slot = self.slots.get(num as usize).copied()?;
+        if slot == u32::MAX || slot & ACTIVE_SUBR_BIT != 0 {
+            return None;
+        }
+        self.summaries.get(slot as usize).copied()
+    }
+
     pub(crate) fn steps_slice(&self, prog: DirectProg) -> &[DirectStep] {
         if prog.steps_end == u32::MAX {
             return &[];
@@ -1131,21 +1165,29 @@ impl DirectSubrs {
             .unwrap_or(&[])
     }
 
-    fn slot_state(&self, num: u32) -> Option<DirectSlot> {
+    fn slot_state_and_summary(&self, num: u32) -> Option<(DirectSlot, Option<SubrSummary>)> {
         let idx = num as usize;
         if idx >= self.len {
             return None;
         }
         let Some(&slot) = self.slots.get(idx) else {
-            return Some(DirectSlot::Unvisited);
+            return Some((DirectSlot::Unvisited, None));
         };
         if slot == u32::MAX {
-            Some(DirectSlot::Unvisited)
+            Some((DirectSlot::Unvisited, None))
         } else if slot & ACTIVE_SUBR_BIT != 0 {
-            Some(DirectSlot::Active((slot & !ACTIVE_SUBR_BIT) as usize))
+            Some((DirectSlot::Active((slot & !ACTIVE_SUBR_BIT) as usize), None))
         } else {
-            Some(DirectSlot::Parsed)
+            Some((
+                DirectSlot::Parsed,
+                self.summaries.get(slot as usize).copied(),
+            ))
         }
+    }
+
+    #[cfg(test)]
+    fn slot_state(&self, num: u32) -> Option<DirectSlot> {
+        self.slot_state_and_summary(num).map(|(s, _)| s)
     }
 
     fn mark_active(&mut self, num: u32, frame_idx: usize) -> bool {
@@ -1169,12 +1211,25 @@ impl DirectSubrs {
         true
     }
 
+    #[cfg(test)]
     fn commit(&mut self, num: u32, prog: DirectProg, frame_steps: &[DirectStep]) -> bool {
+        self.commit_with_summary(num, prog, frame_steps, SubrSummary::default())
+    }
+
+    fn commit_with_summary(
+        &mut self,
+        num: u32,
+        prog: DirectProg,
+        frame_steps: &[DirectStep],
+        summary: SubrSummary,
+    ) -> bool {
         let Some(slot) = self.slots.get_mut(num as usize) else {
             return false;
         };
         if self.programs.capacity() == 0 {
-            self.programs.reserve(self.len.min(64));
+            let cap = self.len.min(64);
+            self.programs.reserve(cap);
+            self.summaries.reserve(cap);
         }
         let Ok(prog_idx) = u32::try_from(self.programs.len()) else {
             return false;
@@ -1184,6 +1239,9 @@ impl DirectSubrs {
         }
         let mut final_prog = prog;
         if prog.steps_end != u32::MAX {
+            if self.steps.capacity() == 0 {
+                self.steps.reserve(self.len.min(64).saturating_mul(4));
+            }
             let Ok(start) = u32::try_from(self.steps.len()) else {
                 return false;
             };
@@ -1198,6 +1256,7 @@ impl DirectSubrs {
             final_prog.steps_end = end;
         }
         self.programs.push(final_prog);
+        self.summaries.push(summary);
         *slot = prog_idx;
         true
     }
@@ -1337,17 +1396,618 @@ enum ActiveFrame {
     },
 }
 
-/// Reusable call-stack scratch for [`DirectPrograms`] across glyphs.
+#[derive(Clone, Copy, Default)]
+struct FrameSummaryState {
+    entry_ops: u32,
+    entry_depth: u8,
+    max_depth: u8,
+    has_stem_or_hint: bool,
+    calls_local: bool,
+    clears_args: bool,
+    cur_args: u16,
+    max_pre_clear_args: u16,
+}
+
+/// Reusable call-stack scratch for [`DirectPrograms`] and [`parse_direct`] across glyphs.
 #[derive(Default)]
 pub(crate) struct DirectScratch {
     frames: Vec<ActiveFrame>,
+    meta: Vec<FrameSummaryState>,
     steps: Vec<DirectStep>,
 }
 
 impl DirectScratch {
     pub(crate) fn restart(&mut self) {
         self.frames.clear();
+        self.meta.clear();
         self.steps.clear();
+    }
+}
+
+/// Byte classification for [`parse_direct`]'s branchless fast scan:
+/// `0` = slow/special opcode, bits `0..3` = byte length (`1..=5`),
+/// bit `3` (`0x08`) = clears operand stack (`PATH` or `MOVETO`).
+const FAST_CLASS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut b = 0u8;
+    loop {
+        // In range: a byte indexes 256 entries.
+        #[allow(clippy::indexing_slicing)]
+        {
+            t[b as usize] = match b {
+                4..=8 | 21 | 22 | 24..=27 | 30 | 31 => 1 | 0x08,
+                28 => 3,
+                32..=246 => 1,
+                247..=254 => 2,
+                255 => 5,
+                _ => 0,
+            };
+        }
+        if b == u8::MAX {
+            break t;
+        }
+        b = b.wrapping_add(1);
+    }
+};
+
+#[inline]
+fn number_int(b: &[u8]) -> Option<i32> {
+    Some(match *b {
+        [op @ 32..=246] => i32::from(op).wrapping_sub(139),
+        [op @ 247..=250, b1] => {
+            i32::from(u16::from_be_bytes([op.wrapping_sub(247), b1])).wrapping_add(108)
+        }
+        [op @ 251..=254, b1] => i32::from(u16::from_be_bytes([op.wrapping_sub(251), b1]))
+            .wrapping_neg()
+            .wrapping_sub(108),
+        [28, a, b1] => i32::from(i16::from_be_bytes([a, b1])),
+        [255, a, b1, c, d] => {
+            let v = f64::from(i32::from_be_bytes([a, b1, c, d])) / 65536.0;
+            checked_int(v)?
+        }
+        _ => return None,
+    })
+}
+
+/// Fused `!drop_hints` unprepared CFF1 charstring parser and subroutine closure
+/// collector, avoiding `f64` argument conversions and skipping pure already-parsed
+/// subroutines via [`SubrSummary`].
+pub(crate) fn parse_direct<'a>(
+    env: &mut Env<'a>,
+    cs_steps: &mut Vec<DirectStep>,
+    gsubrs: &mut DirectSubrs,
+    lsubrs: &mut DirectSubrs,
+    gclosure: &mut SubrClosure,
+    lclosure: &mut SubrClosure,
+    scratch: &mut DirectScratch,
+) -> Option<DirectProg> {
+    scratch.restart();
+    let mut cs_emit = DirectEmit::with_steps_start(cs_steps.len())?;
+    let mut bytes = env.ctx.bytes;
+    let mut off = 0usize;
+    let mut arg_count = 0usize;
+    let mut pending = 0usize;
+    let mut last_raw = usize::MAX;
+    let mut left = MAX_OPS;
+    let mut ops_executed = 0u32;
+
+    let flush_meta_clear = |meta: &mut [FrameSummaryState], pend: usize, stem_or_hint: bool| {
+        if let Some(m) = meta.last_mut() {
+            if !m.clears_args {
+                let p16 = u16::try_from(pend).unwrap_or(u16::MAX);
+                m.max_pre_clear_args = m.max_pre_clear_args.max(m.cur_args.saturating_add(p16));
+            }
+            m.clears_args = true;
+            m.cur_args = 0;
+            if stem_or_hint {
+                m.has_stem_or_hint = true;
+            }
+        }
+    };
+
+    loop {
+        if left >= 2 && off.saturating_add(4) < bytes.len() {
+            let room = MAX_ARGS.saturating_sub(arg_count).saturating_sub(pending);
+            if room >= 2 {
+                let max_bytes = room
+                    .saturating_sub(1)
+                    .min((left as usize).saturating_sub(1));
+                let chunk_end = bytes
+                    .len()
+                    .saturating_sub(4)
+                    .min(off.saturating_add(max_bytes));
+                let chunk = bytes.get(..chunk_end).unwrap_or(&[]);
+                let mut ops = 0u32;
+                let mut first_peak = pending;
+                let mut cleared = false;
+                while let Some(&b) = chunk.get(off) {
+                    let code = FAST_CLASS.get(usize::from(b)).copied().unwrap_or(0);
+                    if code == 0 {
+                        break;
+                    }
+                    let step = usize::from(code & 7);
+                    let is_op = (code & 8) != 0;
+                    let next = off.saturating_add(step);
+                    let next_pending = if is_op { 0 } else { pending.saturating_add(1) };
+                    if !cleared {
+                        first_peak = first_peak.max(next_pending);
+                    }
+                    cleared |= is_op;
+                    last_raw = if is_op { usize::MAX } else { off };
+                    pending = next_pending;
+                    off = next;
+                    ops = ops.saturating_add(1);
+                }
+                left = left.saturating_sub(ops);
+                ops_executed = ops_executed.saturating_add(ops);
+                if cleared {
+                    arg_count = 0;
+                    if let Some(m) = scratch.meta.last_mut() {
+                        if !m.clears_args {
+                            let fp16 = u16::try_from(first_peak).unwrap_or(u16::MAX);
+                            m.max_pre_clear_args =
+                                m.max_pre_clear_args.max(m.cur_args.saturating_add(fp16));
+                        }
+                        m.clears_args = true;
+                        m.cur_args = 0;
+                    }
+                }
+            }
+        }
+
+        if left == 0 {
+            return None;
+        }
+        let &b = bytes.get(off)?;
+
+        if b >= 32 {
+            let class = CLASS.get(usize::from(b)).copied().unwrap_or(0);
+            let end = off.saturating_add(usize::from(class));
+            if u32::from(b) == FIXEDCS && end > bytes.len() {
+                // `Env::push_fixed`: fewer than 4 trailing bytes is a no-op except `op_end`/`number_start`.
+                last_raw = off;
+                off = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+                continue;
+            }
+            if end > bytes.len() {
+                return None;
+            }
+            if arg_count.saturating_add(pending) >= MAX_ARGS {
+                return None;
+            }
+            last_raw = off;
+            off = end;
+            pending = pending.saturating_add(1);
+            left = left.saturating_sub(1);
+            ops_executed = ops_executed.saturating_add(1);
+            continue;
+        }
+
+        match b {
+            4..=8 | 21 | 22 | 24..=27 | 30 | 31 => {
+                flush_meta_clear(&mut scratch.meta, pending, false);
+                arg_count = 0;
+                pending = 0;
+                last_raw = usize::MAX;
+                off = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+            28 => {
+                let end = off.saturating_add(3);
+                if end > bytes.len() || arg_count.saturating_add(pending) >= MAX_ARGS {
+                    return None;
+                }
+                last_raw = off;
+                off = end;
+                pending = pending.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+            1 | 18 | 3 | 23 => {
+                let total = arg_count.saturating_add(pending);
+                let stems = u32::try_from(total / 2).unwrap_or(u32::MAX);
+                if b == 1 || b == 18 {
+                    env.hstem_count = env.hstem_count.saturating_add(stems);
+                } else {
+                    env.vstem_count = env.vstem_count.saturating_add(stems);
+                }
+                flush_meta_clear(&mut scratch.meta, pending, true);
+                arg_count = 0;
+                pending = 0;
+                last_raw = usize::MAX;
+                off = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+            19 | 20 => {
+                let total = arg_count.saturating_add(pending);
+                if !env.seen_hintmask {
+                    let add_v = u32::try_from(total / 2).unwrap_or(u32::MAX);
+                    env.vstem_count = env.vstem_count.saturating_add(add_v);
+                    env.hintmask_size = env
+                        .hstem_count
+                        .saturating_add(env.vstem_count)
+                        .saturating_add(7)
+                        >> 3;
+                    env.seen_hintmask = true;
+                }
+                let next_off = off
+                    .saturating_add(1)
+                    .saturating_add(env.hintmask_size as usize);
+                if next_off > bytes.len() {
+                    return None;
+                }
+                flush_meta_clear(&mut scratch.meta, pending, true);
+                arg_count = 0;
+                pending = 0;
+                last_raw = usize::MAX;
+                off = next_off;
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+            14 => {
+                // ENDCHAR
+                let end = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                if left == 0 {
+                    return None;
+                }
+                let end32 = u32::try_from(end).ok()?;
+                if scratch.frames.len() != env.calls.len() {
+                    return None;
+                }
+                if let Some(top) = scratch.frames.last_mut() {
+                    if let ActiveFrame::Recording { emit, .. } = top {
+                        emit.op_end = end32;
+                        emit.number_start = None;
+                        emit.started = true;
+                    }
+                } else {
+                    cs_emit.op_end = end32;
+                    cs_emit.number_start = None;
+                    cs_emit.started = true;
+                }
+                while let Some(frame) = scratch.frames.pop() {
+                    let _ = scratch.meta.pop();
+                    if let ActiveFrame::Recording { kind, num, emit } = frame {
+                        let steps_start = emit.steps_start as usize;
+                        let prog = emit.finish(&mut scratch.steps)?;
+                        let frame_steps = scratch.steps.get(steps_start..).unwrap_or(&[]);
+                        let ok = match kind {
+                            Kind::Global => gsubrs.commit_with_summary(
+                                num,
+                                prog,
+                                frame_steps,
+                                SubrSummary::default(),
+                            ),
+                            Kind::Local => lsubrs.commit_with_summary(
+                                num,
+                                prog,
+                                frame_steps,
+                                SubrSummary::default(),
+                            ),
+                            Kind::CharString => false,
+                        };
+                        scratch.steps.truncate(steps_start);
+                        if !ok {
+                            return None;
+                        }
+                    }
+                }
+                return cs_emit.finish(cs_steps);
+            }
+            10 | 29 => {
+                // CALLSUBR (10) / CALLGSUBR (29)
+                let is_local = b == 10;
+                let call_op = u32::from(b);
+                let is_parsed_frame = matches!(scratch.frames.last(), Some(ActiveFrame::Parsed));
+                if !is_parsed_frame && last_raw == usize::MAX {
+                    return None;
+                }
+                if pending == 0 || last_raw == usize::MAX {
+                    return None;
+                }
+                let subr_slice = bytes.get(last_raw..off)?;
+                let subr_int = number_int(subr_slice)?;
+                let net = pending.saturating_sub(1);
+                if let Some(m) = scratch.meta.last_mut() {
+                    let push16 = u16::try_from(pending).unwrap_or(u16::MAX);
+                    if !m.clears_args {
+                        m.max_pre_clear_args =
+                            m.max_pre_clear_args.max(m.cur_args.saturating_add(push16));
+                    }
+                    let net16 = u16::try_from(net).unwrap_or(u16::MAX);
+                    m.cur_args = m.cur_args.saturating_add(net16);
+                    if is_local {
+                        m.calls_local = true;
+                    }
+                }
+                arg_count = arg_count.saturating_add(net);
+                pending = 0;
+
+                let subrs_idx = if is_local { env.lsubrs } else { env.gsubrs };
+                let biased = i64::from(subr_int).saturating_add(i64::from(bias(subrs_idx.len())));
+                let subr_num = u32::try_from(biased)
+                    .ok()
+                    .filter(|&n| n < subrs_idx.len() && env.calls.len() < MAX_CALLS)?;
+
+                let call_end = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+                if left == 0 {
+                    return None;
+                }
+
+                if !is_parsed_frame {
+                    let off32 = u32::try_from(off).ok()?;
+                    let ns32 = u32::try_from(last_raw).ok()?;
+                    let (emit, steps) = match scratch.frames.last_mut() {
+                        None => (&mut cs_emit, &mut *cs_steps),
+                        Some(ActiveFrame::Recording { emit, .. }) => (emit, &mut scratch.steps),
+                        Some(ActiveFrame::Parsed) => return None,
+                    };
+                    emit.op_end = off32;
+                    emit.number_start = Some(ns32);
+                    if emit.add_call_op(call_op, call_end, subr_num, steps) {
+                        return None;
+                    }
+                }
+                if is_local {
+                    lclosure.insert(subr_num);
+                } else {
+                    gclosure.insert(subr_num);
+                }
+                last_raw = usize::MAX;
+
+                let state_summary = if is_local {
+                    lsubrs.slot_state_and_summary(subr_num)
+                } else {
+                    gsubrs.slot_state_and_summary(subr_num)
+                };
+                let (state, summary_opt) = state_summary?;
+
+                match state {
+                    DirectSlot::Parsed => {
+                        if let Some(sum) = summary_opt
+                            && sum.is_skip_safe()
+                            && left > sum.op_count
+                            && env
+                                .calls
+                                .len()
+                                .saturating_add(usize::from(sum.max_rel_depth))
+                                <= MAX_CALLS
+                            && arg_count.saturating_add(usize::from(sum.max_pre_clear_args))
+                                <= MAX_ARGS
+                        {
+                            left = left.saturating_sub(sum.op_count);
+                            ops_executed = ops_executed.saturating_add(sum.op_count);
+                            arg_count = 0;
+                            if let Some(m) = scratch.meta.last_mut() {
+                                if !m.clears_args {
+                                    m.max_pre_clear_args = m
+                                        .max_pre_clear_args
+                                        .max(m.cur_args.saturating_add(sum.max_pre_clear_args));
+                                }
+                                m.clears_args = true;
+                                m.cur_args = 0;
+                                let reached = u8::try_from(env.calls.len())
+                                    .unwrap_or(u8::MAX)
+                                    .saturating_add(sum.max_rel_depth);
+                                m.max_depth = m.max_depth.max(reached);
+                                if is_local || (sum.flags & SUMMARY_CALLS_LOCAL != 0) {
+                                    m.calls_local = true;
+                                }
+                            }
+                            off = call_end;
+                            continue;
+                        }
+                        let next_bytes = subrs_idx.get(subr_num).unwrap_or(&[]);
+                        env.calls.push(Ctx {
+                            bytes,
+                            off: call_end,
+                            kind: if is_local { Kind::Local } else { Kind::Global },
+                            subr_num,
+                        });
+                        let depth = u8::try_from(env.calls.len()).unwrap_or(u8::MAX);
+                        if let Some(m) = scratch.meta.last_mut() {
+                            m.max_depth = m.max_depth.max(depth);
+                        }
+                        scratch.frames.push(ActiveFrame::Parsed);
+                        scratch.meta.push(FrameSummaryState {
+                            entry_ops: ops_executed,
+                            entry_depth: depth,
+                            max_depth: depth,
+                            calls_local: is_local,
+                            ..FrameSummaryState::default()
+                        });
+                        bytes = next_bytes;
+                        off = 0;
+                    }
+                    DirectSlot::Active(frame_idx) => {
+                        let active_started = match scratch.frames.get(frame_idx) {
+                            Some(ActiveFrame::Recording { emit, .. }) => {
+                                emit.started || emit.overflow
+                            }
+                            _ => true,
+                        };
+                        if active_started {
+                            return None;
+                        }
+                        // Unstarted frame cannot legitimately occur after `has_immediate_subr_number`,
+                        // but preserve `DirectPrograms` parity if encountered.
+                        return None;
+                    }
+                    DirectSlot::Unvisited => {
+                        let frame_idx = scratch.frames.len();
+                        let emit = DirectEmit::with_steps_start(scratch.steps.len())?;
+                        let kind = if is_local { Kind::Local } else { Kind::Global };
+                        let ok = if is_local {
+                            lsubrs.mark_active(subr_num, frame_idx)
+                        } else {
+                            gsubrs.mark_active(subr_num, frame_idx)
+                        };
+                        if !ok {
+                            return None;
+                        }
+                        let next_bytes = subrs_idx.get(subr_num).unwrap_or(&[]);
+                        env.calls.push(Ctx {
+                            bytes,
+                            off: call_end,
+                            kind,
+                            subr_num,
+                        });
+                        let depth = u8::try_from(env.calls.len()).unwrap_or(u8::MAX);
+                        if let Some(m) = scratch.meta.last_mut() {
+                            m.max_depth = m.max_depth.max(depth);
+                        }
+                        scratch.frames.push(ActiveFrame::Recording {
+                            kind,
+                            num: subr_num,
+                            emit,
+                        });
+                        scratch.meta.push(FrameSummaryState {
+                            entry_ops: ops_executed,
+                            entry_depth: depth,
+                            max_depth: depth,
+                            calls_local: is_local,
+                            ..FrameSummaryState::default()
+                        });
+                        bytes = next_bytes;
+                        off = 0;
+                    }
+                }
+            }
+            11 => {
+                // RETURN
+                let end = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+                if left == 0 {
+                    return None;
+                }
+                let caller = env.calls.pop()?;
+                let frame = scratch.frames.pop()?;
+                let mut child_meta = scratch.meta.pop()?;
+                let pend16 = u16::try_from(pending).unwrap_or(u16::MAX);
+                if !child_meta.clears_args {
+                    child_meta.max_pre_clear_args = child_meta
+                        .max_pre_clear_args
+                        .max(child_meta.cur_args.saturating_add(pend16));
+                }
+                child_meta.cur_args = child_meta.cur_args.saturating_add(pend16);
+                arg_count = arg_count.saturating_add(pending);
+                pending = 0;
+                last_raw = usize::MAX;
+
+                if let ActiveFrame::Recording {
+                    kind,
+                    num,
+                    mut emit,
+                } = frame
+                {
+                    if emit.add_op(RETURN, end) {
+                        return None;
+                    }
+                    let steps_start = emit.steps_start as usize;
+                    let prog = emit.finish(&mut scratch.steps)?;
+                    let frame_steps = scratch.steps.get(steps_start..).unwrap_or(&[]);
+                    let mut flags = 0u8;
+                    if child_meta.clears_args {
+                        flags |= SUMMARY_CLEARS_ARGS;
+                    }
+                    if child_meta.calls_local {
+                        flags |= SUMMARY_CALLS_LOCAL;
+                    }
+                    if child_meta.has_stem_or_hint {
+                        flags |= SUMMARY_HAS_STEM_OR_HINT;
+                    }
+                    let skip_safe = !child_meta.has_stem_or_hint
+                        && child_meta.clears_args
+                        && child_meta.cur_args == 0
+                        && (kind == Kind::Local || !child_meta.calls_local);
+                    if skip_safe {
+                        flags |= SUMMARY_SKIP_SAFE;
+                    }
+                    let summary = SubrSummary {
+                        op_count: ops_executed.saturating_sub(child_meta.entry_ops),
+                        max_pre_clear_args: child_meta.max_pre_clear_args,
+                        max_rel_depth: child_meta
+                            .max_depth
+                            .saturating_sub(child_meta.entry_depth)
+                            .saturating_add(1),
+                        flags,
+                    };
+                    let ok = match kind {
+                        Kind::Global => gsubrs.commit_with_summary(num, prog, frame_steps, summary),
+                        Kind::Local => lsubrs.commit_with_summary(num, prog, frame_steps, summary),
+                        Kind::CharString => false,
+                    };
+                    scratch.steps.truncate(steps_start);
+                    if !ok {
+                        return None;
+                    }
+                }
+
+                if let Some(parent) = scratch.meta.last_mut() {
+                    parent.max_depth = parent.max_depth.max(child_meta.max_depth);
+                    parent.has_stem_or_hint |= child_meta.has_stem_or_hint;
+                    parent.calls_local |= child_meta.calls_local;
+                    if !parent.clears_args {
+                        parent.max_pre_clear_args = parent.max_pre_clear_args.max(
+                            parent
+                                .cur_args
+                                .saturating_add(child_meta.max_pre_clear_args),
+                        );
+                    }
+                    if child_meta.clears_args {
+                        parent.clears_args = true;
+                        parent.cur_args = child_meta.cur_args;
+                    } else {
+                        parent.cur_args = parent.cur_args.saturating_add(child_meta.cur_args);
+                    }
+                }
+
+                bytes = caller.bytes;
+                off = caller.off;
+            }
+            12 => {
+                // 2-byte escape operator
+                let &op2 = bytes.get(off.saturating_add(1))?;
+                if op2 == 0 {
+                    // dotsection: preserves operand stack
+                    if let Some(m) = scratch.meta.last_mut() {
+                        let p16 = u16::try_from(pending).unwrap_or(u16::MAX);
+                        m.cur_args = m.cur_args.saturating_add(p16);
+                        if !m.clears_args {
+                            m.max_pre_clear_args = m.max_pre_clear_args.max(m.cur_args);
+                        }
+                    }
+                    arg_count = arg_count.saturating_add(pending);
+                } else {
+                    // hflex/flex/hflex1/flex1 or unknown 12 xx: clears operand stack
+                    flush_meta_clear(&mut scratch.meta, pending, false);
+                    arg_count = 0;
+                }
+                pending = 0;
+                last_raw = usize::MAX;
+                off = off.saturating_add(2);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+            _ => {
+                // Unknown single-byte opcode (0, 2, 9, 13, 15, 16, 17): clears args.
+                flush_meta_clear(&mut scratch.meta, pending, false);
+                arg_count = 0;
+                pending = 0;
+                last_raw = usize::MAX;
+                off = off.saturating_add(1);
+                left = left.saturating_sub(1);
+                ops_executed = ops_executed.saturating_add(1);
+            }
+        }
     }
 }
 
@@ -1465,6 +2125,7 @@ impl SubrTarget for Programs<'_> {
 }
 
 /// Zero-`Tok` direct-step target for `!drop_hints` unprepared CFF1 subsetting.
+#[cfg(test)]
 pub(crate) struct DirectPrograms<'p> {
     pub cs_prog: Option<DirectProg>,
     cs_emit: DirectEmit,
@@ -1474,6 +2135,7 @@ pub(crate) struct DirectPrograms<'p> {
     scratch: &'p mut DirectScratch,
 }
 
+#[cfg(test)]
 impl<'p> DirectPrograms<'p> {
     pub(crate) fn new(
         cs_steps: &'p mut Vec<DirectStep>,
@@ -1509,6 +2171,7 @@ impl<'p> DirectPrograms<'p> {
     }
 }
 
+#[cfg(test)]
 impl SubrTarget for DirectPrograms<'_> {
     fn add_run(
         &mut self,
@@ -2504,5 +3167,291 @@ mod tests {
             assert!(progs.enter_subr(Kind::Local, 0, 1));
             assert!(progs.on_return((Kind::Local, 0), over));
         }
+    }
+
+    #[test]
+    fn adr0445_i1_parse_direct_matches_reference_and_boundaries() {
+        let g = index(&[
+            // g0: pure path subr
+            vec![140, 140, 5, 11],
+            // g1: hintmask inside subr (mask byte 10 looks like CALLSUBR) + return
+            vec![149, 150, 1, 19, 10, 140, 140, 5, 11],
+            // g2: recursive call to g2 -> must fail
+            vec![139 - 107 + 2, 29, 11],
+            // g3: endchar inside subr
+            vec![140, 140, 21, 14],
+            // g4: 12 xx (hflex + dotsection) + return
+            vec![
+                139, 139, 12, 0, 140, 140, 140, 140, 140, 140, 140, 12, 34, 11,
+            ],
+            // g5: leaves 3 numbers on stack and returns
+            vec![140, 141, 142, 11],
+        ]);
+        let l = index(&[
+            // l0: calls g0 then rlineto + return
+            vec![139 - 107, 29, 142, 143, 5, 11],
+            // l1: cntrmask + rmoveto + return
+            vec![149, 150, 3, 20, 29, 140, 140, 21, 11],
+        ]);
+        let mut sc = Sanitizer::new(1 << 20);
+        let g_idx = HbIndex::sanitize(&g, 0, Version::Cff, &mut sc).unwrap();
+        let l_idx = HbIndex::sanitize(&l, 0, Version::Cff, &mut sc).unwrap();
+
+        // > 512 bytes long chunk (> 1 chunk boundary) ending with endchar.
+        let mut long_ok = vec![200, 149, 150, 1, 21];
+        for _ in 0..200 {
+            long_ok.extend_from_slice(&[140, 141, 5]);
+        }
+        long_ok.push(14);
+
+        // Exactly 513 numbers followed by rlineto (valid) vs 514 numbers (MAX_ARGS overflow -> fail).
+        let mut exact_513 = vec![140u8; 513];
+        exact_513.push(5);
+        exact_513.push(14);
+        let mut over_514 = vec![140u8; 514];
+        over_514.push(5);
+        over_514.push(14);
+
+        // > 200_000 ops -> fail.
+        let mut over_ops = vec![140u8; 500];
+        over_ops.push(5);
+        let mut big_ops = Vec::with_capacity(200_200);
+        while big_ops.len() < 200_005 {
+            big_ops.extend_from_slice(&over_ops);
+        }
+        big_ops.push(14);
+
+        // Tail 4-byte boundary cases: truncated 28, truncated 247, short 255 (<4 bytes).
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![14],
+            vec![139 - 107, 29, 139 - 107, 10, 14],
+            vec![139 - 107 + 1, 29, 139 - 107 + 1, 10, 14],
+            vec![139 - 107 + 3, 29, 14],
+            vec![139 - 107 + 4, 29, 14],
+            vec![139 - 107 + 5, 29, 140, 5, 14],
+            vec![139 - 107 + 2, 29, 14],
+            vec![10, 14],
+            vec![140, 5, 10, 14],
+            vec![140, 28],
+            vec![140, 247],
+            vec![255, 0, 1, 14],
+            vec![140, 140, 255, 0, 0, 1, 0, 5, 14],
+            vec![11, 14],
+            long_ok,
+            exact_513,
+            over_514,
+            big_ops,
+        ];
+
+        for main in cases {
+            let mut cs_ref = Vec::new();
+            let (mut gs_ref, mut ls_ref) = (DirectSubrs::new(6), DirectSubrs::new(2));
+            let (mut gc_ref, mut lc_ref) = (SubrClosure::new(6), SubrClosure::new(2));
+            let mut scratch_ref = DirectScratch::default();
+            let mut env_ref = Env::new(&main, g_idx, l_idx);
+            let programs =
+                DirectPrograms::new(&mut cs_ref, &mut gs_ref, &mut ls_ref, &mut scratch_ref)
+                    .unwrap();
+            let mut ss_ref = SubrSubset {
+                programs,
+                global_closure: Some(&mut gc_ref),
+                local_closure: Some(&mut lc_ref),
+                current: (Kind::CharString, 0),
+            };
+            let ok_ref = parse(&mut env_ref, &mut ss_ref) && {
+                ss_ref.complete(&mut env_ref);
+                !env_ref.in_error()
+            };
+            let prog_ref = if ok_ref {
+                ss_ref.programs.cs_prog
+            } else {
+                None
+            };
+
+            let mut cs_fast = Vec::new();
+            let (mut gs_fast, mut ls_fast) = (DirectSubrs::new(6), DirectSubrs::new(2));
+            let (mut gc_fast, mut lc_fast) = (SubrClosure::new(6), SubrClosure::new(2));
+            let mut scratch_fast = DirectScratch::default();
+            let mut env_fast = Env::new(&main, g_idx, l_idx);
+            let prog_fast = parse_direct(
+                &mut env_fast,
+                &mut cs_fast,
+                &mut gs_fast,
+                &mut ls_fast,
+                &mut gc_fast,
+                &mut lc_fast,
+                &mut scratch_fast,
+            );
+
+            assert_eq!(
+                prog_fast.is_some(),
+                prog_ref.is_some(),
+                "len={}",
+                main.len()
+            );
+            if let (Some(pf), Some(pr)) = (prog_fast, prog_ref) {
+                let sf = if pf.steps_end == u32::MAX {
+                    vec![DirectStep::Copy(0, pf.steps_start)]
+                } else {
+                    cs_fast[pf.steps_start as usize..pf.steps_end as usize].to_vec()
+                };
+                let sr = if pr.steps_end == u32::MAX {
+                    vec![DirectStep::Copy(0, pr.steps_start)]
+                } else {
+                    cs_ref[pr.steps_start as usize..pr.steps_end as usize].to_vec()
+                };
+                assert_eq!(sf, sr);
+                assert_eq!(
+                    gc_fast.iter().collect::<Vec<_>>(),
+                    gc_ref.iter().collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    lc_fast.iter().collect::<Vec<_>>(),
+                    lc_ref.iter().collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adr0445_i2_subr_summary_skip_and_fallback_parity() {
+        // g0: pure global (clears args, returns empty)
+        // g1: global calling local l0 -> must NOT be skip_safe across FDs
+        // g2..g11: depth-10 chain of pure global calls
+        let mut g_items: Vec<Vec<u8>> = vec![vec![140, 140, 5, 11], vec![139 - 107, 10, 11]];
+        for i in 2..11usize {
+            g_items.push(vec![u8::try_from(139 - 107 + i + 1).unwrap(), 29, 11]);
+        }
+        g_items.push(vec![140, 140, 5, 11]); // g11: leaf (depth +1)
+        let g = index(&g_items);
+        let l0 = index(&[vec![141, 142, 5, 11]]);
+        let l1 = index(&[vec![143, 144, 5, 11], vec![145, 146, 5, 11]]);
+        // l2: pushes 10 numbers before rlineto (max_pre_clear_args = 10)
+        let mut l2_big = vec![140u8; 10];
+        l2_big.extend_from_slice(&[5, 11]);
+        let l2 = index(&[l2_big]);
+
+        let mut sc = Sanitizer::new(1 << 16);
+        let g_idx = HbIndex::sanitize(&g, 0, Version::Cff, &mut sc).unwrap();
+        let l0_idx = HbIndex::sanitize(&l0, 0, Version::Cff, &mut sc).unwrap();
+        let l1_idx = HbIndex::sanitize(&l1, 0, Version::Cff, &mut sc).unwrap();
+        let l2_idx = HbIndex::sanitize(&l2, 0, Version::Cff, &mut sc).unwrap();
+
+        let (mut gs, mut ls0) = (DirectSubrs::new(g_items.len()), DirectSubrs::new(1));
+        let mut ls1 = DirectSubrs::new(2);
+        let mut ls2 = DirectSubrs::new(1);
+        let (mut gc, mut lc0) = (SubrClosure::new(g_items.len()), SubrClosure::new(1));
+        let mut lc1 = SubrClosure::new(2);
+        let mut lc2 = SubrClosure::new(1);
+        let mut cs_steps = Vec::new();
+        let mut scratch = DirectScratch::default();
+
+        // First parse g0 and g1 under fd0 -> populates g0 (skip_safe) and g1 (calls_local).
+        let main0 = vec![139 - 107, 29, 139 - 107 + 1, 29, 14];
+        let mut env = Env::new(&main0, g_idx, l0_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls0,
+                &mut gc,
+                &mut lc0,
+                &mut scratch,
+            )
+            .is_some()
+        );
+        assert!(gs.summary(0).unwrap().is_skip_safe());
+        assert!(!gs.summary(1).unwrap().is_skip_safe());
+
+        // Second parse g1 under fd1 -> must still walk g1 and add l1[0] to lc1!
+        let main1 = vec![139 - 107 + 1, 29, 14];
+        env.restart(&main1, l1_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls1,
+                &mut gc,
+                &mut lc1,
+                &mut scratch,
+            )
+            .is_some()
+        );
+        assert_eq!(lc1.iter().collect::<Vec<_>>(), vec![0]);
+
+        // Depth boundary: g2 has max_rel_depth = 10 -> calling from root (depth 0) succeeds,
+        // calling from depth 1 (via l1[1] -> g2) exceeds MAX_CALLS=10 and must fail.
+        let main_depth_ok = vec![139 - 107 + 2, 29, 14];
+        env.restart(&main_depth_ok, l1_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls1,
+                &mut gc,
+                &mut lc1,
+                &mut scratch,
+            )
+            .is_some()
+        );
+        assert!(gs.summary(2).unwrap().is_skip_safe());
+        assert_eq!(gs.summary(2).unwrap().max_rel_depth, 10);
+
+        let l_depth = index(&[vec![139 - 107 + 2, 29, 11]]);
+        let l_depth_idx = HbIndex::sanitize(&l_depth, 0, Version::Cff, &mut sc).unwrap();
+        let mut ls_depth = DirectSubrs::new(1);
+        let mut lc_depth = SubrClosure::new(1);
+        let main_depth_fail = vec![139 - 107, 10, 14];
+        env.restart(&main_depth_fail, l_depth_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls_depth,
+                &mut gc,
+                &mut lc_depth,
+                &mut scratch,
+            )
+            .is_none()
+        );
+
+        // Pre-clear args overflow: prime l2[0] (max_pre_clear_args = 10), then call with 504 args on stack (504+10 = 514 > 513).
+        let prime_l2 = vec![139 - 107, 10, 14];
+        env.restart(&prime_l2, l2_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls2,
+                &mut gc,
+                &mut lc2,
+                &mut scratch,
+            )
+            .is_some()
+        );
+        assert!(ls2.summary(0).unwrap().is_skip_safe());
+        assert_eq!(ls2.summary(0).unwrap().max_pre_clear_args, 10);
+
+        let mut caller_504 = vec![140u8; 504];
+        caller_504.extend_from_slice(&[139 - 107, 10, 14]);
+        env.restart(&caller_504, l2_idx);
+        assert!(
+            parse_direct(
+                &mut env,
+                &mut cs_steps,
+                &mut gs,
+                &mut ls2,
+                &mut gc,
+                &mut lc2,
+                &mut scratch,
+            )
+            .is_none()
+        );
     }
 }

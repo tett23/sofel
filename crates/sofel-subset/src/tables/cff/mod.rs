@@ -40,8 +40,8 @@ use crate::tables::Tables;
 
 use charset::{CharsetCache, CharsetCursor, CharsetRunsCursor};
 use cs::{
-    DirectProg, DirectPrograms, DirectScratch, DirectStep, DirectSubrs, Env, Flatten, Kind, Parsed,
-    Programs, Seac, SparseSubrs, SubrClosure, SubrMut, SubrSubset,
+    DirectProg, DirectScratch, DirectStep, DirectSubrs, Env, Flatten, Kind, Parsed, Programs, Seac,
+    SparseSubrs, SubrClosure, SubrMut, SubrSubset,
 };
 use dict::{Dict, DictOp};
 
@@ -585,6 +585,7 @@ impl Remap {
         Remap { map, back, bias }
     }
 
+    #[inline]
     fn biased(&self, old: u32) -> i32 {
         let new = self
             .map
@@ -1425,7 +1426,15 @@ fn encode_direct_steps(
             } => {
                 let n = local_remap.map_or(0, |r| r.biased(num));
                 cs::encode_int(out, n);
-                out.extend_from_slice(src.get(op_start as usize..op_end as usize).unwrap_or(&[]));
+                if op_end == op_start.saturating_add(1) {
+                    if let Some(&op) = src.get(op_start as usize) {
+                        out.push(op);
+                    }
+                } else {
+                    out.extend_from_slice(
+                        src.get(op_start as usize..op_end as usize).unwrap_or(&[]),
+                    );
+                }
             }
             DirectStep::GlobalCall {
                 num,
@@ -1433,7 +1442,15 @@ fn encode_direct_steps(
                 op_end,
             } => {
                 cs::encode_int(out, global_remap.biased(num));
-                out.extend_from_slice(src.get(op_start as usize..op_end as usize).unwrap_or(&[]));
+                if op_end == op_start.saturating_add(1) {
+                    if let Some(&op) = src.get(op_start as usize) {
+                        out.push(op);
+                    }
+                } else {
+                    out.extend_from_slice(
+                        src.get(op_start as usize..op_end as usize).unwrap_or(&[]),
+                    );
+                }
             }
         }
     }
@@ -1450,7 +1467,7 @@ impl DirectCharStrings {
     fn with_capacity(count: usize) -> Self {
         Self {
             programs: Vec::with_capacity(count),
-            steps: Vec::new(),
+            steps: Vec::with_capacity(count.saturating_mul(4)),
         }
     }
 
@@ -1874,23 +1891,15 @@ fn parse_glyph_direct<'a>(
     };
     let char_string = acc.char_string(old);
     env.restart(char_string, acc.local_subrs(fd));
-    let Some(programs) = DirectPrograms::new(&mut charstrings.steps, gsubrs, ls, scratch) else {
-        return false;
-    };
-    let mut ss = SubrSubset {
-        programs,
-        global_closure: Some(gclosure),
-        local_closure: Some(lc),
-        current: (Kind::CharString, 0),
-    };
-    if !cs::parse(env, &mut ss) {
-        return false;
-    }
-    ss.complete(env);
-    if env.in_error() {
-        return false;
-    }
-    let Some(prog) = ss.programs.cs_prog else {
+    let Some(prog) = cs::parse_direct(
+        env,
+        &mut charstrings.steps,
+        gsubrs,
+        ls,
+        gclosure,
+        lc,
+        scratch,
+    ) else {
         return false;
     };
     charstrings.programs.push(prog);
@@ -4356,5 +4365,162 @@ mod subr_limit_tests {
                 .execute(&font)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn adr0445_i3_unprepared_cff1_subset_matches_prepared_parity() {
+        // Build a minimal 2-FD CID-keyed CFF1 font exercising GlobalCall, LocalCall, Copy,
+        // repeated already-parsed subroutine calls, and RETAIN_GIDS.
+        let int5 = |v: i32| -> [u8; 5] {
+            let b = v.to_be_bytes();
+            [29, b[0], b[1], b[2], b[3]]
+        };
+        let index4_local = |items: &[Vec<u8>]| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&u16::try_from(items.len()).unwrap().to_be_bytes());
+            if items.is_empty() {
+                return out;
+            }
+            out.push(4);
+            let mut off = 1u32;
+            out.extend_from_slice(&off.to_be_bytes());
+            for item in items {
+                off = off.checked_add(u32::try_from(item.len()).unwrap()).unwrap();
+                out.extend_from_slice(&off.to_be_bytes());
+            }
+            for item in items {
+                out.extend_from_slice(item);
+            }
+            out
+        };
+
+        // gsubr 0: pure path subr
+        let gsubrs = index4_local(&[vec![140, 140, 5, 11]]);
+        // lsubr fd0: calls gsubr 0 + path
+        let lsubr0 = index4_local(&[vec![139 - 107, 29, 141, 142, 5, 11]]);
+        // lsubr fd1: plain path
+        let lsubr1 = index4_local(&[vec![143, 144, 5, 11]]);
+
+        // 4 glyphs: 0 (.notdef), 1 (fd0, calls l0 twice), 2 (fd1, calls l0 and g0), 3 (fd0, plain)
+        let cs_idx = index4_local(&[
+            vec![14],
+            vec![149, 150, 1, 19, 0x80, 139 - 107, 10, 139 - 107, 10, 14],
+            vec![149, 150, 1, 21, 139 - 107, 10, 139 - 107, 29, 14],
+            vec![140, 140, 21, 14],
+        ]);
+        let header = [1u8, 0, 4, 4];
+        let names = index4_local(&[b"TestCID".to_vec()]);
+        // Standard strings >= 391: Registry/Ordering SIDs 391, 392.
+        let strings = index4_local(&[b"Adobe".to_vec(), b"Identity".to_vec()]);
+        // Charset format 0 for 3 non-.notdef glyphs (CIDs 1, 2, 3).
+        let charset = vec![0, 0, 1, 0, 2, 0, 3];
+        // FDSelect format 3: 2 ranges: [0..2) -> 0, [2..4) -> 1, sentinel 4.
+        let fdselect = vec![3, 0, 2, 0, 0, 0, 0, 2, 1, 0, 4];
+
+        // Compute Top DICT size: ROS (12 + 30) = 5+5+1+2 = 13, charset (6), charstrings (6),
+        // fdarray (7), fdselect (7) -> total 39 bytes.
+        let top_len = 13 + 6 + 6 + 7 + 7;
+        let top_idx_len = 2 + 1 + 8 + top_len;
+        let charset_at = header.len() + names.len() + top_idx_len + strings.len() + gsubrs.len();
+        let fdselect_at = charset_at + charset.len();
+        let cs_at = fdselect_at + fdselect.len();
+        let priv0 = vec![29, 0, 0, 0, 6, 19]; // Subrs offset = 6
+        let priv1 = vec![29, 0, 0, 0, 6, 19];
+        // FontDict: Private (size, offset) -> int5(size) + int5(off) + op 18 = 11 bytes each.
+        let fd_len = 11usize;
+        let fdarray_idx_len = 2 + 1 + 12 + fd_len * 2;
+        let fdarray_at = cs_at + cs_idx.len();
+        let priv0_at = fdarray_at + fdarray_idx_len;
+        let priv1_at = priv0_at + priv0.len() + lsubr0.len();
+
+        let make_fd = |psize: i32, poff: i32| -> Vec<u8> {
+            let mut v = Vec::with_capacity(fd_len);
+            v.extend(int5(psize));
+            v.extend(int5(poff));
+            v.push(18);
+            v
+        };
+        let fdarray = index4_local(&[
+            make_fd(priv0.len() as i32, priv0_at as i32),
+            make_fd(priv1.len() as i32, priv1_at as i32),
+        ]);
+        assert_eq!(fdarray.len(), fdarray_idx_len);
+
+        let mut top = Vec::with_capacity(top_len);
+        top.extend(int5(391));
+        top.extend(int5(392));
+        top.push(139);
+        top.extend([12, 30]); // ROS
+        top.extend(int5(charset_at as i32));
+        top.push(15); // charset
+        top.extend(int5(cs_at as i32));
+        top.push(17); // CharStrings
+        top.extend(int5(fdarray_at as i32));
+        top.extend([12, 36]); // FDArray
+        top.extend(int5(fdselect_at as i32));
+        top.extend([12, 37]); // FDSelect
+        assert_eq!(top.len(), top_len);
+
+        let mut cff = Vec::new();
+        cff.extend(header);
+        cff.extend(names);
+        cff.extend(index4_local(&[top]));
+        cff.extend(strings);
+        cff.extend(gsubrs);
+        cff.extend(charset);
+        cff.extend(fdselect);
+        cff.extend(cs_idx);
+        cff.extend(fdarray);
+        cff.extend(priv0);
+        cff.extend(lsubr0);
+        cff.extend(priv1);
+        cff.extend(lsubr1);
+
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+            (b"CFF ", cff),
+            (b"head", {
+                let mut h = vec![0u8; 54];
+                h[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                h[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+                h[18..20].copy_from_slice(&1000u16.to_be_bytes());
+                h
+            }),
+            (b"hhea", {
+                let mut h = vec![0u8; 36];
+                h[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                h[34..36].copy_from_slice(&4u16.to_be_bytes());
+                h
+            }),
+            (b"hmtx", vec![0u8; 16]),
+            (b"maxp", {
+                let mut m = vec![0u8; 6];
+                m[0..4].copy_from_slice(&0x0000_5000u32.to_be_bytes());
+                m[4..6].copy_from_slice(&4u16.to_be_bytes());
+                m
+            }),
+        ];
+        tables.sort_by_key(|(t, _)| *t);
+        let table_refs: Vec<(Tag, &[u8])> = tables
+            .iter()
+            .map(|(t, b)| (Tag::new(t), b.as_slice()))
+            .collect();
+        let sfnt = sofel_write::build_sfnt(&table_refs).unwrap();
+        let font = Font::new(&sfnt, 0).unwrap();
+        let prep = crate::Prepared::new(&font);
+
+        for flags in [Flags::DEFAULT, Flags::RETAIN_GIDS] {
+            let inp = crate::Input::new()
+                .map_set(crate::SetKind::Glyphs, |s| {
+                    s.add(1);
+                    s.add(2);
+                })
+                .with_flags(flags);
+            let unprep = crate::subset(&font, &inp).unwrap();
+            let preped = Plan::with_prepared(&font, &prep, &inp)
+                .unwrap()
+                .execute(&font)
+                .unwrap();
+            assert_eq!(unprep, preped, "flags={flags:?}");
+        }
     }
 }
