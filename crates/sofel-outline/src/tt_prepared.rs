@@ -1,5 +1,5 @@
 //! Ownership of immutable native size preparations (root ADR 0144) and
-//! bounded keyed glyph slot caches (root ADR 0422, root ADR 0428).
+//! bounded keyed glyph slot caches (root ADR 0422, root ADR 0428, root ADR 0442).
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::cell::UnsafeCell;
@@ -88,13 +88,13 @@ pub(super) const NATIVE_SLOT_MAX_BYTES: usize = 4096;
 pub(super) const NATIVE_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) const AUTOHINT_BUCKETS: usize = 4096;
-#[cfg(test)]
-pub(super) const AUTOHINT_WAYS: usize = 4;
+pub(super) const AUTOHINT_WAYS: usize = 8;
 #[cfg(test)]
 pub(super) const AUTOHINT_SLOTS: usize = AUTOHINT_BUCKETS * AUTOHINT_WAYS;
-pub(super) const AUTOHINT_PT_ARENA_CAP: usize = 332_000;
-pub(super) const AUTOHINT_END_ARENA_CAP: usize = 100_000;
+pub(super) const AUTOHINT_PAYLOAD_ARENA_CAP: usize = 3_120_000;
 pub(super) const AUTOHINT_SLOT_MAX_BYTES: usize = 4096;
+pub(super) const AUTOHINT_MAX_PAYLOAD: usize =
+    AUTOHINT_SLOT_MAX_BYTES - core::mem::size_of::<AutoHintSlotEntry>();
 #[cfg(test)]
 pub(super) const AUTOHINT_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -296,112 +296,437 @@ impl SlotRecord for SlotEntry {
 #[derive(Clone, Copy)]
 pub(super) struct AutoHintSlotEntry {
     config_tag: u64,
-    pt_offset: u64,
-    end_offset: u64,
-    cbox: CBox,
+    payload_offset: u64, // u64::MAX = empty
     glyph: u32,
     advance: i32,
     ppem: u16,
     n_points: u16,
     n_contours: u16,
-    target: u8,
-    overlap: bool,
+    // bits 0..12: payload_len.saturating_sub(1) (when n_points > 0), bits 12..15: target (0..=4), bit 15: overlap
+    packed: u16,
 }
 
-impl SlotRecord for AutoHintSlotEntry {
-    type Key = AutoHintSlotKey;
+impl AutoHintSlotEntry {
     const EMPTY: Self = Self {
         config_tag: 0,
-        pt_offset: u64::MAX,
-        end_offset: 0,
-        cbox: CBox {
-            x_min: 0,
-            y_min: 0,
-            x_max: 0,
-            y_max: 0,
-        },
+        payload_offset: u64::MAX,
         glyph: 0,
         advance: 0,
         ppem: 0,
         n_points: 0,
         n_contours: 0,
-        target: 0,
-        overlap: false,
+        packed: 0,
     };
-    const BUCKETS: usize = AUTOHINT_BUCKETS;
-    #[cfg(test)]
-    const WAYS: usize = AUTOHINT_WAYS;
-    const PT_CAP: usize = AUTOHINT_PT_ARENA_CAP;
-    const END_CAP: usize = AUTOHINT_END_ARENA_CAP;
-    const SLOT_MAX_BYTES: usize = AUTOHINT_SLOT_MAX_BYTES;
-    const EXTRA_POINTS: usize = 0;
 
-    fn bucket_index(key: Self::Key) -> usize {
+    fn bucket_index(key: AutoHintSlotKey) -> usize {
         let packed = u64::from(key.glyph)
             | (u64::from(key.ppem) << 32)
             | (u64::from(target_byte(key.target)) << 48);
-        hash_bucket_with(packed ^ key.config_tag, Self::BUCKETS)
+        hash_bucket_with(packed ^ key.config_tag, AUTOHINT_BUCKETS)
     }
 
-    fn matches(&self, key: Self::Key) -> bool {
+    fn matches(&self, key: AutoHintSlotKey) -> bool {
         self.glyph == key.glyph
             && self.ppem == key.ppem
-            && self.target == target_byte(key.target)
+            && ((self.packed >> 12) & 0x07) == u16::from(target_byte(key.target))
             && self.config_tag == key.config_tag
     }
 
-    fn is_empty(&self) -> bool {
-        self.pt_offset == u64::MAX
-    }
-
-    fn pt_offset(&self) -> u64 {
-        self.pt_offset
-    }
-
-    fn end_offset(&self) -> u64 {
-        self.end_offset
+    const fn is_empty(&self) -> bool {
+        self.payload_offset == u64::MAX
     }
 
     fn clear_entry(&mut self) {
-        self.pt_offset = u64::MAX;
+        self.payload_offset = u64::MAX;
     }
 
-    fn counts(&self) -> (usize, usize) {
-        (usize::from(self.n_points), usize::from(self.n_contours))
+    const fn payload_len(&self) -> usize {
+        if self.n_points == 0 {
+            0
+        } else {
+            ((self.packed & 0x0FFF) as usize).saturating_add(1)
+        }
     }
 
-    fn info_advance(&self) -> (OutlineInfo, i32) {
-        (
-            OutlineInfo {
-                overlap: self.overlap,
-                cbox: self.cbox,
-            },
-            self.advance,
-        )
+    const fn overlap(&self) -> bool {
+        (self.packed >> 15) != 0
     }
 
     fn build(
-        key: Self::Key,
-        pt_offset: u64,
-        end_offset: u64,
+        key: AutoHintSlotKey,
+        payload_offset: u64,
+        payload_len: usize,
         n_points: u16,
         n_contours: u16,
-        info: OutlineInfo,
+        overlap: bool,
         advance: i32,
-    ) -> Self {
-        Self {
+    ) -> Option<Self> {
+        let len_bits = if n_points == 0 {
+            0u16
+        } else {
+            let enc = payload_len.checked_sub(1)?;
+            if enc > 0x0FFF {
+                return None;
+            }
+            u16::try_from(enc).ok()?
+        };
+        let target_bits = u16::from(target_byte(key.target) & 0x07) << 12;
+        let overlap_bit = if overlap { 1u16 << 15 } else { 0u16 };
+        Some(Self {
             config_tag: key.config_tag,
-            pt_offset,
-            end_offset,
-            cbox: info.cbox,
+            payload_offset,
             glyph: key.glyph,
             advance,
             ppem: key.ppem,
             n_points,
             n_contours,
-            target: target_byte(key.target),
-            overlap: info.overlap,
+            packed: len_bits | target_bits | overlap_bit,
+        })
+    }
+}
+
+struct AutoHintCacheInner {
+    buckets: Box<[[AutoHintSlotEntry; AUTOHINT_WAYS]]>,
+    payload_arena: Box<[u8]>,
+    payload_head: u64,
+}
+
+/// Compact 4,096 × 8-way hashed slot table with delta-encoded byte ring arena (<= 4 MiB, root ADR 0442).
+pub(super) struct AutoHintRingCache {
+    locked: AtomicBool,
+    inner: UnsafeCell<AutoHintCacheInner>,
+}
+
+// SAFETY: `inner` is only accessed while `locked` is exclusively held.
+unsafe impl Sync for AutoHintRingCache {}
+// SAFETY: `AutoHintCacheInner` contains only owned allocations of `Send` types.
+unsafe impl Send for AutoHintRingCache {}
+
+impl fmt::Debug for AutoHintRingCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AutoHintRingCache").finish_non_exhaustive()
+    }
+}
+
+#[inline]
+fn encode_delta(delta: i32, dst: &mut [u8], pos: usize) -> Option<(u8, usize)> {
+    if delta == 0 {
+        Some((0, 0))
+    } else if let Ok(v) = i8::try_from(delta) {
+        *dst.get_mut(pos)? = v.to_le_bytes()[0];
+        Some((1, 1))
+    } else if let Ok(v) = i16::try_from(delta) {
+        let bytes = v.to_le_bytes();
+        dst.get_mut(pos..pos.checked_add(2)?)?
+            .copy_from_slice(&bytes);
+        Some((2, 2))
+    } else {
+        let bytes = delta.to_le_bytes();
+        dst.get_mut(pos..pos.checked_add(4)?)?
+            .copy_from_slice(&bytes);
+        Some((3, 4))
+    }
+}
+
+fn encode_autohint_payload(
+    points: &[Point],
+    tags: &[u8],
+    ends: &[usize],
+    buf: &mut [u8; AUTOHINT_MAX_PAYLOAD],
+) -> Option<usize> {
+    if points.len() != tags.len() {
+        return None;
+    }
+    if points.is_empty() {
+        return if ends.is_empty() { Some(0) } else { None };
+    }
+    let last_pt = points.len().checked_sub(1)?;
+    if ends.is_empty() || *ends.last()? != last_pt {
+        return None;
+    }
+    let mut end_idx = 0usize;
+    let mut next_end = *ends.first()?;
+    let mut prev_x = 0i32;
+    let mut prev_y = 0i32;
+    let mut pos = 0usize;
+    for (idx, (pt, &tag)) in points.iter().zip(tags.iter()).enumerate() {
+        if tag > 3 {
+            return None;
         }
+        let is_end = if idx == next_end {
+            end_idx = end_idx.saturating_add(1);
+            if let Some(&nxt) = ends.get(end_idx) {
+                if nxt <= next_end {
+                    return None;
+                }
+                next_end = nxt;
+            }
+            true
+        } else {
+            false
+        };
+        let dx = pt.x.wrapping_sub(prev_x);
+        let dy = pt.y.wrapping_sub(prev_y);
+        prev_x = pt.x;
+        prev_y = pt.y;
+
+        let flag_pos = pos;
+        let after_flag = flag_pos.checked_add(1)?;
+        let (dx_kind, dx_len) = encode_delta(dx, buf, after_flag)?;
+        let after_dx = after_flag.checked_add(dx_len)?;
+        let (dy_kind, dy_len) = encode_delta(dy, buf, after_dx)?;
+        let flag = (tag & 3) | if is_end { 4 } else { 0 } | (dx_kind << 3) | (dy_kind << 5);
+        *buf.get_mut(flag_pos)? = flag;
+        pos = after_dx.checked_add(dy_len)?;
+    }
+    if end_idx != ends.len() {
+        return None;
+    }
+    Some(pos)
+}
+
+impl SlotCacheTable for AutoHintRingCache {
+    type Key = AutoHintSlotKey;
+
+    fn try_new_table(simulate_alloc_failure: bool) -> Option<Self> {
+        Self::try_new(simulate_alloc_failure)
+    }
+
+    fn lookup_into(&self, key: Self::Key, scratch: &mut Scratch) -> Option<(OutlineInfo, i32)> {
+        self.lookup_into(key, scratch)
+    }
+
+    fn store(&self, key: Self::Key, data: SlotData<'_>) {
+        self.store(key, data);
+    }
+}
+
+impl AutoHintRingCache {
+    pub(super) fn try_new(simulate_alloc_failure: bool) -> Option<Self> {
+        let buckets = try_alloc_slice(
+            AUTOHINT_BUCKETS,
+            [AutoHintSlotEntry::EMPTY; AUTOHINT_WAYS],
+            simulate_alloc_failure,
+        )?;
+        let payload_arena =
+            try_alloc_slice(AUTOHINT_PAYLOAD_ARENA_CAP, 0u8, simulate_alloc_failure)?;
+        Some(Self {
+            locked: AtomicBool::new(false),
+            inner: UnsafeCell::new(AutoHintCacheInner {
+                buckets,
+                payload_arena,
+                payload_head: 0,
+            }),
+        })
+    }
+
+    fn lock(&self) -> SpinGuard<'_> {
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            while self.locked.load(Ordering::Relaxed) {
+                core::hint::spin_loop();
+            }
+        }
+        SpinGuard {
+            locked: &self.locked,
+        }
+    }
+
+    pub(super) fn lookup_into(
+        &self,
+        key: AutoHintSlotKey,
+        scratch: &mut Scratch,
+    ) -> Option<(OutlineInfo, i32)> {
+        let bucket_idx = AutoHintSlotEntry::bucket_index(key);
+        let cap = u64::try_from(AUTOHINT_PAYLOAD_ARENA_CAP).ok()?;
+
+        let _guard = self.lock();
+        // SAFETY: `SpinGuard` holds `self.locked`, giving exclusive access to `self.inner`.
+        let inner = unsafe { &mut *self.inner.get() };
+        let bucket = inner.buckets.get_mut(bucket_idx)?;
+        let mut found = None;
+        for (way_idx, entry) in bucket.iter().enumerate() {
+            if !entry.is_empty() && entry.matches(key) {
+                found = Some((way_idx, *entry));
+                break;
+            }
+        }
+        let (way_idx, entry) = found?;
+        let live = inner
+            .payload_head
+            .checked_sub(entry.payload_offset)
+            .is_some_and(|delta| delta <= cap);
+        if !live {
+            if let Some(slot) = bucket.get_mut(way_idx) {
+                slot.clear_entry();
+            }
+            return None;
+        }
+
+        let n_points = usize::from(entry.n_points);
+        let n_contours = usize::from(entry.n_contours);
+        let payload_len = entry.payload_len();
+        let payload = if n_points == 0 {
+            &[][..]
+        } else {
+            let start = usize::try_from(entry.payload_offset.checked_rem(cap)?).ok()?;
+            let end = start.checked_add(payload_len)?;
+            inner.payload_arena.get(start..end)?
+        };
+        let cbox = scratch.restore_autohint_compact(n_points, n_contours, payload)?;
+        Some((
+            OutlineInfo {
+                overlap: entry.overlap(),
+                cbox,
+            },
+            entry.advance,
+        ))
+    }
+
+    pub(super) fn store<'a>(&self, key: AutoHintSlotKey, data: impl Into<SlotData<'a>>) {
+        self.store_inner(key, data.into(), false);
+    }
+
+    fn store_inner<'a>(
+        &self,
+        key: AutoHintSlotKey,
+        data: impl Into<SlotData<'a>>,
+        simulate_alloc_failure: bool,
+    ) {
+        let data = data.into();
+        if simulate_alloc_failure {
+            return;
+        }
+        let Ok(n_points) = u16::try_from(data.points.len()) else {
+            return;
+        };
+        let Ok(n_contours) = u16::try_from(data.ends.len()) else {
+            return;
+        };
+        let mut encoded = [0u8; AUTOHINT_MAX_PAYLOAD];
+        let Some(payload_len) =
+            encode_autohint_payload(data.points, data.tags, data.ends, &mut encoded)
+        else {
+            return;
+        };
+        let Some(payload_slice) = encoded.get(..payload_len) else {
+            return;
+        };
+        let bucket_idx = AutoHintSlotEntry::bucket_index(key);
+        let Ok(cap) = u64::try_from(AUTOHINT_PAYLOAD_ARENA_CAP) else {
+            return;
+        };
+
+        let _guard = self.lock();
+        // SAFETY: `SpinGuard` holds `self.locked`, giving exclusive access to `self.inner`.
+        let inner = unsafe { &mut *self.inner.get() };
+
+        let payload_offset = if payload_len == 0 {
+            inner.payload_head
+        } else {
+            let pos =
+                usize::try_from(inner.payload_head.checked_rem(cap).unwrap_or(0)).unwrap_or(0);
+            let (phys, offset) = if pos.saturating_add(payload_len) > AUTOHINT_PAYLOAD_ARENA_CAP {
+                let skip =
+                    u64::try_from(AUTOHINT_PAYLOAD_ARENA_CAP.saturating_sub(pos)).unwrap_or(0);
+                (0usize, inner.payload_head.saturating_add(skip))
+            } else {
+                (pos, inner.payload_head)
+            };
+            let Some(phys_end) = phys.checked_add(payload_len) else {
+                return;
+            };
+            let Some(dst) = inner.payload_arena.get_mut(phys..phys_end) else {
+                return;
+            };
+            dst.copy_from_slice(payload_slice);
+            inner.payload_head = offset.saturating_add(u64::try_from(payload_len).unwrap_or(0));
+            offset
+        };
+
+        let Some(built) = AutoHintSlotEntry::build(
+            key,
+            payload_offset,
+            payload_len,
+            n_points,
+            n_contours,
+            data.info.overlap,
+            data.advance,
+        ) else {
+            return;
+        };
+
+        let Some(bucket) = inner.buckets.get_mut(bucket_idx) else {
+            return;
+        };
+        let mut victim_idx = 0usize;
+        let mut found_victim = false;
+        for (idx, entry) in bucket.iter().enumerate() {
+            if !entry.is_empty() && entry.matches(key) {
+                victim_idx = idx;
+                found_victim = true;
+                break;
+            }
+        }
+        if !found_victim {
+            for (idx, entry) in bucket.iter().enumerate() {
+                let expired = entry.is_empty()
+                    || inner
+                        .payload_head
+                        .checked_sub(entry.payload_offset)
+                        .is_none_or(|delta| delta > cap);
+                if expired {
+                    victim_idx = idx;
+                    found_victim = true;
+                    break;
+                }
+            }
+        }
+        if !found_victim {
+            let mut oldest = u64::MAX;
+            for (idx, entry) in bucket.iter().enumerate() {
+                if entry.payload_offset < oldest {
+                    oldest = entry.payload_offset;
+                    victim_idx = idx;
+                }
+            }
+        }
+
+        if let Some(slot) = bucket.get_mut(victim_idx) {
+            *slot = built;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn stats(&self) -> (usize, usize) {
+        let cap = u64::try_from(AUTOHINT_PAYLOAD_ARENA_CAP).unwrap_or(0);
+        let _guard = self.lock();
+        // SAFETY: `SpinGuard` holds `self.locked`, giving exclusive access to `self.inner`.
+        let inner = unsafe { &*self.inner.get() };
+        let mut entries = 0usize;
+        for bucket in inner.buckets.iter() {
+            for entry in bucket {
+                let live = !entry.is_empty()
+                    && inner
+                        .payload_head
+                        .checked_sub(entry.payload_offset)
+                        .is_some_and(|delta| delta <= cap);
+                if live {
+                    entries = entries.saturating_add(1);
+                }
+            }
+        }
+        let allocated_bytes = core::mem::size_of::<Self>()
+            .saturating_add(
+                AUTOHINT_BUCKETS
+                    .saturating_mul(AUTOHINT_WAYS)
+                    .saturating_mul(core::mem::size_of::<AutoHintSlotEntry>()),
+            )
+            .saturating_add(AUTOHINT_PAYLOAD_ARENA_CAP);
+        (entries, allocated_bytes)
     }
 }
 
@@ -418,7 +743,7 @@ pub(super) struct LazySlotCache<T> {
 pub(super) type NativeHintedSlotCache = LazySlotCache<NativeHintedCache>;
 pub(super) type AutoHintSlotCache = LazySlotCache<AutoHintedCache>;
 pub(super) type NativeHintedCache = RingSlotCache<SlotEntry>;
-pub(super) type AutoHintedCache = RingSlotCache<AutoHintSlotEntry>;
+pub(super) type AutoHintedCache = AutoHintRingCache;
 
 const _: () = {
     assert!(core::mem::size_of::<NativeHintedSlotCache>() == core::mem::size_of::<usize>());
@@ -1386,22 +1711,18 @@ mod tests {
     #[test]
     fn adr0428_i2_i4_autohint_cache_budget_and_outlines_size_delta() {
         use super::{
-            AUTOHINT_CACHE_MAX_BYTES, AUTOHINT_END_ARENA_CAP, AUTOHINT_PT_ARENA_CAP,
-            AUTOHINT_SLOTS, AutoHintSlotCache, AutoHintSlotEntry, AutoHintedCache,
+            AUTOHINT_CACHE_MAX_BYTES, AUTOHINT_PAYLOAD_ARENA_CAP, AUTOHINT_SLOTS,
+            AutoHintSlotCache, AutoHintSlotEntry, AutoHintedCache,
         };
-        use crate::{Outlines, Point};
+        use crate::Outlines;
 
         const {
-            assert!(core::mem::size_of::<AutoHintSlotEntry>() == 56);
-            #[cfg(target_pointer_width = "64")]
-            assert!(core::mem::size_of::<AutoHintedCache>() == 88);
+            assert!(core::mem::size_of::<AutoHintSlotEntry>() <= 56);
             assert!(core::mem::size_of::<AutoHintedCache>() <= 88);
             assert!(
                 core::mem::size_of::<AutoHintedCache>()
                     + AUTOHINT_SLOTS * core::mem::size_of::<AutoHintSlotEntry>()
-                    + AUTOHINT_PT_ARENA_CAP
-                        * (core::mem::size_of::<Point>() + core::mem::size_of::<u8>())
-                    + AUTOHINT_END_ARENA_CAP * core::mem::size_of::<u16>()
+                    + AUTOHINT_PAYLOAD_ARENA_CAP
                     <= AUTOHINT_CACHE_MAX_BYTES
             );
         }
@@ -1416,9 +1737,8 @@ mod tests {
     #[test]
     fn adr0428_i3_i4_autohint_collision_evicts_oldest_and_ring_wrap_invalidates() {
         use super::{
-            AUTOHINT_BUCKETS, AUTOHINT_CACHE_MAX_BYTES, AUTOHINT_PT_ARENA_CAP,
-            AUTOHINT_SLOT_MAX_BYTES, AUTOHINT_WAYS, AutoHintSlotData, AutoHintSlotEntry,
-            AutoHintSlotKey, AutoHintedCache, SlotRecord,
+            AUTOHINT_BUCKETS, AUTOHINT_CACHE_MAX_BYTES, AUTOHINT_PAYLOAD_ARENA_CAP, AUTOHINT_WAYS,
+            AutoHintSlotData, AutoHintSlotEntry, AutoHintSlotKey, AutoHintedCache,
         };
         use crate::{OutlineInfo, Point, Scratch};
 
@@ -1453,7 +1773,7 @@ mod tests {
         assert_eq!(hit_empty.1, 320);
         assert!(scratch.points().is_empty());
 
-        // Find 5 distinct keys that map to the same bucket to force a 4-way collision eviction.
+        // Find 9 distinct keys that map to the same bucket to force an 8-way collision eviction.
         let base_key = AutoHintSlotKey {
             glyph: 7,
             ppem: 16,
@@ -1478,7 +1798,7 @@ mod tests {
             gid = gid.saturating_add(1);
         }
 
-        // Fill all 4 ways of the bucket.
+        // Fill all 8 ways of the bucket.
         for (idx, &k) in colliding_keys.iter().take(AUTOHINT_WAYS).enumerate() {
             cache.store(
                 k,
@@ -1491,16 +1811,16 @@ mod tests {
                 },
             );
         }
-        // All 4 entries hit.
+        // All 8 entries hit.
         for (idx, &k) in colliding_keys.iter().take(AUTOHINT_WAYS).enumerate() {
             let hit = cache.lookup_into(k, &mut scratch).unwrap();
             assert_eq!(hit.1, i32::try_from(idx).unwrap().saturating_add(100));
         }
 
-        // Storing the 5th colliding key evicts the oldest entry (index 0).
-        let fifth = colliding_keys.get(AUTOHINT_WAYS).copied().unwrap();
+        // Storing the 9th colliding key evicts the oldest entry (index 0).
+        let ninth = colliding_keys.get(AUTOHINT_WAYS).copied().unwrap();
         cache.store(
-            fifth,
+            ninth,
             AutoHintSlotData {
                 points: &[Point { x: 99, y: 99 }],
                 tags: &[1u8],
@@ -1510,14 +1830,22 @@ mod tests {
             },
         );
         assert!(cache.lookup_into(base_key, &mut scratch).is_none());
-        let hit_fifth = cache.lookup_into(fifth, &mut scratch).unwrap();
-        assert_eq!(hit_fifth.1, 999);
+        let hit_ninth = cache.lookup_into(ninth, &mut scratch).unwrap();
+        assert_eq!(hit_ninth.1, 999);
         assert_eq!(scratch.points(), &[Point { x: 99, y: 99 }]);
 
         // Oversize glyph (> AUTOHINT_SLOT_MAX_BYTES) is rejected.
-        let too_many_points =
-            (AUTOHINT_SLOT_MAX_BYTES / core::mem::size_of::<Point>()).saturating_add(1);
-        let big_points = alloc::vec![Point { x: 1, y: 1 }; too_many_points];
+        let too_many_points = 500usize;
+        let big_points: alloc::vec::Vec<Point> = (0..too_many_points)
+            .map(|i| {
+                let v = i32::try_from(i).unwrap().saturating_mul(40_000);
+                if i % 2 == 0 {
+                    Point { x: v, y: v }
+                } else {
+                    Point { x: -v, y: -v }
+                }
+            })
+            .collect();
         let big_tags = alloc::vec![1u8; too_many_points];
         let big_ends = [too_many_points.saturating_sub(1)];
         let big_key = AutoHintSlotKey {
@@ -1559,11 +1887,16 @@ mod tests {
         );
         assert!(cache.lookup_into(oom_key, &mut scratch).is_none());
 
-        // Ring arena wrap invalidates overwritten entries safely.
-        let chunk_pts = alloc::vec![Point { x: 7, y: 8 }; 300];
+        // Ring arena wrap invalidates overwritten entries safely (~2,700 bytes/entry).
+        let chunk_pts: alloc::vec::Vec<Point> = (0..300usize)
+            .map(|i| {
+                let v = if i % 2 == 0 { 0 } else { 100_000 };
+                Point { x: v, y: v }
+            })
+            .collect();
         let chunk_tags = alloc::vec![1u8; 300];
         let chunk_ends = [299usize];
-        let writes_to_wrap = (AUTOHINT_PT_ARENA_CAP / 300).saturating_add(5);
+        let writes_to_wrap = (AUTOHINT_PAYLOAD_ARENA_CAP / 2700).saturating_add(5);
         for i in 0..writes_to_wrap {
             let k = AutoHintSlotKey {
                 glyph: u32::try_from(10_000 + i).unwrap(),
@@ -1582,7 +1915,328 @@ mod tests {
                 },
             );
         }
-        assert!(cache.lookup_into(fifth, &mut scratch).is_none());
+        assert!(cache.lookup_into(ninth, &mut scratch).is_none());
+        assert!(cache.lookup_into(empty_key, &mut scratch).is_none());
+    }
+
+    #[test]
+    fn adr0442_i2_compact_autohint_cache_budget() {
+        use super::{
+            AUTOHINT_BUCKETS, AUTOHINT_CACHE_MAX_BYTES, AUTOHINT_MAX_PAYLOAD,
+            AUTOHINT_PAYLOAD_ARENA_CAP, AUTOHINT_SLOT_MAX_BYTES, AUTOHINT_SLOTS, AUTOHINT_WAYS,
+            AutoHintSlotCache, AutoHintSlotEntry, AutoHintedCache,
+        };
+        use crate::Outlines;
+
+        const {
+            assert!(AUTOHINT_BUCKETS == 4096);
+            assert!(AUTOHINT_WAYS == 8);
+            assert!(AUTOHINT_SLOTS == 32_768);
+            assert!(AUTOHINT_PAYLOAD_ARENA_CAP == 3_120_000);
+            assert!(AUTOHINT_SLOT_MAX_BYTES == 4096);
+            assert!(core::mem::size_of::<AutoHintSlotEntry>() == 32);
+            assert!(AUTOHINT_MAX_PAYLOAD == 4064);
+            #[cfg(target_pointer_width = "64")]
+            assert!(core::mem::size_of::<AutoHintedCache>() == 48);
+            assert!(core::mem::size_of::<AutoHintedCache>() <= 48);
+            assert!(
+                core::mem::size_of::<AutoHintedCache>()
+                    + AUTOHINT_SLOTS * core::mem::size_of::<AutoHintSlotEntry>()
+                    + AUTOHINT_PAYLOAD_ARENA_CAP
+                    <= AUTOHINT_CACHE_MAX_BYTES
+            );
+        }
+
+        let cache = AutoHintedCache::try_new(false).unwrap();
+        let (entries, total_bytes) = cache.stats();
+        assert_eq!(entries, 0);
+        assert!(total_bytes <= AUTOHINT_CACHE_MAX_BYTES);
+        assert_eq!(
+            core::mem::size_of::<AutoHintSlotCache>(),
+            core::mem::size_of::<usize>()
+        );
+        assert!(core::mem::size_of::<Outlines<'static, 'static, 'static>>() > 0);
+    }
+
+    #[test]
+    fn adr0442_i1_i4_compact_delta_roundtrip_and_invalid_inputs() {
+        use super::{
+            AUTOHINT_MAX_PAYLOAD, AutoHintSlotData, AutoHintSlotKey, AutoHintedCache,
+            encode_autohint_payload,
+        };
+        use crate::{CBox, OutlineInfo, Point, Scratch};
+
+        let cache = AutoHintedCache::try_new(false).unwrap();
+        let mut scratch = Scratch::default();
+
+        // Exercise every dx/dy encoding kind (0, i8, i16, i32), wrapping across i32::MIN..=i32::MAX,
+        // tags 0..=3, and multiple contours.
+        let pts = [
+            Point { x: 0, y: 0 },       // (0, 0)
+            Point { x: 127, y: 0 },     // (i8, 0)
+            Point { x: 127, y: -128 },  // (0, i8)
+            Point { x: 0, y: -1 },      // (i8, i8)
+            Point { x: 32_767, y: -1 }, // (i16, 0)
+            Point {
+                x: 32_767,
+                y: -32_769,
+            }, // (0, i16)
+            Point {
+                x: 32_894,
+                y: -32_700,
+            }, // (i8, i8)
+            Point { x: 200, y: -200 },  // (i16, i16)
+            Point {
+                x: 200_000,
+                y: -200,
+            }, // (i32, 0)
+            Point {
+                x: 200_000,
+                y: -200_000,
+            }, // (0, i32)
+            Point {
+                x: 200_010,
+                y: -250_000,
+            }, // (i8, i16)
+            Point {
+                x: 190_000,
+                y: -249_990,
+            }, // (i16, i8)
+            Point {
+                x: 190_050,
+                y: 200_000,
+            }, // (i8, i32)
+            Point {
+                x: -300_000,
+                y: 200_010,
+            }, // (i32, i8)
+            Point {
+                x: -299_000,
+                y: -400_000,
+            }, // (i16, i32)
+            Point {
+                x: 400_000,
+                y: -399_000,
+            }, // (i32, i16)
+            Point {
+                x: i32::MAX,
+                y: i32::MIN,
+            }, // (i32, i32)
+            Point {
+                x: i32::MIN,
+                y: i32::MAX,
+            }, // (i32, i32) wrapping
+        ];
+        let tags = [0, 1, 2, 3, 1, 0, 2, 1, 3, 0, 1, 2, 1, 0, 2, 3, 1, 2];
+        let ends = [3usize, 10, 17];
+        let info = OutlineInfo {
+            overlap: true,
+            cbox: CBox {
+                x_min: i32::MIN,
+                y_min: i32::MIN,
+                x_max: i32::MAX,
+                y_max: i32::MAX,
+            },
+        };
+        let key = AutoHintSlotKey {
+            glyph: 42,
+            ppem: 32,
+            target: HintTarget::Lcd,
+            config_tag: 0xDEAD_BEEF,
+        };
+        cache.store(
+            key,
+            AutoHintSlotData {
+                points: &pts,
+                tags: &tags,
+                ends: &ends,
+                info,
+                advance: 1234,
+            },
+        );
+        let (got_info, got_adv) = cache.lookup_into(key, &mut scratch).unwrap();
+        assert_eq!(got_info, info);
+        assert_eq!(got_adv, 1234);
+        assert_eq!(scratch.points(), &pts);
+        assert_eq!(scratch.point_tags(), &tags);
+        assert_eq!(scratch.contour_ends(), &ends);
+
+        // Exact payload cap boundary: 4064 bytes fits, 4065 bytes is rejected.
+        let mut buf = [0u8; AUTOHINT_MAX_PAYLOAD];
+        let fit_pts = alloc::vec![Point { x: 0, y: 0 }; AUTOHINT_MAX_PAYLOAD];
+        let fit_tags = alloc::vec![1u8; AUTOHINT_MAX_PAYLOAD];
+        let fit_ends = [AUTOHINT_MAX_PAYLOAD - 1];
+        assert_eq!(
+            encode_autohint_payload(&fit_pts, &fit_tags, &fit_ends, &mut buf),
+            Some(AUTOHINT_MAX_PAYLOAD)
+        );
+        let fit_key = AutoHintSlotKey {
+            glyph: 43,
+            ppem: 16,
+            target: HintTarget::Normal,
+            config_tag: 0,
+        };
+        cache.store(
+            fit_key,
+            AutoHintSlotData {
+                points: &fit_pts,
+                tags: &fit_tags,
+                ends: &fit_ends,
+                info: OutlineInfo::default(),
+                advance: 777,
+            },
+        );
+        assert_eq!(cache.lookup_into(fit_key, &mut scratch).unwrap().1, 777);
+
+        let over_pts = alloc::vec![Point { x: 0, y: 0 }; AUTOHINT_MAX_PAYLOAD + 1];
+        let over_tags = alloc::vec![1u8; AUTOHINT_MAX_PAYLOAD + 1];
+        let over_ends = [AUTOHINT_MAX_PAYLOAD];
+        assert!(encode_autohint_payload(&over_pts, &over_tags, &over_ends, &mut buf).is_none());
+
+        // Malformed inputs are rejected cleanly without storing.
+        let bad_cases: &[(&[Point], &[u8], &[usize])] = &[
+            (&[Point { x: 1, y: 2 }], &[], &[0]),  // len mismatch
+            (&[Point { x: 1, y: 2 }], &[4], &[0]), // tag > 3
+            (&[], &[], &[0]),                      // 0 points with non-empty ends
+            (&[Point { x: 1, y: 2 }], &[1], &[]),  // non-empty points with empty ends
+            (&pts[..4], &tags[..4], &[2, 2, 3]),   // non-strictly-increasing ends
+            (&pts[..4], &tags[..4], &[2]),         // ends.last != len - 1
+            (&pts[..4], &tags[..4], &[5]),         // out-of-range end
+        ];
+        for (idx, &(b_pts, b_tags, b_ends)) in bad_cases.iter().enumerate() {
+            assert!(
+                encode_autohint_payload(b_pts, b_tags, b_ends, &mut buf).is_none(),
+                "bad case {idx} should fail encoding"
+            );
+            let bad_key = AutoHintSlotKey {
+                glyph: u32::try_from(1000 + idx).unwrap(),
+                ppem: 16,
+                target: HintTarget::Normal,
+                config_tag: 0,
+            };
+            cache.store(
+                bad_key,
+                AutoHintSlotData {
+                    points: b_pts,
+                    tags: b_tags,
+                    ends: b_ends,
+                    info: OutlineInfo::default(),
+                    advance: 100,
+                },
+            );
+            assert!(cache.lookup_into(bad_key, &mut scratch).is_none());
+        }
+    }
+
+    #[test]
+    fn adr0442_i2_i3_eight_way_eviction_and_ring_wrap() {
+        use super::{
+            AUTOHINT_BUCKETS, AUTOHINT_PAYLOAD_ARENA_CAP, AUTOHINT_WAYS, AutoHintSlotData,
+            AutoHintSlotEntry, AutoHintSlotKey, AutoHintedCache,
+        };
+        use crate::{OutlineInfo, Point, Scratch};
+
+        let cache = AutoHintedCache::try_new(false).unwrap();
+        let mut scratch = Scratch::default();
+        let info = OutlineInfo::default();
+        let base_key = AutoHintSlotKey {
+            glyph: 11,
+            ppem: 16,
+            target: HintTarget::Normal,
+            config_tag: 9,
+        };
+        let target_bucket = AutoHintSlotEntry::bucket_index(base_key);
+        assert!(target_bucket < AUTOHINT_BUCKETS);
+
+        let mut keys = alloc::vec![base_key];
+        let mut g = 500u32;
+        while keys.len() <= AUTOHINT_WAYS {
+            let cand = AutoHintSlotKey {
+                glyph: g,
+                ppem: 16,
+                target: HintTarget::Normal,
+                config_tag: 9,
+            };
+            if AutoHintSlotEntry::bucket_index(cand) == target_bucket {
+                keys.push(cand);
+            }
+            g = g.saturating_add(1);
+        }
+        assert_eq!(keys.len(), 9);
+
+        for (i, &k) in keys.iter().take(8).enumerate() {
+            cache.store(
+                k,
+                AutoHintSlotData {
+                    points: &[Point {
+                        x: i32::try_from(i).unwrap(),
+                        y: 1,
+                    }],
+                    tags: &[1],
+                    ends: &[0],
+                    info,
+                    advance: i32::try_from(10 + i).unwrap(),
+                },
+            );
+        }
+        for (i, &k) in keys.iter().take(8).enumerate() {
+            assert_eq!(
+                cache.lookup_into(k, &mut scratch).unwrap().1,
+                i32::try_from(10 + i).unwrap()
+            );
+        }
+
+        // 9th key evicts oldest (keys[0]) while keys[1..8] stay intact.
+        let ninth = *keys.get(8).unwrap();
+        cache.store(
+            ninth,
+            AutoHintSlotData {
+                points: &[],
+                tags: &[],
+                ends: &[],
+                info,
+                advance: 888,
+            },
+        );
+        assert!(
+            cache
+                .lookup_into(*keys.first().unwrap(), &mut scratch)
+                .is_none()
+        );
+        for &k in keys.get(1..=8).unwrap() {
+            assert!(cache.lookup_into(k, &mut scratch).is_some());
+        }
+
+        // Wrap past AUTOHINT_PAYLOAD_ARENA_CAP invalidates even 0-point entry `ninth`.
+        let wrap_pts: alloc::vec::Vec<Point> = (0..400usize)
+            .map(|i| {
+                let v = if i % 2 == 0 { 0 } else { 100_000 };
+                Point { x: v, y: v }
+            })
+            .collect();
+        let wrap_tags = alloc::vec![1u8; 400];
+        let wrap_ends = [399usize];
+        let writes = (AUTOHINT_PAYLOAD_ARENA_CAP / 3600).saturating_add(5);
+        for i in 0..writes {
+            let k = AutoHintSlotKey {
+                glyph: u32::try_from(50_000 + i).unwrap(),
+                ppem: 16,
+                target: HintTarget::Normal,
+                config_tag: 1,
+            };
+            cache.store(
+                k,
+                AutoHintSlotData {
+                    points: &wrap_pts,
+                    tags: &wrap_tags,
+                    ends: &wrap_ends,
+                    info,
+                    advance: 500,
+                },
+            );
+        }
+        assert!(cache.lookup_into(ninth, &mut scratch).is_none());
+        assert!(AutoHintedCache::try_new(true).is_none());
     }
 
     #[cfg(not(target_os = "wasi"))]
