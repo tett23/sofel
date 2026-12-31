@@ -99,16 +99,25 @@ impl Slot {
 pub(crate) struct SkipLinks {
     slots: [Slot; SLOTS],
     next: usize,
-    used: bool,
+    used_slots: u8,
 }
 
 impl SkipLinks {
     /// Drops every link.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn reset(&mut self) {
-        if self.used {
-            self.used = false;
-            for s in &mut self.slots {
+        if self.used_slots != 0 {
+            self.reset_used();
+        }
+    }
+
+    fn reset_used(&mut self) {
+        let mut bits = self.used_slots;
+        self.used_slots = 0;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits.wrapping_sub(1);
+            if let Some(s) = self.slots.get_mut(i) {
                 s.props = 0;
                 s.reset();
             }
@@ -122,7 +131,7 @@ impl SkipLinks {
             None => {
                 let at = self.next & SLOTS.wrapping_sub(1);
                 self.next = self.next.wrapping_add(1);
-                self.used = true;
+                self.used_slots |= 1u8 << at;
                 if let Some(s) = self.slots.get_mut(at) {
                     s.props = props;
                     s.reset();
@@ -220,17 +229,20 @@ impl SkipLinks {
     /// The backward links from `start` on are stale.
     #[inline]
     pub(crate) fn forget_back(&mut self, start: usize) {
-        if self.used {
-            for s in &mut self.slots {
-                if start < s.back_end {
-                    if start == 0 {
-                        s.bump_back_gen();
-                    } else {
-                        if let Some(stale) = s.back.get_mut(start..s.back_end) {
-                            stale.fill(0);
-                        }
-                        s.back_end = start;
+        let mut bits = self.used_slots;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits.wrapping_sub(1);
+            if let Some(s) = self.slots.get_mut(i)
+                && start < s.back_end
+            {
+                if start == 0 {
+                    s.bump_back_gen();
+                } else {
+                    if let Some(stale) = s.back.get_mut(start..s.back_end) {
+                        stale.fill(0);
                     }
+                    s.back_end = start;
                 }
             }
         }
@@ -239,8 +251,11 @@ impl SkipLinks {
     /// The forward links of `start..end` are stale.
     #[inline]
     pub(crate) fn forget_fore(&mut self, start: usize, end: usize) {
-        if self.used {
-            for s in &mut self.slots {
+        let mut bits = self.used_slots;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits.wrapping_sub(1);
+            if let Some(s) = self.slots.get_mut(i) {
                 let end = end.min(s.fore.len());
                 if end > s.fore_start {
                     if start <= s.fore_start && end >= s.fore.len() {
@@ -256,8 +271,11 @@ impl SkipLinks {
     /// Every forward link is stale (the glyphs moved).
     #[inline]
     pub(crate) fn forget_all_fore(&mut self) {
-        if self.used {
-            for s in &mut self.slots {
+        let mut bits = self.used_slots;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits.wrapping_sub(1);
+            if let Some(s) = self.slots.get_mut(i) {
                 s.bump_fore_gen();
             }
         }

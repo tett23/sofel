@@ -616,8 +616,11 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     ) -> ShapeFont<'f, 'a, 'l, 's> {
         let font = instance.font();
         let varied = instance.location().hb_nonzero();
-        if varied && let Some(c) = advance_cache.as_deref_mut() {
-            c.bind(&instance);
+        if let Some(c) = advance_cache.as_deref_mut() {
+            if varied {
+                c.bind(&instance);
+            }
+            c.bind_vertical_if_present(&instance, scale.scale.x_scale(), scale.scale.y_scale());
         }
         let upem = f32::from(font.hb_units_per_em());
         ShapeFont {
@@ -637,11 +640,35 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         self.advance_cache.take()
     }
 
-    pub(crate) fn ensure_advance_cache(&mut self, len: usize, shape_count: u32) {
-        if self.varied && self.advance_cache.is_none() && (len >= 16 || shape_count > 0) {
+    #[inline]
+    fn has_fast_vertical_metrics(&self) -> bool {
+        self.subfont.is_none() && self.font.has_direct_vertical_origins()
+    }
+
+    pub(crate) fn ensure_advance_cache(&mut self, len: usize, shape_count: u32, horizontal: bool) {
+        let need_v = !horizontal && self.has_fast_vertical_metrics();
+        if !self.varied && !need_v {
+            return;
+        }
+        if self.advance_cache.is_none() && (len >= 16 || shape_count > 0) {
             let mut cache = Box::new(RecycledAdvanceCache::new());
-            cache.bind(&self.instance);
+            if self.varied {
+                cache.bind(&self.instance);
+            }
+            if need_v {
+                cache.ensure_vertical(
+                    &self.instance,
+                    self.scale.scale.x_scale(),
+                    self.scale.scale.y_scale(),
+                );
+            }
             self.advance_cache = Some(cache);
+        } else if need_v && let Some(cache) = self.advance_cache.as_deref_mut() {
+            cache.ensure_vertical(
+                &self.instance,
+                self.scale.scale.x_scale(),
+                self.scale.scale.y_scale(),
+            );
         }
     }
 
@@ -751,13 +778,38 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
 
     /// Sets the vertical advances of `pos` to those of `glyphs`.
     pub(crate) fn v_advances(&mut self, glyphs: &[u32], pos: &mut [Pos]) {
+        let scale = self.scale.scale;
+        if self.subfont.is_none()
+            && self.font.has_vertical_metrics()
+            && let Some(c) = self.advance_cache.as_deref_mut()
+            && let Some(vc) = c.vertical.as_mut()
+        {
+            let varied = self.varied;
+            let instance = self.instance;
+            let scratch = &mut c.scratch;
+            for (&glyph, p) in glyphs.iter().zip(pos) {
+                let adv = match vc.v_advance(glyph) {
+                    Some(a) => a,
+                    None => {
+                        let a = if varied {
+                            instance.scaled_v_advance_with_scratch(&scale, GlyphId(glyph), scratch)
+                        } else {
+                            instance.scaled_v_advance(&scale, GlyphId(glyph))
+                        };
+                        vc.put_v_advance(glyph, a);
+                        a
+                    }
+                };
+                p.y_advance = adv;
+            }
+            return;
+        }
         if self.subfont.is_some() || self.varied {
             for (&glyph, p) in glyphs.iter().zip(pos) {
                 p.y_advance = self.v_advance(glyph);
             }
             return;
         }
-        let scale = self.scale.scale;
         if !self.font.has_vertical_metrics() {
             let extents = self.instance.scaled_h_extents(&scale);
             let adv = extents.descender.wrapping_sub(extents.ascender);
@@ -769,6 +821,47 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         for (&glyph, p) in glyphs.iter().zip(pos) {
             p.y_advance = self.instance.scaled_v_advance(&scale, GlyphId(glyph));
         }
+    }
+
+    /// Subtracts cached vertical glyph origins when `VORG` or `vmtx` + `glyf`
+    /// supplies them directly without calling `extents`.
+    pub(crate) fn v_origins(&mut self, glyphs: &[u32], pos: &mut [Pos]) -> bool {
+        if !self.has_fast_vertical_metrics() {
+            return false;
+        }
+        let Some(c) = self.advance_cache.as_deref_mut() else {
+            return false;
+        };
+        let Some(vc) = c.vertical.as_mut() else {
+            return false;
+        };
+        let scale = self.scale.scale;
+        let font = self.font;
+        let varied = self.varied;
+        let instance = self.instance;
+        let scratch = &mut c.scratch;
+        for (&glyph, p) in glyphs.iter().zip(pos) {
+            let (ox, oy) = match vc.v_origin(glyph) {
+                Some(o) => o,
+                None => {
+                    let o = if !varied {
+                        scale.v_origin_scaled(font, GlyphId(glyph), |_| None)
+                    } else {
+                        instance.scaled_v_origin_with_scratch(
+                            &scale,
+                            GlyphId(glyph),
+                            |_| None,
+                            scratch,
+                        )
+                    };
+                    vc.put_v_origin(glyph, o.0, o.1);
+                    o
+                }
+            };
+            p.x_offset = p.x_offset.wrapping_sub(ox);
+            p.y_offset = p.y_offset.wrapping_sub(oy);
+        }
+        true
     }
 
     pub(crate) fn has_h_origin(&self) -> bool {
