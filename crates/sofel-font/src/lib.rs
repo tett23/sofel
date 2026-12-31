@@ -904,6 +904,14 @@ impl<'a> Font<'a> {
         self.vmetrics.has_data()
     }
 
+    /// Whether vertical origins come directly from `VORG` or `vmtx` and `glyf`
+    /// without querying outline extents.
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_direct_vertical_origins(&self) -> bool {
+        self.vorg.is_some() || (self.vmetrics.has_data() && self.hb_glyf.is_some())
+    }
+
     /// Internal font serial for buffer cache invalidation.
     #[doc(hidden)]
     #[inline]

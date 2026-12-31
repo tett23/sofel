@@ -299,7 +299,7 @@ fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
             cold.glyph_index = gid;
         }
     }
-    sf.ensure_advance_cache(len, buf.shape_count);
+    sf.ensure_advance_cache(len, buf.shape_count, true);
     buf.clear_positions();
     let check_gdef_mark = plan.zero_marks && !plan.fallback_glyph_classes;
     let gdef = &plan.layout.gdef;
@@ -385,6 +385,12 @@ fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     }
     ensure_native_direction(buffer);
     let funcs = plan.funcs();
+    if funcs.preprocess_text.is_some()
+        || funcs.setup_masks.is_some()
+        || !matches!(plan.shaper, Shaper::Default | Shaper::Dumber)
+    {
+        buffer.shaper_dirty = true;
+    }
     if let Some(f) = funcs.preprocess_text {
         f(plan, buffer, font);
     }
@@ -1044,7 +1050,7 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     // hb_ot_position_default
     let horizontal = buffer.direction.is_horizontal();
     let len = buffer.len;
-    font.ensure_advance_cache(len, buffer.shape_count);
+    font.ensure_advance_cache(len, buffer.shape_count, horizontal);
     if horizontal {
         font.h_advances(
             buffer.soa.codepoints.get(..len).unwrap_or_default(),
@@ -1057,8 +1063,17 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         );
     }
     let has_h_origin = font.has_h_origin();
-    if !horizontal || (HAS_SUBFONT && has_h_origin) || (!HAS_SUBFONT && has_h_origin) {
-        adjust_origins(font, buffer, horizontal, i32::wrapping_sub);
+    if !horizontal {
+        if HAS_SUBFONT
+            || !font.v_origins(
+                buffer.soa.codepoints.get(..len).unwrap_or_default(),
+                buffer.pos.range_mut(0, len),
+            )
+        {
+            adjust_origins(font, buffer, false, i32::wrapping_sub);
+        }
+    } else if has_h_origin {
+        adjust_origins(font, buffer, true, i32::wrapping_sub);
     }
     if buffer.scratch_flags & scratch::HAS_SPACE_FALLBACK != 0 {
         fallback::fallback_spaces(font, buffer);
@@ -1264,7 +1279,7 @@ fn fallback_with_font(
     buf.clear_positions();
     let direction = buf.direction;
     let len = buf.len;
-    sf.ensure_advance_cache(len, buf.shape_count);
+    sf.ensure_advance_cache(len, buf.shape_count, direction.is_horizontal());
     for i in 0..len {
         let cp = buf.soa.codepoint_at(i);
         let p = &mut buf.pos[i];

@@ -556,6 +556,17 @@ impl SoaColumns {
         zero(&mut self.cold, start, end);
     }
 
+    /// Empties only shaper-owned columns (`syllables`, `cold`) for items
+    /// `start..end`.
+    fn wipe_shaper(&mut self, start: usize, end: usize) {
+        if let Some(v) = self.syllables.get_mut(start..end) {
+            v.fill(0);
+        }
+        if let Some(v) = self.cold.get_mut(start..end) {
+            v.fill(ColdInfo::default());
+        }
+    }
+
     pub(crate) fn resize(&mut self, new_len: usize) {
         self.codepoints.resize(new_len, 0);
         self.masks.resize(new_len, 0);
@@ -1434,6 +1445,7 @@ pub(crate) struct LazyLayoutCache {
     /// The bits of one word of lookups for each glyph of the buffer, as it
     /// was when they were read, and that word (`usize::MAX` for none).
     pub(crate) column: Vec<u64>,
+    pub(crate) column_len: usize,
     pub(crate) column_word: usize,
     /// The bits of the glyph being filled.
     pub(crate) row: Vec<u64>,
@@ -1483,6 +1495,7 @@ impl LazyLayoutCache {
             glyph_lookups: Default::default(),
             present: Vec::new(),
             column: Vec::new(),
+            column_len: 0,
             column_word: usize::MAX,
             row: Vec::new(),
             candidates: Candidates::default(),
@@ -1559,7 +1572,16 @@ impl LazyLayoutCache {
         }
     }
 
+    #[inline]
     pub(crate) fn ensure_gdef_classes(&mut self, gdef: &Gdef<'_>) {
+        if self.gdef_glyph_classes.is_some() && self.gdef_mark_attach.is_some() {
+            return;
+        }
+        self.build_gdef_classes(gdef);
+    }
+
+    #[cold]
+    fn build_gdef_classes(&mut self, gdef: &Gdef<'_>) {
         if self.gdef_glyph_classes.is_none() {
             let built = gdef.glyph_classes.and_then(|classes| {
                 let mut budget = pair_index::GDEF_BUDGET;
@@ -1661,6 +1683,7 @@ impl LazyLayoutCache {
             g.clear();
         }
         self.present.clear();
+        self.column_len = 0;
         self.column_word = usize::MAX;
         self.candidates.clear();
         self.rules.clear();
@@ -1949,11 +1972,120 @@ impl LazyLayoutCache {
 
 /// Buffer-owned horizontal advance cache and variation scratch reused across
 /// `shape` / `into_unicode` calls (ADR 0256).
+const VERTICAL_CACHE_SLOTS: usize = 512;
+
+#[derive(Clone, Copy)]
+struct VerticalSlot {
+    v_adv_glyph: u32,
+    v_advance: i32,
+    v_org_glyph: u32,
+    x_origin: i32,
+    y_origin: i32,
+}
+
+impl Default for VerticalSlot {
+    fn default() -> Self {
+        Self {
+            v_adv_glyph: u32::MAX,
+            v_advance: 0,
+            v_org_glyph: u32::MAX,
+            x_origin: 0,
+            y_origin: 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct VerticalCache {
+    font_serial: u64,
+    x_scale: i32,
+    y_scale: i32,
+    coords: Vec<i32>,
+    slots: [VerticalSlot; VERTICAL_CACHE_SLOTS],
+}
+
+impl VerticalCache {
+    fn new() -> Self {
+        Self {
+            font_serial: 0,
+            x_scale: 0,
+            y_scale: 0,
+            coords: Vec::new(),
+            slots: [VerticalSlot::default(); VERTICAL_CACHE_SLOTS],
+        }
+    }
+
+    fn bind(&mut self, font_serial: u64, x_scale: i32, y_scale: i32, coords: &[i32]) {
+        if self.font_serial != font_serial
+            || self.x_scale != x_scale
+            || self.y_scale != y_scale
+            || self.coords.as_slice() != coords
+        {
+            self.font_serial = font_serial;
+            self.x_scale = x_scale;
+            self.y_scale = y_scale;
+            self.coords.clear();
+            self.coords.extend_from_slice(coords);
+            self.slots.fill(VerticalSlot::default());
+        }
+    }
+
+    #[inline]
+    pub(crate) fn v_advance(&self, glyph: u32) -> Option<i32> {
+        if glyph == u32::MAX {
+            return None;
+        }
+        let idx = usize::try_from(glyph & 511).ok()?;
+        let slot = self.slots.get(idx)?;
+        (slot.v_adv_glyph == glyph).then_some(slot.v_advance)
+    }
+
+    #[inline]
+    pub(crate) fn put_v_advance(&mut self, glyph: u32, adv: i32) {
+        if glyph == u32::MAX {
+            return;
+        }
+        if let Some(slot) = usize::try_from(glyph & 511)
+            .ok()
+            .and_then(|idx| self.slots.get_mut(idx))
+        {
+            slot.v_adv_glyph = glyph;
+            slot.v_advance = adv;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn v_origin(&self, glyph: u32) -> Option<(i32, i32)> {
+        if glyph == u32::MAX {
+            return None;
+        }
+        let idx = usize::try_from(glyph & 511).ok()?;
+        let slot = self.slots.get(idx)?;
+        (slot.v_org_glyph == glyph).then_some((slot.x_origin, slot.y_origin))
+    }
+
+    #[inline]
+    pub(crate) fn put_v_origin(&mut self, glyph: u32, x: i32, y: i32) {
+        if glyph == u32::MAX {
+            return;
+        }
+        if let Some(slot) = usize::try_from(glyph & 511)
+            .ok()
+            .and_then(|idx| self.slots.get_mut(idx))
+        {
+            slot.v_org_glyph = glyph;
+            slot.x_origin = x;
+            slot.y_origin = y;
+        }
+    }
+}
+
 pub(crate) struct RecycledAdvanceCache {
     font_serial: u64,
     coords: Vec<i32>,
     slots: [u64; 128],
     pub(crate) scratch: sofel_font::GlyphScratch,
+    pub(crate) vertical: Option<Box<VerticalCache>>,
 }
 
 impl Clone for RecycledAdvanceCache {
@@ -1963,6 +2095,7 @@ impl Clone for RecycledAdvanceCache {
             coords: self.coords.clone(),
             slots: self.slots,
             scratch: sofel_font::GlyphScratch::default(),
+            vertical: self.vertical.clone(),
         }
     }
 }
@@ -1983,6 +2116,7 @@ impl RecycledAdvanceCache {
             coords: Vec::new(),
             slots: [u64::MAX; 128],
             scratch: sofel_font::GlyphScratch::default(),
+            vertical: None,
         }
     }
 
@@ -1998,6 +2132,39 @@ impl RecycledAdvanceCache {
             self.coords.clear();
             self.coords.extend_from_slice(coords);
             self.slots.fill(u64::MAX);
+        }
+    }
+
+    pub(crate) fn ensure_vertical(
+        &mut self,
+        instance: &Instance<'_, '_, '_, '_>,
+        x_scale: i32,
+        y_scale: i32,
+    ) {
+        let vc = self
+            .vertical
+            .get_or_insert_with(|| Box::new(VerticalCache::new()));
+        vc.bind(
+            instance.font().serial(),
+            x_scale,
+            y_scale,
+            instance.location().coords_normalized(),
+        );
+    }
+
+    pub(crate) fn bind_vertical_if_present(
+        &mut self,
+        instance: &Instance<'_, '_, '_, '_>,
+        x_scale: i32,
+        y_scale: i32,
+    ) {
+        if let Some(vc) = self.vertical.as_deref_mut() {
+            vc.bind(
+                instance.font().serial(),
+                x_scale,
+                y_scale,
+                instance.location().coords_normalized(),
+            );
         }
     }
 
@@ -2074,6 +2241,12 @@ pub(crate) struct Buffer {
     /// The glyphs at the end of the buffer that were never output since the
     /// lookup began.
     pub(crate) clean_tail: usize,
+    /// Set during shaping when a non-Default/non-Dumber shaper or callback
+    /// writes `syllables` or shaper `cold` fields.
+    pub(crate) shaper_dirty: bool,
+    /// Prefix length in `soa` whose `syllables` and `cold` may carry stale
+    /// shaper fields across `Buffer::clear`.
+    pub(crate) shaper_dirty_len: usize,
 }
 
 impl Default for Buffer {
@@ -2121,6 +2294,8 @@ impl Buffer {
             skip_links: SkipLinks::default(),
             broke: false,
             clean_tail: 0,
+            shaper_dirty: false,
+            shaper_dirty_len: 0,
         }
     }
 
@@ -2135,7 +2310,8 @@ impl Buffer {
         self.idx = 0;
         self.len = 0;
         self.out_len = 0;
-        self.room = 0;
+        self.room = self.soa.len().min(self.pos.v.len());
+        self.shaper_dirty = false;
         self.recycled_infos.clear();
         self.recycled_positions.clear();
         self.context = [[0; CONTEXT_LENGTH]; 2];
@@ -2323,7 +2499,10 @@ impl Buffer {
                 next = end;
             }
         }
-        self.soa.wipe(first, self.len);
+        if self.shaper_dirty_len > 0 && first < self.shaper_dirty_len {
+            self.soa
+                .wipe_shaper(first, self.len.min(self.shaper_dirty_len));
+        }
         self.context_len[1] = 0;
         while next < text_len && self.context_len[1] < CONTEXT_LENGTH {
             let Some((u, n)) = text.get(next..).and_then(|t| U::next(t, replacement)) else {
@@ -2431,6 +2610,15 @@ impl Buffer {
         self.skip_links.reset();
     }
 
+    /// `clear_output` preserving valid `skip_links` across in-order GSUB passes.
+    pub(crate) fn clear_output_preserving_links(&mut self) {
+        self.have_output = true;
+        self.have_positions = false;
+        self.idx = 0;
+        self.out_len = 0;
+        self.have_separate_output = false;
+    }
+
     /// `clear_positions`.
     pub(crate) fn clear_positions(&mut self) {
         self.have_output = false;
@@ -2445,8 +2633,15 @@ impl Buffer {
 
     /// `sync`.
     pub(crate) fn sync(&mut self) -> bool {
+        self.sync_with_links(true)
+    }
+
+    /// `sync`, resetting `skip_links` only when requested (e.g. when a lookup modified the buffer).
+    pub(crate) fn sync_with_links(&mut self, reset_links: bool) -> bool {
         let ok = self.successful && self.next_glyphs(self.len.wrapping_sub(self.idx));
-        self.skip_links.reset();
+        if reset_links || ok != self.successful || self.have_separate_output {
+            self.skip_links.reset();
+        }
         if ok {
             if self.have_separate_output {
                 core::mem::swap(&mut self.soa, &mut self.out_soa);
@@ -3355,6 +3550,10 @@ impl Buffer {
 
     /// `leave`.
     pub(crate) fn leave(&mut self) {
+        if self.shaper_dirty {
+            self.shaper_dirty_len = self.shaper_dirty_len.max(self.soa.len());
+            self.shaper_dirty = false;
+        }
         self.max_len = MAX_LEN_DEFAULT;
         self.max_ops = MAX_OPS_DEFAULT;
         self.serial = 0;

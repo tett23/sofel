@@ -40,6 +40,7 @@ use crate::buffer::{
 use crate::digest::Digest;
 use crate::direction::Direction;
 use crate::font::ShapeFont;
+use crate::glyph::GlyphFlags;
 use crate::plan::ShapePlan;
 use sofel_unicode::GeneralCategory;
 
@@ -868,23 +869,24 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     fn set_glyph_class(&mut self, glyph: u32, class_guess: u16, ligature: bool, component: bool) {
         self.buffer.digest.add(glyph);
         let has_classes = self.has_glyph_classes;
-        let gdef_props = if has_classes {
-            let gdef = &self.plan.layout.gdef;
-            if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+        let gdef_props = if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+            let props = if has_classes {
+                let gdef = &self.plan.layout.gdef;
                 lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
                 lc.ensure_gdef_classes(gdef);
                 lc.gdef_glyph_props(gdef, glyph)
             } else {
-                gdef.glyph_props(glyph)
+                0
+            };
+            if !lc.present.is_empty() {
+                note_glyph(self.plan, lc, self.table, glyph);
             }
+            props
+        } else if has_classes {
+            self.plan.layout.gdef.glyph_props(glyph)
         } else {
             0
         };
-        if let Some(lc) = self.buffer.lazy_cache.as_deref_mut()
-            && !lc.present.is_empty()
-        {
-            note_glyph(self.plan, lc, self.table, glyph);
-        }
         let at = self.buffer.idx;
         let mut props =
             self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0) | gprops::SUBSTITUTED;
@@ -2443,13 +2445,13 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
     if words == 1 {
         let len = cps.len();
         let mut all = 0u64;
-        let mut col = core::mem::take(&mut lc.column);
-        if col.len() < len {
-            col.resize(len, 0);
+        if lc.column.len() < len {
+            lc.column.resize(len, 0);
         }
+        lc.column_len = len;
         let mut from = 0usize;
         while from < len {
-            let (Some(tail), Some(dst)) = (cps.get(from..), col.get_mut(from..len)) else {
+            let (Some(tail), Some(dst)) = (cps.get(from..), lc.column.get_mut(from..len)) else {
                 break;
             };
             let Some(g) = lc.glyph_lookups.get(table) else {
@@ -2466,19 +2468,17 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
                 .map_or(u64::MAX, |g| g.word(cp, 0));
             all |= bits;
             let at = from.wrapping_add(rel);
-            if let Some(slot) = col.get_mut(at) {
+            if let Some(slot) = lc.column.get_mut(at) {
                 *slot = bits;
             }
             from = at.wrapping_add(1);
         }
-        col.truncate(len);
-        lc.column = col;
         if let Some(p) = lc.present.first_mut() {
             *p = all;
         }
         return true;
     }
-    lc.column.clear();
+    lc.column_len = 0;
     for &cp in cps {
         note_glyph(plan, lc, table, cp);
     }
@@ -2492,17 +2492,23 @@ fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
     let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
         return;
     };
-    let Some(g) = lc.glyph_lookups.get(table) else {
+    if lc.column.len() < len {
+        lc.column.resize(len, 0);
+    }
+    lc.column_len = len;
+    let (Some(g), Some(cps), Some(dst)) = (
+        lc.glyph_lookups.get(table),
+        buffer.soa.codepoints.get(..len),
+        lc.column.get_mut(..len),
+    ) else {
         return;
     };
-    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
     let mut all = 0u64;
-    lc.column.clear();
-    lc.column.extend(cps.iter().map(|&cp| {
+    for (&cp, slot) in cps.iter().zip(dst) {
         let bits = g.word(cp, word);
         all |= bits;
-        bits
-    }));
+        *slot = bits;
+    }
     lc.column_word = word;
     if let Some(p) = lc.present.get_mut(word) {
         *p = all;
@@ -2592,7 +2598,7 @@ struct LazyParsedSlot<'a> {
 
 #[derive(Default)]
 struct LazyParsedCache<'a> {
-    slots: [LazyParsedSlot<'a>; PARSED_CACHE_SLOTS],
+    slots: Option<[LazyParsedSlot<'a>; PARSED_CACHE_SLOTS]>,
 }
 
 impl LazyParsedCache<'_> {
@@ -3062,14 +3068,18 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
         let slot_idx = LazyParsedCache::slot_index(index, pos);
         let hit = pc
             .slots
-            .get(slot_idx)
+            .as_ref()
+            .and_then(|slots| slots.get(slot_idx))
             .is_some_and(|s| s.key == key && matches!(s.sub, LazyParsedSub::Gsub(_)));
         if !hit {
             let Some(table) = parse_sub(raw_lookup_cache) else {
                 c.parsed_cache = Some(pc);
                 return false;
             };
-            if let Some(slot) = pc.slots.get_mut(slot_idx) {
+            let slots = pc
+                .slots
+                .get_or_insert_with(|| core::array::from_fn(|_| LazyParsedSlot::default()));
+            if let Some(slot) = slots.get_mut(slot_idx) {
                 slot.key = key;
                 slot.sub = LazyParsedSub::Gsub(table);
             }
@@ -3077,7 +3087,7 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
         let applied = if let Some(LazyParsedSlot {
             sub: LazyParsedSub::Gsub(table),
             ..
-        }) = pc.slots.get(slot_idx)
+        }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
             super::gsub::apply::<TRACK_UNSAFE>(c, table, meta.digest_second, meta.context_id)
         } else {
@@ -3120,14 +3130,18 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
         let slot_idx = LazyParsedCache::slot_index(index, pos);
         let hit = pc
             .slots
-            .get(slot_idx)
+            .as_ref()
+            .and_then(|slots| slots.get(slot_idx))
             .is_some_and(|s| s.key == key && matches!(s.sub, LazyParsedSub::Gpos(_)));
         if !hit {
             let Some(table) = parse_sub(raw_lookup_cache) else {
                 c.parsed_cache = Some(pc);
                 return false;
             };
-            if let Some(slot) = pc.slots.get_mut(slot_idx) {
+            let slots = pc
+                .slots
+                .get_or_insert_with(|| core::array::from_fn(|_| LazyParsedSlot::default()));
+            if let Some(slot) = slots.get_mut(slot_idx) {
                 slot.key = key;
                 slot.sub = LazyParsedSub::Gpos(table);
             }
@@ -3135,7 +3149,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
         let applied = if let Some(LazyParsedSlot {
             sub: LazyParsedSub::Gpos(table),
             ..
-        }) = pc.slots.get(slot_idx)
+        }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
             super::gpos::apply::<TRACK_UNSAFE>(
                 c,
@@ -6240,8 +6254,9 @@ fn advance_to_next_match(
         let (len, idx) = (c.buffer.len, c.buffer.idx);
         let (lmask, lprops) = (c.lookup_mask, c.lookup_props);
         // The column holds the glyphs as they were, aligned at the end.
+        let col_len = lc.column_len.min(lc.column.len());
         let clean = if lc.column_word == word {
-            c.buffer.clean_tail.min(lc.column.len())
+            c.buffer.clean_tail.min(col_len)
         } else {
             0
         };
@@ -6249,8 +6264,8 @@ fn advance_to_next_match(
         while j < len {
             let left = len.wrapping_sub(j);
             if left <= clean {
-                let from = lc.column.len().wrapping_sub(left);
-                let Some(k) = lc.column.get(from..).and_then(|s| position(s, bit)) else {
+                let from = col_len.wrapping_sub(left);
+                let Some(k) = lc.column.get(from..col_len).and_then(|s| position(s, bit)) else {
                     j = len;
                     break;
                 };
@@ -6429,81 +6444,100 @@ fn apply_known_pairs(
     let b = &mut *c.buffer;
     let len = b.len;
     let mut ret = false;
-    if c.lookup_props != 0
+    if !b.successful
+        || c.lookup_props != 0
         || c.per_syllable
         || b.have_output
         || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
     {
         return ret;
     }
-    while b.successful && b.idx < len {
-        let (Some(lc), Some(cps), Some(masks), Some(pos)) = (
-            b.lazy_cache.as_deref(),
-            b.soa.codepoints.get(..len),
-            b.soa.masks.get(..len),
-            b.pos.v.get_mut(..len),
-        ) else {
-            return ret;
-        };
-        // The column holds the glyphs as they were, aligned at the end.
-        let left = len.wrapping_sub(b.idx);
-        if lc.column_word != word || b.clean_tail < left {
-            return ret;
-        }
-        let Some(ahead) = lc.column.len().checked_sub(len) else {
-            return ret;
-        };
-        let Some(column) = lc.column.get(ahead..) else {
-            return ret;
-        };
-        let mut j = b.idx;
-        // The pair to mark, which needs the whole buffer.
-        let mut broke = false;
-        while let Some(&starts) = column.get(j) {
-            if starts & bit == 0 {
-                match column.get(j..).and_then(|s| position(s, bit)) {
-                    Some(k) => j = j.wrapping_add(k),
-                    None => {
-                        j = len;
-                        break;
-                    }
+    let (Some(lc), Some(cps), Some(clusters), Some(masks), Some(pos)) = (
+        b.lazy_cache.as_deref(),
+        b.soa.codepoints.get(..len),
+        b.soa.clusters.get(..len),
+        b.soa.masks.get_mut(..len),
+        b.pos.v.get_mut(..len),
+    ) else {
+        return ret;
+    };
+    // The column holds the glyphs as they were, aligned at the end.
+    let left = len.wrapping_sub(b.idx);
+    if lc.column_word != word || b.clean_tail < left {
+        return ret;
+    }
+    let col_len = lc.column_len.min(lc.column.len());
+    let Some(ahead) = col_len.checked_sub(len) else {
+        return ret;
+    };
+    let Some(column) = lc.column.get(ahead..col_len) else {
+        return ret;
+    };
+    const UNSAFE_PAIR_FLAGS: Mask = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+    let mut j = b.idx;
+    while let Some(&starts) = column.get(j) {
+        if starts & bit == 0 {
+            match column.get(j..).and_then(|s| position(s, bit)) {
+                Some(k) => j = j.wrapping_add(k),
+                None => {
+                    j = len;
+                    break;
                 }
             }
-            let next = j.wrapping_add(1);
-            let (Some(&m1), Some(&m2)) = (masks.get(j), masks.get(next)) else {
-                j = len;
-                break;
-            };
-            if m1 & lmask == 0 || m2 & lmask == 0 {
-                j = next;
-                continue;
-            }
-            let (Some(&first), Some(&second), Some(p)) =
-                (cps.get(j), cps.get(next), pos.get_mut(j))
-            else {
-                break;
-            };
-            let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
-            let Some(r) = kept.filter(|_| {
-                p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit
-            }) else {
-                b.idx = j;
-                return ret;
-            };
-            ret |= r.applied();
-            j = next;
-            if r.broke() {
-                p.x_advance = p.x_advance.wrapping_add(r.delta);
-                p.x_offset = p.x_offset.wrapping_add(r.shift());
-                broke = true;
-                break;
-            }
         }
-        b.idx = j;
-        if broke {
-            b.unsafe_to_break(j.wrapping_sub(1), j.wrapping_add(1));
+        let next = j.wrapping_add(1);
+        let (Some(&m1), Some(&m2)) = (masks.get(j), masks.get(next)) else {
+            j = len;
+            break;
+        };
+        if m1 & lmask == 0 {
+            j = next;
+            continue;
+        }
+        if m2 & lmask == 0 {
+            j = next.wrapping_add(1);
+            continue;
+        }
+        let (Some(&first), Some(&second), Some(p)) = (cps.get(j), cps.get(next), pos.get_mut(j))
+        else {
+            break;
+        };
+        let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
+        let Some(r) = kept
+            .filter(|_| p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit)
+        else {
+            b.idx = j;
+            return ret;
+        };
+        ret |= r.applied();
+        if r.broke() {
+            p.x_advance = p.x_advance.wrapping_add(r.delta);
+            p.x_offset = p.x_offset.wrapping_add(r.shift());
+            b.broke = true;
+            b.max_ops = b.max_ops.saturating_sub(2);
+            if b.max_ops < 0 {
+                b.successful = false;
+            }
+            if let (Some(&c0), Some(&c1)) = (clusters.get(j), clusters.get(next)) {
+                if c0 < c1 {
+                    if let Some(m) = masks.get_mut(next) {
+                        *m |= UNSAFE_PAIR_FLAGS;
+                    }
+                } else if c1 < c0
+                    && let Some(m) = masks.get_mut(j)
+                {
+                    *m |= UNSAFE_PAIR_FLAGS;
+                }
+            }
+            j = next;
+            if !b.successful {
+                break;
+            }
+        } else {
+            j = next;
         }
     }
+    b.idx = j;
     ret
 }
 
@@ -6714,12 +6748,12 @@ fn apply_string<const TRACK_UNSAFE: bool>(
     if !reverse {
         let in_place = c.table == GPOS;
         if !in_place {
-            c.buffer.clear_output();
+            c.buffer.clear_output_preserving_links();
         }
         c.buffer.idx = 0;
         let ret = apply_forward::<TRACK_UNSAFE>(c, index, digest);
         if !in_place {
-            c.buffer.sync();
+            c.buffer.sync_with_links(ret);
         }
         ret
     } else {
@@ -6861,25 +6895,53 @@ fn apply_present<const TRACK_UNSAFE: bool>(
             }
             let first = before;
             before = before.wrapping_add(stage_bits.count_ones() as usize);
-            let mut after = u64::MAX;
-            loop {
-                let present = c
+            let mut present = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.present.get(w))
+                .copied()
+                .unwrap_or(0);
+            if stage_bits & present == 0 {
+                continue;
+            }
+            if c.buffer
+                .lazy_cache
+                .as_deref()
+                .is_some_and(|lc| lc.column_word != w)
+            {
+                load_column(table, w, c.buffer);
+                present = c
                     .buffer
                     .lazy_cache
                     .as_deref()
                     .and_then(|lc| lc.present.get(w))
                     .copied()
                     .unwrap_or(0);
+                if stage_bits & present == 0 {
+                    continue;
+                }
+            }
+            let mut after = u64::MAX;
+            loop {
                 let left = stage_bits & after & present;
                 if left == 0 {
                     break;
                 }
-                if c.buffer
-                    .lazy_cache
-                    .as_deref()
-                    .is_some_and(|lc| lc.column_word != w)
+                if table == GSUB
+                    && c.buffer
+                        .lazy_cache
+                        .as_deref()
+                        .is_some_and(|lc| lc.column_word != w)
                 {
                     load_column(table, w, c.buffer);
+                    present = c
+                        .buffer
+                        .lazy_cache
+                        .as_deref()
+                        .and_then(|lc| lc.present.get(w))
+                        .copied()
+                        .unwrap_or(0);
                     continue;
                 }
                 let bit = left.trailing_zeros();
@@ -6925,6 +6987,7 @@ fn apply_present<const TRACK_UNSAFE: bool>(
                     && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
                 {
                     lc.column_word = usize::MAX;
+                    present = lc.present.get(w).copied().unwrap_or(0);
                 }
             }
         }
@@ -7559,7 +7622,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
-    let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
+    let (Some(stages), Some(_lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
         return;
     };
@@ -7604,6 +7667,22 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
             return;
         }
     }
+    apply_map_fallback::<TRACK_UNSAFE>(table, plan, font, buffer, use_lazy);
+}
+
+#[cold]
+#[inline(never)]
+fn apply_map_fallback<const TRACK_UNSAFE: bool>(
+    table: usize,
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    use_lazy: bool,
+) {
+    let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
+    else {
+        return;
+    };
     let mut cold_scratch = ColdTableScratch::Uninit;
     let mut parsed_cache = use_lazy.then(LazyParsedCache::default);
     let mut cold_unique: Option<ColdUnique> = None;
@@ -7967,6 +8046,108 @@ mod class_cache_tests {
         assert_eq!(cache.get(full, GlyphId(4)), 42);
         assert_eq!(cache.get(short, GlyphId(4)), 3);
         assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0443_i3_apply_known_pairs_max_ops_parity() -> Result<(), &'static str> {
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(6));
+        buf.len = 6;
+        if let Some(cps) = buf.soa.codepoints.get_mut(..6) {
+            cps.copy_from_slice(&[10, 10, 10, 10, 10, 10]);
+        }
+        if let Some(cls) = buf.soa.clusters.get_mut(..6) {
+            cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+        }
+        if let Some(masks) = buf.soa.masks.get_mut(..6) {
+            masks.fill(0x80);
+        }
+        buf.clean_tail = 6;
+        buf.max_ops = 3;
+
+        let mut lc = LazyLayoutCache::new();
+        lc.column = alloc::vec![1u64; 6];
+        lc.column_len = 6;
+        lc.column_word = 0;
+        let key = pair_cache::key(0, 10, 10).ok_or("pair key")?;
+        lc.pairs.put(
+            key,
+            PairResult::new(-10, 0, true, true).ok_or("pair result")?,
+        );
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+
+        let mut head = [0u8; 54];
+        if let Some(s) = head.get_mut(0..4) {
+            s.copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        }
+        if let Some(s) = head.get_mut(12..16) {
+            s.copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        }
+        if let Some(s) = head.get_mut(18..20) {
+            s.copy_from_slice(&1000u16.to_be_bytes());
+        }
+        let mut hhea = [0u8; 36];
+        if let Some(s) = hhea.get_mut(0..4) {
+            s.copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        }
+        if let Some(s) = hhea.get_mut(34..36) {
+            s.copy_from_slice(&1u16.to_be_bytes());
+        }
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+        let tables: [(&[u8; 4], &[u8]); 4] = [
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(4u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 0]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            let off = u32::try_from(dir_end.saturating_add(body.len())).map_err(|_| "offset")?;
+            let len = u32::try_from(data.len()).map_err(|_| "len")?;
+            sfnt.extend(off.to_be_bytes());
+            sfnt.extend(len.to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
+        ctx.set_lookup_mask(0x80);
+        let limit = u32::try_from(i32::MAX).map_err(|_| "limit")?;
+        let applied = apply_known_pairs(&mut ctx, 0, limit);
+        assert!(applied);
+        assert!(buf.broke);
+        assert!(!buf.successful);
+        assert_eq!(buf.max_ops, -1);
+        let unsafe_flags = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+        assert_eq!(
+            buf.soa.masks.get(1).copied().unwrap_or(0) & unsafe_flags,
+            unsafe_flags
+        );
+        assert_eq!(
+            buf.soa.masks.get(2).copied().unwrap_or(0) & unsafe_flags,
+            unsafe_flags
+        );
+        assert_eq!(buf.soa.masks.get(3).copied().unwrap_or(0) & unsafe_flags, 0);
         Ok(())
     }
 }

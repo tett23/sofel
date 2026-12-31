@@ -111,7 +111,7 @@ sofel-capi sofel-container
 # Crates that may use `unsafe`. The C ABI turns C pointers into
 # references (ADR 0015). The outline crate confines it to ownership and
 # publication of native TrueType size preparations (ADR 0144) and keyed
-# glyph slot caches (ADR 0422, ADR 0428).
+# glyph slot caches (ADR 0422, ADR 0428, ADR 0442).
 !unsafe sofel-capi
 !unsafe sofel-outline
 # ADR 0169: sofel-simd calls the instructions of core::arch behind safe
