@@ -141,6 +141,28 @@ impl<'a> Colors<'a> {
     }
 
     /// The color of palette entry `index` (0xFFFF: the foreground) with
+    /// full opacity `1.0`.
+    #[inline]
+    pub(crate) fn solid_opaque(&self, index: u16) -> Solid {
+        let color = if index == FOREGROUND {
+            self.foreground
+        } else if let Some(c) = self.custom {
+            c.get(usize::from(index)).copied().unwrap_or_default()
+        } else {
+            self.font
+                .get(usize::from(index))
+                .map_or(Color::default(), |c| color_of(*c))
+        };
+        Solid {
+            color,
+            source: ColorRef {
+                index: (index != FOREGROUND).then_some(index),
+                alpha: 1.0,
+            },
+        }
+    }
+
+    /// The color of palette entry `index` (0xFFFF: the foreground) with
     /// the font's `alpha`, as HarfBuzz's `hb_paint_context_t::get_color`.
     #[inline]
     pub(crate) fn solid(&self, index: u16, alpha: f32) -> Solid {

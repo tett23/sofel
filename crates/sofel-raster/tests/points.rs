@@ -466,3 +466,100 @@ fn adr0402_i1_i2_points_outside_and_large_boxes_fallback() {
         }
     }
 }
+
+#[test]
+fn adr0439_i6_direct_steps_one_conic_and_paired_sweep_match_reference() {
+    let mut fast = Rasterizer::new();
+    let mut slow = Rasterizer::new();
+    slow.set_reference_sweep(true);
+
+    // Covers single-boundary vertical & horizontal `steps == 1` crossings in all
+    // four quadrant signs and `d` in `65..=256` (`k == 1`) quadratic conics,
+    // plus `width >= 16` with both odd and even row counts for paired-row sweep.
+    type Shape<'a> = (&'a [Point], &'a [u8], &'a [usize], PixelBox);
+    let shapes: &[Shape<'_>] = &[
+        (
+            // Single vertical-adjacent crossing (`ex1 == ex2, |ey1-ey2| == 1`) in 4 signs
+            // and horizontal-adjacent (`ey1 == ey2, |ex1-ex2| == 1`) inside a 21x9 box.
+            &[
+                Point { x: 20, y: 20 },
+                Point { x: 50, y: 80 },
+                Point { x: 100, y: 90 },
+                Point { x: 110, y: 40 },
+                Point { x: 80, y: 15 },
+                Point { x: 40, y: 25 },
+            ],
+            &[1, 1, 1, 1, 1, 1],
+            &[5],
+            pixel_box(0, 0, 1344, 576),
+        ),
+        (
+            // Quadratic conics with `d` in `65..=256` (`k == 1` in 24.8, i.e.,
+            // `d` in `17..=64` in 26.6) in a 24x11 box (width >= 16, odd rows).
+            &[
+                Point { x: 80, y: 80 },
+                Point { x: 140, y: 40 },
+                Point { x: 260, y: 100 },
+                Point { x: 320, y: 240 },
+                Point { x: 210, y: 280 },
+                Point { x: 100, y: 220 },
+            ],
+            &[1, 0, 1, 0, 1, 0],
+            &[5],
+            pixel_box(0, 0, 1536, 704),
+        ),
+        (
+            // Paired-row sweep with even row count (width = 33, rows = 12).
+            &[
+                Point { x: 40, y: 40 },
+                Point { x: 2050, y: 120 },
+                Point { x: 1980, y: 720 },
+                Point { x: 110, y: 690 },
+            ],
+            &[1, 0, 1, 0],
+            &[3],
+            pixel_box(0, 0, 2112, 768),
+        ),
+    ];
+
+    for (idx, &(pts, tags, ends, b)) in shapes.iter().enumerate() {
+        for overlap in [false, true] {
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                let opts = RenderOptions {
+                    fill,
+                    overlap,
+                    ppem: None,
+                };
+                let m = if overlap { 4 } else { 1 };
+                assert!(
+                    fast.render_points(
+                        OutlinePoints {
+                            points: pts,
+                            tags,
+                            ends,
+                        },
+                        b.shift(),
+                        m,
+                        b,
+                        opts,
+                    ),
+                    "shape {idx} {fill:?} {overlap}"
+                );
+                let moved: Vec<Point> = pts
+                    .iter()
+                    .map(|p| Point {
+                        x: p.x * m,
+                        y: p.y * m,
+                    })
+                    .collect();
+                let mut pen = slow.begin_placed(b, opts).unwrap();
+                assert!(decompose(&moved, tags, ends, &mut pen));
+                assert_eq!(
+                    fast.placed_bitmap(b),
+                    pen.finish(),
+                    "shape {idx} {fill:?} {overlap}"
+                );
+            }
+        }
+    }
+}

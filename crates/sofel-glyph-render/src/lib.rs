@@ -119,9 +119,20 @@ pub fn render<'r>(
     scratch: &mut Scratch,
     raster: &'r mut Rasterizer,
 ) -> Result<Bitmap<'r>, RenderError> {
-    let font = outlines.font();
+    let scale = Scale::pixels(outlines.font(), ppem, ppem);
+    render_scaled(outlines, glyph, ppem, scale, scratch, raster)
+}
+
+fn render_scaled<'r>(
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    scale: Scale,
+    scratch: &mut Scratch,
+    raster: &'r mut Rasterizer,
+) -> Result<Bitmap<'r>, RenderError> {
     let info = outlines
-        .load(glyph, Scale::pixels(font, ppem, ppem), scratch)
+        .load(glyph, scale, scratch)
         .map_err(RenderError::Outline)?;
     render_loaded(info, ppem, scratch, raster)
 }
@@ -284,6 +295,15 @@ pub fn render_loaded<'r>(
 ) -> Result<Bitmap<'r>, RenderError> {
     let c = info.cbox;
     let b = pixel_box(c.x_min, c.y_min, c.x_max, c.y_max);
+    if scratch.points().is_empty() && scratch.contour_ends().is_empty() {
+        return Ok(Bitmap {
+            left: b.left,
+            top: b.top,
+            width: 0,
+            rows: 0,
+            pixels: &[],
+        });
+    }
     let options = RenderOptions {
         fill: FillRule::NonZero,
         overlap: info.overlap,
@@ -436,22 +456,6 @@ pub fn color_layers(font: &sofel_font::Font<'_>, glyph: u32) -> Vec<(u32, Option
         sofel_color::palette_entry_count(font),
     )
     .collect()
-}
-
-fn layer_color(palette: Palette<'_>, cpal: Option<Cpal<'_>>, entry: u16) -> Color {
-    let color = match palette {
-        Palette::Font(index) => cpal.and_then(|cpal| {
-            let selected = if index < cpal.num_palettes() {
-                index
-            } else {
-                0
-            };
-            let [b, g, r, a] = cpal.color(selected, entry)?;
-            Some(Color::new(r, g, b, a))
-        }),
-        Palette::Custom(colors) => colors.get(usize::from(entry)).copied(),
-    };
-    color.unwrap_or(Color::new(0, 0, 0, 0))
 }
 
 /// The work memory of color rendering (ADR 0165, root ADR 0244, root ADR 0245):
@@ -629,28 +633,69 @@ fn render_colr_v0_with<'r>(
 ) -> Result<ColorGlyph<'r>, RenderError> {
     image.clear();
     let font = outlines.font();
+    let scale = Scale::pixels(font, ppem, ppem);
     let base = outlines
-        .load(glyph, Scale::pixels(font, ppem, ppem), scratch)
+        .load(glyph, scale, scratch)
         .map_err(RenderError::Outline)?;
-    let layers = colr_layer_range_from(colr, glyph.0).and_then(|(colr, range)| {
-        let cpal = cpal.unwrap_or_else(|| font.table(cpal::TAG).and_then(|d| Cpal::new(d).ok()));
-        let max_palette = cpal.map_or(0, |table| table.num_palette_entries());
-        let mut layers = layer_records(colr, range, font.num_glyphs(), max_palette);
-        let first = layers.next()?;
-        Some((cpal, core::iter::once(first).chain(layers)))
-    });
-    let Some((cpal, layers)) = layers else {
+    let Some((colr, range)) = colr_layer_range_from(colr, glyph.0) else {
         return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
     };
-    for (layer_glyph, entry) in layers {
-        let color = entry.map_or(options.foreground, |index| {
-            layer_color(options.palette, cpal, index)
-        });
-        match render(outlines, GlyphId(layer_glyph), ppem, scratch, raster) {
-            Ok(bitmap) => blend_layer(image, &bitmap, [color.b, color.g, color.r, color.a]),
+    let cpal = cpal.unwrap_or_else(|| font.table(cpal::TAG).and_then(|d| Cpal::new(d).ok()));
+    let num_glyphs = font.num_glyphs();
+    let max_palette = cpal.map_or(0, |table| table.num_palette_entries());
+    let records = colr.layer_records().get(range).unwrap_or_default();
+    let Some(&first) = records.first() else {
+        return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
+    };
+    let first_glyph = u32::from(u16::from_be_bytes([first[0], first[1]]));
+    let first_entry = u16::from_be_bytes([first[2], first[3]]);
+    if first_glyph >= num_glyphs || (first_entry != FOREGROUND && first_entry >= max_palette) {
+        return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
+    }
+    enum ResolvedPalette<'a> {
+        Font(&'a [[u8; 4]]),
+        Custom(&'a [Color]),
+        Empty,
+    }
+    let palette = match options.palette {
+        Palette::Font(index) => cpal.map_or(ResolvedPalette::Empty, |table| {
+            let selected = if index < table.num_palettes() {
+                index
+            } else {
+                0
+            };
+            ResolvedPalette::Font(table.palette(selected))
+        }),
+        Palette::Custom(colors) => ResolvedPalette::Custom(colors),
+    };
+    let resolve_color = |entry: u16| -> [u8; 4] {
+        if entry == FOREGROUND {
+            let c = options.foreground;
+            return [c.b, c.g, c.r, c.a];
+        }
+        match palette {
+            ResolvedPalette::Font(entries) => {
+                entries.get(usize::from(entry)).copied().unwrap_or([0; 4])
+            }
+            ResolvedPalette::Custom(entries) => entries
+                .get(usize::from(entry))
+                .map_or([0; 4], |c| [c.b, c.g, c.r, c.a]),
+            ResolvedPalette::Empty => [0; 4],
+        }
+    };
+    for r in records {
+        let layer_glyph = u32::from(u16::from_be_bytes([r[0], r[1]]));
+        let entry = u16::from_be_bytes([r[2], r[3]]);
+        if layer_glyph >= num_glyphs || (entry != FOREGROUND && entry >= max_palette) {
+            break;
+        }
+        let bgra = resolve_color(entry);
+        match render_scaled(outlines, GlyphId(layer_glyph), ppem, scale, scratch, raster) {
+            Ok(bitmap) => blend_layer(image, &bitmap, bgra),
             Err(_) => {
                 image.clear();
-                return render(outlines, glyph, ppem, scratch, raster).map(ColorGlyph::Gray);
+                return render_scaled(outlines, glyph, ppem, scale, scratch, raster)
+                    .map(ColorGlyph::Gray);
             }
         }
     }

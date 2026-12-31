@@ -270,3 +270,108 @@ fn adr0430_i3_render_color_with_matches_colr_v0_and_enforces_base_load() {
     );
     assert!(image_v0.pixels.is_empty());
 }
+
+#[test]
+fn adr0439_i3_colr_v0_preserves_adr0055_and_palette_lookup() {
+    let cpal = Buf::new()
+        .u16(0)
+        .u16(2)
+        .u16(2)
+        .u16(3)
+        .u32(16)
+        .u16(0)
+        .u16(1)
+        .bytes(&[10, 20, 30, 255, 40, 50, 60, 200, 70, 80, 90, 255])
+        .done();
+    let colr = Buf::new()
+        .u16(0)
+        .u16(1)
+        .u32(14)
+        .u32(20)
+        .u16(2)
+        .u16(0)
+        .u16(0)
+        .u16(2)
+        .u16(1)
+        .u16(0)
+        .u16(1)
+        .u16(1)
+        .done();
+    let layer = &[Pt::On(0, 0), Pt::On(400, 0), Pt::On(200, 400)];
+    let broken_data = build::glyph_font_with(
+        &[vec![0, 1], build::simple_glyph(&[layer], false, &[])],
+        true,
+        false,
+        vec![(b"CPAL", cpal.clone()), (b"COLR", colr.clone())],
+    );
+    let broken_font = Font::new(&broken_data, 0).unwrap();
+    let broken_outlines = Outlines::new((&broken_font).into());
+    let mut scratch = Scratch::default();
+    let mut raster = Rasterizer::new();
+    let mut image = BgraImage::default();
+    assert!(
+        render_colr_v0(
+            &broken_outlines,
+            GlyphId(0),
+            12,
+            &PaintOptions::default(),
+            &mut scratch,
+            &mut raster,
+            &mut image,
+        )
+        .is_err()
+    );
+
+    let ok_data = build::glyph_font_with(
+        &[
+            build::simple_glyph(&[layer], false, &[]),
+            build::simple_glyph(&[layer], false, &[]),
+        ],
+        true,
+        false,
+        vec![(b"CPAL", cpal), (b"COLR", colr)],
+    );
+    let ok_font = Font::new(&ok_data, 0).unwrap();
+    let ok_outlines = Outlines::new((&ok_font).into());
+    let custom = [Color::new(5, 15, 25, 255)];
+    for (palette, colors) in [
+        (Palette::Font(1), ([40, 50, 60, 200], [70, 80, 90, 255])),
+        (Palette::Font(9), ([10, 20, 30, 255], [40, 50, 60, 200])),
+        (Palette::Custom(&custom), ([25, 15, 5, 255], [0, 0, 0, 0])),
+    ] {
+        let opts = PaintOptions {
+            palette,
+            ..PaintOptions::default()
+        };
+        assert_eq!(
+            render_colr_v0(
+                &ok_outlines,
+                GlyphId(0),
+                12,
+                &opts,
+                &mut scratch,
+                &mut raster,
+                &mut image,
+            ),
+            Ok(ColorGlyph::Color)
+        );
+        let mut expected = BgraImage::default();
+        let bm = render(&ok_outlines, GlyphId(1), 12, &mut scratch, &mut raster).unwrap();
+        blend_layer(&mut expected, &bm, colors.0);
+        blend_layer(&mut expected, &bm, colors.1);
+        assert_eq!(image, expected);
+    }
+
+    // Empty loaded outline fast return produces an empty bitmap without touching raster pixels.
+    let mut empty_scratch = Scratch::default();
+    let empty_bm = sofel_glyph_render::render_loaded(
+        sofel_outline::OutlineInfo::default(),
+        12,
+        &mut empty_scratch,
+        &mut raster,
+    )
+    .unwrap();
+    assert_eq!(empty_bm.width, 0);
+    assert_eq!(empty_bm.rows, 0);
+    assert!(empty_bm.pixels.is_empty());
+}

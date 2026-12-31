@@ -125,11 +125,12 @@ impl<'a> Cpal<'a> {
     }
     /// The colors [`Cpal::color`] gives for `palette`.
     pub fn palette(&self, palette: u16) -> &'a [[u8; 4]] {
-        let first = self.first_color_record(palette).map_or(0, usize::from);
-        first
-            .checked_add(usize::from(self.palette_len(palette)))
-            .and_then(|end| self.records.get(first..end))
-            .unwrap_or_default()
+        let Some(first) = self.first_color_record(palette).map(usize::from) else {
+            return &[];
+        };
+        let rest = self.records.get(first..).unwrap_or_default();
+        let n = rest.len().min(usize::from(self.num_colors));
+        rest.get(..n).unwrap_or_default()
     }
     /// The number of colors `palette` has in the color records: at most
     /// `numPaletteEntries`, fewer when the records end early (HarfBuzz's
@@ -205,5 +206,35 @@ pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod adr0439_tests {
+    use super::Cpal;
+    use crate::ReadError;
+
+    #[test]
+    fn adr0439_i3_cpal_palette_boundaries() -> Result<(), ReadError> {
+        let data = [
+            0, 0, // version
+            0, 3, // numPaletteEntries = 3
+            0, 3, // numPalettes = 3
+            0, 4, // numColorRecords = 4
+            0, 0, 0, 18, // records offset = 18
+            0, 0, // palette 0 starts at 0 (full 3 entries)
+            0, 2, // palette 1 starts at 2 (clipped to 2 entries)
+            0, 5, // palette 2 starts at 5 (out of range -> empty)
+            1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255,
+        ];
+        let cpal = Cpal::new(&data)?;
+        assert_eq!(
+            cpal.palette(0),
+            &[[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255]]
+        );
+        assert_eq!(cpal.palette(1), &[[7, 8, 9, 255], [10, 11, 12, 255]]);
+        assert!(cpal.palette(2).is_empty());
+        assert!(cpal.palette(3).is_empty());
+        Ok(())
     }
 }

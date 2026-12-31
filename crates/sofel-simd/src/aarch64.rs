@@ -449,7 +449,93 @@ fn sweep_deltas_inner<const FILL_NONZERO: bool>(
     // A row writes its whole stride: the next rows and the slack after the
     // last one take what is past the width.
     let mut start = 0usize;
-    for row in cells.chunks_exact_mut(stride).rev() {
+    let mut row_iter = cells.chunks_exact_mut(stride).rev();
+    if width >= 16 && stride >= 24 && stride <= width.saturating_add(16) {
+        while let Some(r0) = row_iter.next() {
+            let Some(r1) = row_iter.next() else {
+                let (row, _) = r0.as_chunks_mut::<8>();
+                let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
+                    return;
+                };
+                let (out, _) = out.as_chunks_mut::<8>();
+                // SAFETY: the target has `neon`.
+                let mut carry = unsafe { vdupq_n_s32(0) };
+                for (cells, out) in row.iter_mut().zip(out) {
+                    let bytes = sweep_8_deltas::<FILL_NONZERO>(cells, &mut carry);
+                    // SAFETY: the target has `neon`; `out` has 8 bytes.
+                    unsafe { vst1_u8(out.as_mut_ptr(), bytes) };
+                }
+                return;
+            };
+            let (c0, _) = r0.as_chunks_mut::<8>();
+            let (c1, _) = r1.as_chunks_mut::<8>();
+            let Some(out01) = dst.get_mut(start..start.wrapping_add(width).wrapping_add(stride))
+            else {
+                return;
+            };
+            let Some((first, tail1)) = out01.split_at_mut_checked(width.wrapping_add(16)) else {
+                return;
+            };
+            let Some(first0) = first.get_mut(..stride) else {
+                return;
+            };
+            let (o0, _) = first0.as_chunks_mut::<8>();
+            let (o1_tail, _) = tail1.as_chunks_mut::<8>();
+            let [c0_0, c0_1, c0_tail @ ..] = c0 else {
+                return;
+            };
+            let [c1_0, c1_1, c1_tail @ ..] = c1 else {
+                return;
+            };
+            let [o0_0, o0_1, o0_tail @ ..] = o0 else {
+                return;
+            };
+            if o1_tail.len() < o0_tail.len() {
+                return;
+            }
+            // SAFETY: the target has `neon`.
+            let (mut carry0, mut carry1) = unsafe { (vdupq_n_s32(0), vdupq_n_s32(0)) };
+            // Row 0's slack covers at most `width..width+9`, overlapping only
+            // the first two 8-byte chunks of row 1; defer those two stores
+            // until row 0 finishes so both carry chains run in parallel.
+            let b0_0 = sweep_8_deltas::<FILL_NONZERO>(c0_0, &mut carry0);
+            let b0_1 = sweep_8_deltas::<FILL_NONZERO>(c0_1, &mut carry0);
+            let b1_0 = sweep_8_deltas::<FILL_NONZERO>(c1_0, &mut carry1);
+            let b1_1 = sweep_8_deltas::<FILL_NONZERO>(c1_1, &mut carry1);
+            // SAFETY: `o0_0` and `o0_1` each have 8 bytes.
+            unsafe {
+                vst1_u8(o0_0.as_mut_ptr(), b0_0);
+                vst1_u8(o0_1.as_mut_ptr(), b0_1);
+            }
+            for ((cell0, out0), (cell1, out1)) in c0_tail
+                .iter_mut()
+                .zip(o0_tail)
+                .zip(c1_tail.iter_mut().zip(o1_tail))
+            {
+                let b0 = sweep_8_deltas::<FILL_NONZERO>(cell0, &mut carry0);
+                let b1 = sweep_8_deltas::<FILL_NONZERO>(cell1, &mut carry1);
+                // SAFETY: `out0` and `out1` each have 8 bytes in disjoint slices.
+                unsafe {
+                    vst1_u8(out0.as_mut_ptr(), b0);
+                    vst1_u8(out1.as_mut_ptr(), b1);
+                }
+            }
+            let Some(first1) = first.get_mut(width..) else {
+                return;
+            };
+            let (o1_head, _) = first1.as_chunks_mut::<8>();
+            let [o1_0, o1_1, ..] = o1_head else {
+                return;
+            };
+            // SAFETY: row 0 is complete; `o1_0` and `o1_1` have 8 bytes each.
+            unsafe {
+                vst1_u8(o1_0.as_mut_ptr(), b1_0);
+                vst1_u8(o1_1.as_mut_ptr(), b1_1);
+            }
+            start = start.wrapping_add(width.wrapping_mul(2));
+        }
+    }
+    for row in row_iter {
         let (row, _) = row.as_chunks_mut::<8>();
         let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
             return;

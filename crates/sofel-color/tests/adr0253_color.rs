@@ -307,3 +307,36 @@ fn adr0253_i1_color_tables_matches_unshared_api() {
     let _: Option<GlyphExtents> = tables.scaled_glyph_extents(&outlines, 4, &scale, &mut s1);
     let _: &[PaintCommand<'_>] = &[];
 }
+
+#[test]
+fn adr0439_i5_colr_fits_last_hit_and_v1_tape_specialization_parity() {
+    let options = PaintOptions::default();
+    let mut scratch = Scratch::default();
+    let mut fonts: Vec<Vec<u8>> = (0..18).map(|_| colrv1_font_bytes(true)).collect();
+    let broken = colrv1_font_bytes(false);
+
+    // Repeated hits on font[0] then switching across 17 fonts must still evict LRU font[0].
+    for buf in [&fonts[0], &fonts[0], &fonts[0]] {
+        let font = Font::new(buf, 0).unwrap();
+        let mut rec = Recording::new();
+        assert_eq!(
+            paint_recording(&font, 2, &options, &mut scratch, &mut rec),
+            Painted::ColrV1
+        );
+    }
+    for buf in &fonts[1..17] {
+        let font = Font::new(buf, 0).unwrap();
+        let mut rec = Recording::new();
+        assert_eq!(
+            paint_recording(&font, 2, &options, &mut scratch, &mut rec),
+            Painted::ColrV1
+        );
+    }
+    fonts[0].copy_from_slice(&broken);
+    let font0 = Font::new(&fonts[0], 0).unwrap();
+    let mut rec = Recording::new();
+    assert_eq!(
+        paint_recording(&font0, 2, &options, &mut scratch, &mut rec),
+        Painted::ColrV0
+    );
+}

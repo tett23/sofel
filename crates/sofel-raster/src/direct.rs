@@ -84,12 +84,63 @@ impl Canvas<'_> {
         } else if dx == 0 {
             self.vertical(i, (x1 & 255).wrapping_mul(2), y1, y2);
         } else {
-            let steps = ex1.abs_diff(ex2).wrapping_add(ey1.abs_diff(ey2));
-            match (dx > 0, dy > 0) {
-                (true, true) => self.walk::<true, true>(i, x1, y1, x2, y2, steps),
-                (true, false) => self.walk::<true, false>(i, x1, y1, x2, y2, steps),
-                (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
-                (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
+            let ax = ex1.abs_diff(ex2);
+            let ay = ey1.abs_diff(ey2);
+            let steps = ax.wrapping_add(ay);
+            if steps == 1 {
+                let (fx, fy) = (x1 & 255, y1 & 255);
+                if ax == 0 {
+                    // Single horizontal pixel-boundary crossing: `t < 0` in `walk`.
+                    let ady = dy.unsigned_abs();
+                    let ry = u32::MAX.wrapping_div(ady.max(1));
+                    let up = dy > 0;
+                    let (out_y, in_y, step_y) = if up {
+                        (ONE, 0, self.stride)
+                    } else {
+                        (0, ONE, self.stride.wrapping_neg())
+                    };
+                    let dy_cross = if up { ONE.wrapping_sub(fy) } else { fy };
+                    let num = ady
+                        .cast_signed()
+                        .wrapping_mul(fx)
+                        .wrapping_add(dx.wrapping_mul(dy_cross));
+                    let v = udiv(num, ry);
+                    self.add(i, out_y.wrapping_sub(fy), fx.wrapping_add(v));
+                    self.add(
+                        i.wrapping_add(step_y),
+                        (y2 & 255).wrapping_sub(in_y),
+                        v.wrapping_add(x2 & 255),
+                    );
+                } else {
+                    // Single vertical pixel-boundary crossing: `t >= 0` in `walk`.
+                    let adx = dx.unsigned_abs();
+                    let rx = u32::MAX.wrapping_div(adx.max(1));
+                    let right = dx > 0;
+                    let (out_x, in_x, step_x) = if right {
+                        (ONE, 0, 1usize)
+                    } else {
+                        (0, ONE, 1usize.wrapping_neg())
+                    };
+                    let dx_cross = if right { ONE.wrapping_sub(fx) } else { fx };
+                    let num = adx
+                        .cast_signed()
+                        .wrapping_mul(fy)
+                        .wrapping_add(dy.wrapping_mul(dx_cross));
+                    let v = udiv(num, rx);
+                    self.add(i, v.wrapping_sub(fy), fx.wrapping_add(out_x));
+                    self.add(
+                        i.wrapping_add(step_x),
+                        (y2 & 255).wrapping_sub(v),
+                        in_x.wrapping_add(x2 & 255),
+                    );
+                }
+            } else {
+                match (dx > 0, dy > 0) {
+                    (true, true) => self.walk::<true, true>(i, x1, y1, x2, y2, steps),
+                    (true, false) => self.walk::<true, false>(i, x1, y1, x2, y2, steps),
+                    (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
+                    (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
+                }
             }
         }
     }
@@ -145,8 +196,8 @@ impl Canvas<'_> {
         let dx = x2.wrapping_sub(x1);
         let dy = y2.wrapping_sub(y1);
         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
-        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
-        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
+        let rx = u32::MAX.wrapping_div(adx.max(1));
+        let ry = u32::MAX.wrapping_div(ady.max(1));
         let wide = adx.wrapping_shl(8).cast_signed();
         let tall = ady.wrapping_shl(8).cast_signed();
         let (mut fx, mut fy) = (x1 & 255, y1 & 255);
@@ -199,7 +250,10 @@ impl Canvas<'_> {
         let ax = x2.wrapping_sub(x1).wrapping_sub(bx);
         let ay = y2.wrapping_sub(y1).wrapping_sub(by);
         let d = ax.unsigned_abs().max(ay.unsigned_abs());
-        if d <= 64 {
+        if d <= 256 {
+            if d > 64 {
+                self.line(x1.wrapping_add(ax >> 2), y1.wrapping_add(ay >> 2));
+            }
             self.line(x2, y2);
             return;
         }
@@ -309,13 +363,27 @@ impl OutlinePoints<'_> {
     /// be inside. `None` for an outline that FreeType refuses.
     #[inline(always)]
     fn draw(&self, offset: Point, multiplier: i32, canvas: &mut Canvas<'_>) -> Option<()> {
+        if multiplier == 1 {
+            self.draw_inner::<true>(offset, multiplier, canvas)
+        } else {
+            self.draw_inner::<false>(offset, multiplier, canvas)
+        }
+    }
+
+    #[inline(always)]
+    fn draw_inner<const MUL_ONE: bool>(
+        &self,
+        offset: Point,
+        multiplier: i32,
+        canvas: &mut Canvas<'_>,
+    ) -> Option<()> {
         let mut first = 0usize;
         for &end in self.ends {
             let next = end.checked_add(1)?;
             let points = self.points.get(first..next)?;
             let tags = self.tags.get(first..next)?;
             first = next;
-            draw_contour(points, tags, offset, multiplier, canvas)?;
+            draw_contour::<MUL_ONE>(points, tags, offset, multiplier, canvas)?;
         }
         Some(())
     }
@@ -323,7 +391,7 @@ impl OutlinePoints<'_> {
 
 /// One contour, as `FT_Outline_Decompose` with shift 0 and delta 0.
 #[inline(always)]
-fn draw_contour(
+fn draw_contour<const MUL_ONE: bool>(
     points: &[Point],
     tags: &[u8],
     offset: Point,
@@ -331,10 +399,13 @@ fn draw_contour(
     canvas: &mut Canvas<'_>,
 ) -> Option<()> {
     let place = |p: &Point| {
-        [
-            p.x.wrapping_add(offset.x).wrapping_mul(multiplier),
-            p.y.wrapping_add(offset.y).wrapping_mul(multiplier),
-        ]
+        let x = p.x.wrapping_add(offset.x);
+        let y = p.y.wrapping_add(offset.y);
+        if MUL_ONE {
+            [x, y]
+        } else {
+            [x.wrapping_mul(multiplier), y.wrapping_mul(multiplier)]
+        }
     };
     let up = |p: [i32; 2]| [p[0].wrapping_mul(4), p[1].wrapping_mul(4)];
     let mut rest = points.iter().zip(tags);

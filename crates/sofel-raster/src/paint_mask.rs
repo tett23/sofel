@@ -175,10 +175,61 @@ impl PaintMask {
         cells: &mut MaskCells,
         budget: &mut usize,
     ) -> Option<Option<[usize; 4]>> {
-        if self.exhausted || width == 0 || !parent.len().is_multiple_of(width) {
+        if width == 0 || !parent.len().is_multiple_of(width) {
             return None;
         }
         let rows = parent.len() / width;
+        self.intersect_inner::<false>(
+            left,
+            top,
+            width,
+            rows,
+            [0, 0, width, rows],
+            parent,
+            cells,
+            budget,
+        )
+    }
+
+    /// Writes nonzero-winding glyph coverage clipped to axis-aligned `rect`
+    /// (`[x0, y0, x1, y1]`) directly into `out`, resizing or truncating `out`
+    /// to `width * rows` without prior `255`-filling or multiplication.
+    #[allow(clippy::too_many_arguments)]
+    pub fn intersect_rect_bounded(
+        &self,
+        left: i32,
+        top: i32,
+        width: usize,
+        rows: usize,
+        rect: [usize; 4],
+        out: &mut Vec<u8>,
+        cells: &mut MaskCells,
+        budget: &mut usize,
+    ) -> Option<Option<[usize; 4]>> {
+        let len = width.checked_mul(rows)?;
+        if out.len() < len {
+            out.resize(len, 0);
+        } else {
+            out.truncate(len);
+        }
+        self.intersect_inner::<true>(left, top, width, rows, rect, out, cells, budget)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn intersect_inner<const RECT_MASK: bool>(
+        &self,
+        left: i32,
+        top: i32,
+        width: usize,
+        rows: usize,
+        rect: [usize; 4],
+        parent: &mut [u8],
+        cells: &mut MaskCells,
+        budget: &mut usize,
+    ) -> Option<Option<[usize; 4]>> {
+        if self.exhausted || width == 0 || parent.len() != width.checked_mul(rows)? {
+            return None;
+        }
         let _width_u32 = u32::try_from(width).ok()?;
         let rows_i64 = i64::try_from(rows).ok()?;
         let width_i64 = i64::try_from(width).ok()?;
@@ -292,6 +343,12 @@ impl PaintMask {
         let mut x1 = 0usize;
         let mut y1 = 0usize;
         let mut any_touched = false;
+        let [rx0, ry0, rx1, ry1] = [
+            rect[0].min(width),
+            rect[1].min(rows),
+            rect[2].min(width),
+            rect[3].min(rows),
+        ];
         let cells_slice = &mut guard.cells.cells;
         let row_bounds = &mut guard.cells.row_bounds;
         for (y, ((dst, line), bound)) in parent
@@ -319,31 +376,87 @@ impl PaintMask {
                 continue;
             };
             let mut cover = 0i64;
-            for (d, cell) in mid_dst.iter_mut().zip(mid_cells.iter_mut()) {
-                let (change, area) = *cell;
-                *cell = (0, 0);
-                cover += change;
-                let cov = (((cover * 512 - area).abs().min(131072) * 255 + 65536) >> 17) as u32;
-                *d = ((u32::from(*d) * cov + 255) >> 8) as u8;
-            }
-            let tail_cov = if cover == 0 {
-                0u32
-            } else {
-                (((cover * 512).abs().min(131072) * 255 + 65536) >> 17) as u32
-            };
-            if tail_cov == 0 {
-                tail_dst.fill(0);
-            } else if tail_cov != 255 {
-                for d in tail_dst {
-                    *d = ((u32::from(*d) * tail_cov + 255) >> 8) as u8;
+            if RECT_MASK {
+                let row_in_rect = y >= ry0 && y < ry1 && rx0 < rx1;
+                if !row_in_rect {
+                    for cell in mid_cells.iter_mut() {
+                        let (change, _) = *cell;
+                        *cell = (0, 0);
+                        cover += change;
+                    }
+                    mid_dst.fill(0);
+                    tail_dst.fill(0);
+                } else {
+                    for (col, (d, cell)) in
+                        (min_x..max_x).zip(mid_dst.iter_mut().zip(mid_cells.iter_mut()))
+                    {
+                        let (change, area) = *cell;
+                        *cell = (0, 0);
+                        cover += change;
+                        if col >= rx0 && col < rx1 {
+                            let cov = (((cover * 512 - area).abs().min(131072) * 255 + 65536) >> 17)
+                                as u32;
+                            *d = cov as u8;
+                        } else {
+                            *d = 0;
+                        }
+                    }
+                    let tail_cov = if cover == 0 {
+                        0u32
+                    } else {
+                        (((cover * 512).abs().min(131072) * 255 + 65536) >> 17) as u32
+                    };
+                    if tail_cov == 0 || rx1 <= max_x {
+                        tail_dst.fill(0);
+                    } else {
+                        let s0 = rx0.saturating_sub(max_x).min(tail_dst.len());
+                        let s1 = rx1.saturating_sub(max_x).min(tail_dst.len());
+                        if let Some(pre) = tail_dst.get_mut(..s0) {
+                            pre.fill(0);
+                        }
+                        if let Some(mid) = tail_dst.get_mut(s0..s1) {
+                            mid.fill(tail_cov as u8);
+                        }
+                        if let Some(post) = tail_dst.get_mut(s1..) {
+                            post.fill(0);
+                        }
+                    }
                 }
+                let tail_nonzero =
+                    cover != 0 && (((cover * 512).abs().min(131072) * 255 + 65536) >> 17) != 0;
+                let row_x1 = if tail_nonzero { width } else { max_x };
+                x0 = x0.min(min_x);
+                y0 = y0.min(y);
+                x1 = x1.max(row_x1);
+                y1 = y1.max(y + 1);
+                any_touched = true;
+            } else {
+                for (d, cell) in mid_dst.iter_mut().zip(mid_cells.iter_mut()) {
+                    let (change, area) = *cell;
+                    *cell = (0, 0);
+                    cover += change;
+                    let cov = (((cover * 512 - area).abs().min(131072) * 255 + 65536) >> 17) as u32;
+                    *d = ((u32::from(*d) * cov + 255) >> 8) as u8;
+                }
+                let tail_cov = if cover == 0 {
+                    0u32
+                } else {
+                    (((cover * 512).abs().min(131072) * 255 + 65536) >> 17) as u32
+                };
+                if tail_cov == 0 {
+                    tail_dst.fill(0);
+                } else if tail_cov != 255 {
+                    for d in tail_dst {
+                        *d = ((u32::from(*d) * tail_cov + 255) >> 8) as u8;
+                    }
+                }
+                let row_x1 = if tail_cov == 0 { max_x } else { width };
+                x0 = x0.min(min_x);
+                y0 = y0.min(y);
+                x1 = x1.max(row_x1);
+                y1 = y1.max(y + 1);
+                any_touched = true;
             }
-            let row_x1 = if tail_cov == 0 { max_x } else { width };
-            x0 = x0.min(min_x);
-            y0 = y0.min(y);
-            x1 = x1.max(row_x1);
-            y1 = y1.max(y + 1);
-            any_touched = true;
         }
         guard.active = false;
         Some(if any_touched && x0 < x1 && y0 < y1 {
@@ -583,6 +696,62 @@ mod tests {
             } else {
                 assert!(actual.iter().all(|&v| v == 0), "expected all zero case {i}");
             }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn adr0439_i4_paint_mask_intersect_rect_bounded_matches_write_mask() {
+        let mut mask_poly = PaintMask::new(Transform::IDENTITY, 1 << 16);
+        mask_poly.move_to_float(PointF::new(3.25, 2.5));
+        mask_poly.quad_to_float(PointF::new(15.5, 3.0), PointF::new(14.0, 13.75));
+        mask_poly.line_to_float(PointF::new(4.0, 12.0));
+        mask_poly.close();
+
+        let mask_empty = PaintMask::new(Transform::IDENTITY, 1 << 16);
+        let mut cells = MaskCells::default();
+
+        for (i, &(mask, left, top, width, rows, rect)) in [
+            (&mask_poly, 0, 20, 24, 24, [0, 0, 24, 24]),
+            (&mask_poly, 0, 20, 24, 24, [5, 4, 18, 16]),
+            (&mask_poly, 0, 20, 24, 24, [0, 0, 0, 0]),
+            (&mask_poly, 0, 20, 24, 24, [20, 20, 24, 24]),
+            (&mask_empty, 0, 20, 24, 24, [2, 2, 20, 20]),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let n = width * rows;
+            let mut expected = alloc::vec![0u8; n];
+            let [rx0, ry0, rx1, ry1] = rect;
+            if rx0 < rx1 {
+                for row in expected.chunks_exact_mut(width).take(ry1).skip(ry0) {
+                    row[rx0..rx1].fill(255);
+                }
+            }
+            let mut b_ref = 1_000_000usize;
+            let mut b_act = 1_000_000usize;
+            let r_ref = mask
+                .intersect_bounded(left, top, width, &mut expected, &mut cells, &mut b_ref)
+                .unwrap();
+
+            let mut actual = alloc::vec![0x7Fu8; n + 17];
+            let r_act = mask
+                .intersect_rect_bounded(
+                    left,
+                    top,
+                    width,
+                    rows,
+                    rect,
+                    &mut actual,
+                    &mut cells,
+                    &mut b_act,
+                )
+                .unwrap();
+
+            assert_eq!(r_act, r_ref, "bounds case {i}");
+            assert_eq!(b_act, b_ref, "budget case {i}");
+            assert_eq!(actual, expected, "mask bytes case {i}");
         }
     }
 }

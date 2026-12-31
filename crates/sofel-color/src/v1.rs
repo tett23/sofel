@@ -817,7 +817,7 @@ fn tape_is_bounded(ops: &[Op], groups: &mut Vec<bool>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
+fn execute_tape<'a, const HAVE_COLORS: bool, const HAS_DELTAS: bool, S: Sink<'a>>(
     ops: &[Op],
     tape_stops: &[TapeStop],
     colors: &Colors<'a>,
@@ -829,10 +829,28 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
     let mut edge_count = MAX_GRAPH_EDGE_COUNT;
     let mut budget = BUDGET_GLYPH;
     let mut pc = 0usize;
+    let eval = |base: Option<u32>, offset: u16| {
+        if HAS_DELTAS {
+            delta.eval(base, offset)
+        } else {
+            0.0
+        }
+    };
+    let solid_color = |palette_index: u16, alpha: F2Dot14, var_index_base: Option<u32>| {
+        if HAVE_COLORS {
+            if !HAS_DELTAS && alpha.0 == 0x4000 {
+                colors.solid_opaque(palette_index)
+            } else {
+                colors.solid(palette_index, f2(alpha, eval(var_index_base, 0)))
+            }
+        } else {
+            Default::default()
+        }
+    };
     let point = |base: Option<u32>, index: u16, x: i16, y: i16| {
         PointF::new(
-            f32::from(x) + delta.eval(base, index),
-            f32::from(y) + delta.eval(base, index.saturating_add(1)),
+            f32::from(x) + eval(base, index),
+            f32::from(y) + eval(base, index.saturating_add(1)),
         )
     };
     let fill_stops =
@@ -842,11 +860,12 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
             let end = start.saturating_add(stops_len as usize);
             if let Some(slice) = tape_stops.get(start..end) {
                 stops_buf.extend(slice.iter().map(|s| ColorStop {
-                    offset: f2(s.offset, delta.eval(s.var_index_base, 0)),
-                    color: colors.solid(
-                        s.palette_index,
-                        f2(s.alpha, delta.eval(s.var_index_base, 1)),
-                    ),
+                    offset: f2(s.offset, eval(s.var_index_base, 0)),
+                    color: if !HAS_DELTAS && s.alpha.0 == 0x4000 {
+                        colors.solid_opaque(s.palette_index)
+                    } else {
+                        colors.solid(s.palette_index, f2(s.alpha, eval(s.var_index_base, 1)))
+                    },
                 }));
             }
             if spend {
@@ -869,24 +888,32 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
             | Op::PushScale { .. }
             | Op::PushRotate { .. }
             | Op::PushSkew { .. } => {
-                if let Some(t) = transform_of(op, |base, offset| delta.eval(base, offset)) {
+                if let Some(t) = transform_of(op, eval) {
                     sink.push_transform(t);
                 }
             }
             Op::PopTransform => sink.pop_transform(),
             Op::PushClipGlyph(glyph) => sink.push_clip_glyph(glyph),
-            Op::PushClipRect(b) => sink.push_clip_rectangle(clip_rect(&b, delta)),
+            Op::PushClipRect(b) => {
+                let rect = if HAS_DELTAS {
+                    clip_rect(&b, delta)
+                } else {
+                    Rect {
+                        x_min: i32_f32(i32::from(b.x_min)),
+                        y_min: i32_f32(i32::from(b.y_min)),
+                        x_max: i32_f32(i32::from(b.x_max)),
+                        y_max: i32_f32(i32::from(b.y_max)),
+                    }
+                };
+                sink.push_clip_rectangle(rect);
+            }
             Op::PopClip => sink.pop_clip(),
             Op::FillSolid {
                 palette_index,
                 alpha,
                 var_index_base,
             } => {
-                let s = if HAVE_COLORS {
-                    colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
-                } else {
-                    Default::default()
-                };
+                let s = solid_color(palette_index, alpha, var_index_base);
                 sink.fill(&Brush::Solid(s));
             }
             Op::FillGlyphSolid {
@@ -897,11 +924,7 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
             } => {
                 if edge_count > 0 {
                     edge_count = edge_count.saturating_sub(1);
-                    let s = if HAVE_COLORS {
-                        colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
-                    } else {
-                        Default::default()
-                    };
+                    let s = solid_color(palette_index, alpha, var_index_base);
                     sink.fill_glyph(glyph, &s);
                 } else {
                     sink.push_clip_glyph(glyph);
@@ -955,9 +978,9 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
                 sink.fill(&Brush::Radial {
                     line: ColorLine { stops, extend },
                     c0: point(var_index_base, 0, c0.0, c0.1),
-                    r0: f32::from(r0) + delta.eval(var_index_base, 2),
+                    r0: f32::from(r0) + eval(var_index_base, 2),
                     c1: point(var_index_base, 3, c1.0, c1.1),
-                    r1: f32::from(r1) + delta.eval(var_index_base, 5),
+                    r1: f32::from(r1) + eval(var_index_base, 5),
                 });
             }
             Op::FillSweep {
@@ -982,8 +1005,8 @@ fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
                 sink.fill(&Brush::Sweep {
                     line: ColorLine { stops, extend },
                     center: point(var_index_base, 0, center.0, center.1),
-                    start: (f2(start_angle, delta.eval(var_index_base, 2)) + 1.0) * PI,
-                    end: (f2(end_angle, delta.eval(var_index_base, 3)) + 1.0) * PI,
+                    start: (f2(start_angle, eval(var_index_base, 2)) + 1.0) * PI,
+                    end: (f2(end_angle, eval(var_index_base, 3)) + 1.0) * PI,
                 });
             }
             Op::PushGroup(mode) => sink.push_group(mode),
@@ -1533,9 +1556,23 @@ pub(crate) fn paint<'a>(
             .tape_stops
             .get(stops_start..stops_end)
             .unwrap_or_default();
-        match colors {
-            Some(c) => execute_tape::<true, _>(ops, stops, c, &delta, spend, &mut s.stops, sink),
-            None => execute_tape::<false, _>(
+        match (colors, delta.active) {
+            (Some(c), false) => {
+                execute_tape::<true, false, _>(ops, stops, c, &delta, spend, &mut s.stops, sink)
+            }
+            (Some(c), true) => {
+                execute_tape::<true, true, _>(ops, stops, c, &delta, spend, &mut s.stops, sink)
+            }
+            (None, false) => execute_tape::<false, false, _>(
+                ops,
+                stops,
+                &Colors::EMPTY,
+                &delta,
+                spend,
+                &mut s.stops,
+                sink,
+            ),
+            (None, true) => execute_tape::<false, true, _>(
                 ops,
                 stops,
                 &Colors::EMPTY,
@@ -2223,5 +2260,81 @@ mod tests {
                 assert_eq!(p_ref.cmds, p_hit.cmds, "hit varied={use_varied} g={g}");
             }
         }
+    }
+
+    #[test]
+    fn adr0439_i5_v1_tape_opaque_and_delta_parity() {
+        // Build a COLRv1 table with solid opaque, semi-transparent, and fill_glyph.
+        let solid_0 = vec![2, 0, 0, 0x40, 0x00];
+        let solid_1 = vec![2, 0, 1, 0x20, 0x00];
+        let glyph_opaque = {
+            let mut g = vec![10, 0, 0, 6, 0, 1];
+            g.extend_from_slice(&solid_0);
+            g
+        };
+        let glyph_semi = {
+            let mut g = vec![10, 0, 0, 6, 0, 2];
+            g.extend_from_slice(&solid_1);
+            g
+        };
+        let layers = vec![1, 2, 0, 0, 0, 0];
+        let colr_bytes = build_colr_v1(
+            &[glyph_opaque, glyph_semi, layers],
+            &[(1, 2)],
+            &[0, 1],
+            &[],
+            None,
+        );
+        let mut tables = base_tables(4);
+        tables.push((b"COLR", colr_bytes));
+        tables.push((b"CPAL", build_cpal()));
+        let bytes = sfnt(&tables);
+        let font = Font::new(&bytes, 0).unwrap();
+        let colr = Colr::new(font.table(colr::TAG).unwrap()).unwrap();
+        let options = crate::PaintOptions::default();
+        let colors = Colors::new(&font, &options);
+        let mut scratch = V1Stacks::default();
+        let inst = font.default_instance();
+
+        let mut p_ref = LogPainter {
+            cmds: Vec::new(),
+            override_glyph: None,
+        };
+        let mut p_miss = LogPainter {
+            cmds: Vec::new(),
+            override_glyph: None,
+        };
+        let mut p_hit = LogPainter {
+            cmds: Vec::new(),
+            override_glyph: None,
+        };
+        assert!(reference_paint(
+            inst,
+            &colr,
+            1,
+            &colors,
+            true,
+            &mut direct(&mut p_ref)
+        ));
+        assert!(paint(
+            inst,
+            &colr,
+            1,
+            Some(&colors),
+            &mut scratch,
+            true,
+            &mut direct(&mut p_miss)
+        ));
+        assert!(paint(
+            inst,
+            &colr,
+            1,
+            Some(&colors),
+            &mut scratch,
+            true,
+            &mut direct(&mut p_hit)
+        ));
+        assert_eq!(p_ref.cmds, p_miss.cmds);
+        assert_eq!(p_ref.cmds, p_hit.cmds);
     }
 }

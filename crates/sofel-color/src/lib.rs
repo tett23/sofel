@@ -92,12 +92,14 @@ pub(crate) struct ColrFitsEntry {
 pub(crate) struct ColrFitsCache {
     entries: [Option<ColrFitsEntry>; COLR_FITS_SLOTS],
     clock: u32,
+    last: usize,
 }
 
 impl ColrFitsCache {
     fn clear(&mut self) {
         self.entries = [None; COLR_FITS_SLOTS];
         self.clock = 0;
+        self.last = 0;
     }
 
     fn next_stamp(&mut self) -> u32 {
@@ -121,6 +123,12 @@ impl ColrFitsCache {
     fn get_or_insert(&mut self, colr: &sofel_outline::font::read::colr::Colr<'_>) -> bool {
         let ptr = colr.data().as_ptr().addr();
         let len = colr.data().len();
+        if let Some(Some(entry)) = self.entries.get(self.last)
+            && entry.ptr == ptr
+            && entry.len == len
+        {
+            return entry.fits;
+        }
         if let Some(idx) = self
             .entries
             .iter()
@@ -129,6 +137,7 @@ impl ColrFitsCache {
             let stamp = self.next_stamp();
             if let Some(Some(entry)) = self.entries.get_mut(idx) {
                 entry.stamp = stamp;
+                self.last = idx;
                 return entry.fits;
             }
         }
@@ -156,6 +165,7 @@ impl ColrFitsCache {
                 fits,
                 stamp,
             });
+            self.last = target;
         }
         fits
     }
