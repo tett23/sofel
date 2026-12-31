@@ -1432,3 +1432,197 @@ fn adr0405_i1_batched_glyf_and_gvar_match_reference() {
         Err(OutlineError::InvalidOutline)
     );
 }
+
+fn build_var_glyf_test_font(with_hvar_vvar: bool, with_glyf_loca: bool) -> Vec<u8> {
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let g1 = simple_glyph(
+        &[&[
+            Pt::On(50, 0),
+            Pt::On(50, 700),
+            Pt::On(450, 700),
+            Pt::On(450, 0),
+        ]],
+        false,
+        &[],
+    );
+    let g2 = composite_glyph(
+        &[Comp {
+            glyph: 1,
+            args: Args::Xy(20, 10),
+            xf: Xf::None,
+            flags: USE_MY_METRICS,
+        }],
+        [0, 0, 500, 700],
+        false,
+    );
+    // gvar for 4 glyphs (0 empty, 1 simple, 2 composite, 3 empty).
+    let mut gv = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 30, 0, 4, 0, 0, // shared tuples at 30, 4 glyphs, short offsets
+        0, 0, 0, 32, // data at 32
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 5 offsets
+        0x40, 0x00, // shared tuple 0
+    ];
+    let g1_start = gv.len();
+    gv.extend_from_slice(&[
+        0, 1, 0, 8, // 1 tuple, data at 8
+        0, 13, 0x20, 0, // size 13, private points, shared peak 0
+        3, 2, 0, 2, 2, // 3 points: 0, 2, 4
+        2, 10, 40, 20, // x deltas
+        2, 0, 30, 0, // y deltas
+        0, // pad to even
+    ]);
+    let g2_start = gv.len();
+    gv.extend_from_slice(&[
+        0, 1, 0, 8, // 1 tuple, data at 8
+        0, 12, 0, 0, // size 12, shared peak 0, all points (1 comp + 4 phantoms = 5)
+        4, 15, 25, 0, 0, 0, // x deltas (6 bytes)
+        4, 5, 0, 0, 0, 0, // y deltas (6 bytes)
+    ]);
+    let end = gv.len();
+    gv[22..24].copy_from_slice(
+        &u16::try_from((g1_start - g1_start) / 2)
+            .unwrap()
+            .to_be_bytes(),
+    );
+    gv[24..26].copy_from_slice(
+        &u16::try_from((g2_start - g1_start) / 2)
+            .unwrap()
+            .to_be_bytes(),
+    );
+    gv[26..28].copy_from_slice(&u16::try_from((end - g1_start) / 2).unwrap().to_be_bytes());
+    gv[28..30].copy_from_slice(&u16::try_from((end - g1_start) / 2).unwrap().to_be_bytes());
+
+    let mut extra = vec![(b"fvar", fvar), (b"gvar", gv)];
+    if with_hvar_vvar {
+        let store = item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![50]]);
+        let hvar = Buf::new()
+            .u32(0x0001_0000)
+            .u32(20)
+            .u32(0)
+            .u32(0)
+            .u32(0)
+            .bytes(&store)
+            .done();
+        let vvar = hvar.clone();
+        extra.push((b"HVAR", hvar));
+        extra.push((b"VVAR", vvar));
+    }
+    if with_glyf_loca {
+        glyph_font_with(&[vec![], g1, g2, vec![]], false, false, extra)
+    } else {
+        let mut tables = sample_tables();
+        tables.extend(extra);
+        tables.sort_by_key(|(t, _)| **t);
+        sfnt(&tables)
+    }
+}
+
+#[test]
+fn adr0433_i1_load_base_reuses_tables_and_matches_hvar_vvar() {
+    for with_hvar_vvar in [false, true] {
+        let bytes = build_var_glyf_test_font(with_hvar_vvar, true);
+        let font = Font::new(&bytes, 0).unwrap();
+        let loc = sofel_font::var::Location::from_normalized_16_16(
+            &font,
+            &[sofel_font::read::Fixed(0x8000)],
+        );
+        let outlines = sofel_outline::Outlines::new(font.instance(&loc));
+        for scale in [Scale::Unscaled, Scale::pixels(&font, 24, 24)] {
+            for gid in 0..4 {
+                let g = GlyphId(gid);
+                let mut s_outlines = Scratch::default();
+                let mut s_single = Scratch::default();
+                let info_outlines = outlines.load(g, scale, &mut s_outlines).unwrap();
+                let info_single =
+                    sofel_outline::load(font.instance(&loc), g, scale, &mut s_single).unwrap();
+                assert_eq!(info_outlines, info_single);
+                assert_eq!(s_outlines.points(), s_single.points());
+                assert_eq!(s_outlines.point_tags(), s_single.point_tags());
+                assert_eq!(s_outlines.contour_ends(), s_single.contour_ends());
+
+                let mut cmd_load = Vec::new();
+                s_outlines
+                    .decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))
+                    .unwrap();
+                let mut cmd_draw = Vec::new();
+                let info_draw = outlines
+                    .draw(
+                        g,
+                        scale,
+                        &mut Scratch::default(),
+                        &mut FnPen(|c| cmd_draw.push(c)),
+                    )
+                    .unwrap();
+                assert_eq!(info_outlines, info_draw);
+                assert_eq!(cmd_load, cmd_draw);
+            }
+        }
+    }
+
+    let missing_glyf = build_var_glyf_test_font(false, false);
+    let font = Font::new(&missing_glyf, 0).unwrap();
+    let outlines = sofel_outline::Outlines::new(font.default_instance());
+    assert_eq!(
+        outlines.load(GlyphId(0), Scale::Unscaled, &mut Scratch::default()),
+        Err(OutlineError::NoGlyphData)
+    );
+}
+
+#[test]
+fn adr0433_i3_non_native_vary_phantoms_matches_draw_and_native_hinting() {
+    for with_hvar_vvar in [false, true] {
+        let bytes = build_var_glyf_test_font(with_hvar_vvar, true);
+        let font = Font::new(&bytes, 0).unwrap();
+        let loc = sofel_font::var::Location::from_normalized_16_16(
+            &font,
+            &[sofel_font::read::Fixed(0x8000)],
+        );
+        let outlines = sofel_outline::Outlines::new(font.instance(&loc));
+        let scale = Scale::pixels(&font, 48, 48);
+        for gid in [1, 2, 3] {
+            let g = GlyphId(gid);
+            let mut s_draw = Scratch::default();
+            let mut cmd_draw = Vec::new();
+            let info_draw = outlines
+                .draw(g, scale, &mut s_draw, &mut FnPen(|c| cmd_draw.push(c)))
+                .unwrap();
+            let mut s_load = Scratch::default();
+            let info_load = outlines.load(g, scale, &mut s_load).unwrap();
+            let mut cmd_load = Vec::new();
+            s_load
+                .decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))
+                .unwrap();
+            assert_eq!(info_draw, info_load);
+            assert_eq!(cmd_draw, cmd_load);
+        }
+
+        // Native hinting (`native_metrics == true`) still computes all 4 phantoms & advance.
+        let mut s_native = Scratch::default();
+        let (info_native, advance) = outlines
+            .load_truetype_v40(
+                GlyphId(1),
+                24,
+                sofel_outline::HintTarget::Normal,
+                &mut s_native,
+            )
+            .unwrap();
+        assert!(!s_native.points().is_empty());
+        assert!(advance > 0);
+        assert!(info_native.cbox.x_max > info_native.cbox.x_min);
+    }
+}

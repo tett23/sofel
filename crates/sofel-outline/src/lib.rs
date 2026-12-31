@@ -346,14 +346,6 @@ impl Context<'_, '_, '_> {
         scratch: &mut FtScratch,
     ) -> Result<(), gvar::GvarError> {
         let count = points.len().saturating_add(4);
-        let original = |index: usize| {
-            let point = points
-                .get(index)
-                .or_else(|| phantoms.get(index.wrapping_sub(points.len())))
-                .copied()
-                .unwrap_or_default();
-            [point.x.wrapping_shl(16), point.y.wrapping_shl(16)]
-        };
         let varied = if let Some(coords) = self.raw_coords {
             let tag = if self.font.table(Tag::new(b"GVAR")).is_some() {
                 Tag::new(b"GVAR")
@@ -366,13 +358,22 @@ impl Context<'_, '_, '_> {
                 Some(bytes) => {
                     let table = sofel_font::read::gvar::Gvar::new(bytes, tag)
                         .map_err(|_| gvar::GvarError::InvalidLocation)?;
-                    gvar::ft_deltas_at(&table, glyph, &coords, &[], count, ends, original, scratch)?
+                    gvar::ft_deltas_at_points(
+                        &table,
+                        glyph,
+                        &coords,
+                        &[],
+                        points,
+                        phantoms,
+                        ends,
+                        scratch,
+                    )?
                 }
             }
         } else {
             self.font
                 .instance(self.location)
-                .ft_gvar_deltas(glyph, count, ends, original, scratch)?
+                .ft_gvar_deltas_points(glyph, points, phantoms, ends, scratch)?
         };
         if !varied {
             scratch.no_deltas(count);
@@ -382,7 +383,19 @@ impl Context<'_, '_, '_> {
 
     /// Moves the phantom points by their `deltas`, those that HVAR and VVAR
     /// leave to gvar, and scales them. Returns phantom point 1's x.
+    #[inline]
     fn vary_phantoms(&self, phantoms: &mut [Point; 4], deltas: &[[i32; 2]]) -> i32 {
+        if !self.native_metrics {
+            let Some(&delta) = deltas.first() else {
+                return phantoms[0].x;
+            };
+            phantoms[0] = if self.has_hvar {
+                self.scale_point(phantoms[0].x, phantoms[0].y)
+            } else {
+                self.vary_point(phantoms[0], delta)
+            };
+            return phantoms[0].x;
+        }
         for (index, (phantom, delta)) in phantoms.iter_mut().zip(deltas).enumerate() {
             *phantom = if (index < 2 && self.has_hvar) || (index >= 2 && self.has_vvar) {
                 self.scale_point(phantom.x, phantom.y)
@@ -1397,10 +1410,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         scale: Scale,
         scratch: &mut Scratch,
     ) -> Result<OutlineInfo, OutlineError> {
-        if let Some(varc) = self
-            .font
-            .table(Tag::new(b"VARC"))
-            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+        if self.has_varc
+            && let Some(varc) = self
+                .font
+                .table(Tag::new(b"VARC"))
+                .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
             && varc.coverage().get(glyph).is_some()
         {
             return varc_draw::load(self, &varc, glyph, scale, scratch);
@@ -1421,11 +1435,12 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         glyph: GlyphId,
         scratch: &mut Scratch,
     ) -> Result<FtGlyphMetrics, OutlineError> {
-        let varc = self
-            .font
-            .table(Tag::new(b"VARC"))
-            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
-            .is_some_and(|varc| varc.coverage().get(glyph).is_some());
+        let varc = self.has_varc
+            && self
+                .font
+                .table(Tag::new(b"VARC"))
+                .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+                .is_some_and(|varc| varc.coverage().get(glyph).is_some());
         let info = match self.load(glyph, Scale::Unscaled, scratch) {
             // FreeType's TrueType driver reads every glyph of a font
             // without glyf and loca as empty (`tt_face_get_location`).
@@ -1460,7 +1475,16 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         scratch: &mut Scratch,
     ) -> Result<OutlineInfo, OutlineError> {
         match &self.format {
-            Format::Glyf => load_glyf(self.prepared_instance(), glyph, scale, scratch, None),
+            Format::Glyf => load_glyf_with_tables(
+                self.prepared_instance(),
+                self.glyf?,
+                Some((self.has_hvar, self.has_vvar)),
+                glyph,
+                scale,
+                scratch,
+                None,
+                None,
+            ),
             Format::Cff(c) => load_cff_at_accel(
                 &self.font,
                 self.prepared_location(),
@@ -1685,14 +1709,30 @@ fn load_glyf_with_coords(
     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     raw_coords: Option<&[i32]>,
 ) -> Result<OutlineInfo, OutlineError> {
-    let ctx = glyf_context(
+    load_glyf_with_tables(
         instance,
         glyf_tables(instance.font())?,
-        hint,
-        scale,
-        raw_coords,
         None,
-    );
+        glyph,
+        scale,
+        scratch,
+        hint,
+        raw_coords,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_glyf_with_tables(
+    instance: Instance<'_, '_, '_, '_>,
+    tables: GlyfTables<'_>,
+    cached_var: Option<(bool, bool)>,
+    glyph: GlyphId,
+    scale: Scale,
+    scratch: &mut Scratch,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
+    raw_coords: Option<&[i32]>,
+) -> Result<OutlineInfo, OutlineError> {
+    let ctx = glyf_context(instance, tables, hint, scale, raw_coords, cached_var);
     scratch.points.clear();
     scratch.tags.clear();
     scratch.ends.clear();
@@ -1931,6 +1971,18 @@ fn vary_empty_phantoms(
     }
     ctx.gvar_deltas(glyph, &[], &s.phantoms, core::iter::empty, &mut s.gvar)
         .map_err(|_| OutlineError::InvalidOutline)?;
+    if !ctx.native_metrics {
+        if !ctx.has_hvar
+            && let Some(&delta) = s.gvar.deltas().first()
+        {
+            s.phantoms[0] = moved(s.phantoms[0], delta);
+        }
+        if let Scale::Scaled { x, .. } = ctx.scale {
+            s.phantoms[0].x = mul_fix(s.phantoms[0].x, x.0);
+        }
+        *pp1_x = s.phantoms[0].x;
+        return Ok(());
+    }
     for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(s.gvar.deltas()).enumerate() {
         if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
             continue;
@@ -2129,13 +2181,22 @@ fn load_composite(
                 component.arg2 = i32::from(y);
             }
         }
-        for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(phantom_deltas).enumerate() {
-            if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
-                continue;
+        if !ctx.native_metrics {
+            if !ctx.has_hvar
+                && let Some(&delta) = phantom_deltas.first()
+            {
+                s.phantoms[0] = moved(s.phantoms[0], delta);
             }
-            *phantom = moved(*phantom, *delta);
+            *pp1_x = s.phantoms[0].x;
+        } else {
+            for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(phantom_deltas).enumerate() {
+                if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
+                    continue;
+                }
+                *phantom = moved(*phantom, *delta);
+            }
+            *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
         }
-        *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
     }
     s.stack.push(glyph);
     let start_point = s.points.len();

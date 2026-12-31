@@ -209,6 +209,204 @@ impl<'a> Gvar<'a> {
             .map(Some)
             .ok_or(ReadError::InvalidValue)
     }
+
+    /// Begins a single-pass scan of `glyph`'s tuple variations without
+    /// allocating or staging intermediate headers.
+    ///
+    /// Returns `Ok(None)` when `glyph` has no variation data (out of range or
+    /// empty slice), or `Err` on malformed headers or shared point numbers.
+    #[inline]
+    pub fn scan_tuples(&self, glyph: u32) -> Result<Option<TupleScanner<'a>>, ReadError> {
+        if glyph >= self.glyphs {
+            return Ok(None);
+        }
+        let (first, last) = self
+            .glyph_offset_pair(glyph)
+            .ok_or(ReadError::OutOfBounds)?;
+        if first == last {
+            return Ok(None);
+        }
+        if first > last {
+            return Err(ReadError::InvalidValue);
+        }
+        let at = self
+            .data_at
+            .checked_add(first)
+            .ok_or(ReadError::OutOfBounds)?;
+        let bytes =
+            be::slice_at(self.data, at, last.wrapping_sub(first)).ok_or(ReadError::OutOfBounds)?;
+        let large = self.tag == GVAR_TAG;
+        let count_flags = be::u16_at(bytes, 0).ok_or(ReadError::InvalidValue)?;
+        let header_at = if large { 5usize } else { 4 };
+        let data_at = if large {
+            to_usize(be::u24_at(bytes, 2).ok_or(ReadError::InvalidValue)?)
+        } else {
+            usize::from(be::u16_at(bytes, 2).ok_or(ReadError::InvalidValue)?)
+        };
+        be::tail_at(bytes, data_at).ok_or(ReadError::InvalidValue)?;
+        let tuple_len = usize::from(self.axes)
+            .checked_mul(2)
+            .ok_or(ReadError::InvalidValue)?;
+        let mut data = data_at;
+        let shared_points = if count_flags & 0x8000 != 0 {
+            let (points, used) =
+                PackedPoints::parse(be::tail_at(bytes, data).ok_or(ReadError::InvalidValue)?)
+                    .ok_or(ReadError::InvalidValue)?;
+            data = data.checked_add(used).ok_or(ReadError::InvalidValue)?;
+            Some(points)
+        } else {
+            None
+        };
+        let headers = bytes
+            .get(header_at..data_at)
+            .ok_or(ReadError::InvalidValue)?;
+        Ok(Some(TupleScanner {
+            bytes,
+            headers,
+            shared_points,
+            tuple_len,
+            data,
+            remaining: usize::from(count_flags & 0x0fff),
+        }))
+    }
+
+    /// Streams active tuple variations of `glyph` in one pass, skipping tuples
+    /// whose region scalar satisfies `is_zero` without staging intermediate
+    /// headers or re-slicing tuple data.
+    ///
+    /// Returns `Ok(false)` when `glyph` has no variation data (out of range or
+    /// empty slice), `Ok(true)` after validating all headers and data bounds
+    /// and calling `visit` for every tuple with a non-zero scalar, or `Err` on
+    /// malformed data (`bad_data()`) or a visitor error.
+    #[inline]
+    pub fn try_for_each_tuple<S: Copy, E>(
+        &self,
+        glyph: u32,
+        shared: &[S],
+        is_zero: impl Fn(S) -> bool,
+        mut eval: impl FnMut(&Tuple<'a>, Option<(&Tuple<'a>, &Tuple<'a>)>) -> S,
+        mut visit: impl FnMut(Option<PackedPoints<'a>>, &'a [u8], bool, S) -> Result<(), E>,
+        bad_data: impl Fn() -> E,
+    ) -> Result<bool, E> {
+        let Some(mut scanner) = self.scan_tuples(glyph).map_err(|_| bad_data())? else {
+            return Ok(false);
+        };
+        let shared_points = scanner.shared_points();
+        while let Some((tuple_bytes, private, scalar)) = scanner
+            .next_active(self, shared, &is_zero, &mut eval)
+            .map_err(|_| bad_data())?
+        {
+            visit(shared_points, tuple_bytes, private, scalar)?;
+        }
+        Ok(true)
+    }
+}
+
+/// One active tuple returned by [`TupleScanner::next_active`]: serialized data,
+/// whether it carries private point numbers, and its region scalar.
+pub type ActiveTuple<'a, S> = (&'a [u8], bool, S);
+
+/// Single-pass scanner over a glyph's tuple variation headers and data.
+#[derive(Clone, Copy, Debug)]
+pub struct TupleScanner<'a> {
+    bytes: &'a [u8],
+    headers: &'a [u8],
+    shared_points: Option<PackedPoints<'a>>,
+    tuple_len: usize,
+    data: usize,
+    remaining: usize,
+}
+
+impl<'a> TupleScanner<'a> {
+    /// Shared point numbers of this glyph, if any.
+    #[inline]
+    pub fn shared_points(&self) -> Option<PackedPoints<'a>> {
+        self.shared_points
+    }
+
+    /// Advances to the next tuple whose region scalar does not satisfy
+    /// `is_zero`, validating headers and data bounds in a single pass.
+    #[inline]
+    pub fn next_active<S: Copy>(
+        &mut self,
+        table: &Gvar<'a>,
+        shared: &[S],
+        is_zero: impl Fn(S) -> bool,
+        mut eval: impl FnMut(&Tuple<'a>, Option<(&Tuple<'a>, &Tuple<'a>)>) -> S,
+    ) -> Result<Option<ActiveTuple<'a, S>>, ReadError> {
+        while self.remaining != 0 {
+            self.remaining = self.remaining.wrapping_sub(1);
+            let &[s0, s1, i0, i1, ref rest @ ..] = self.headers else {
+                self.remaining = 0;
+                return Err(ReadError::InvalidValue);
+            };
+            let size = u16::from_be_bytes([s0, s1]);
+            let index = u16::from_be_bytes([i0, i1]);
+            let data = self.data;
+            let next_data = data
+                .checked_add(usize::from(size))
+                .ok_or(ReadError::InvalidValue)?;
+            if next_data > self.bytes.len() {
+                self.remaining = 0;
+                return Err(ReadError::InvalidValue);
+            }
+            self.data = next_data;
+            let scalar = if index & 0xc000 == 0 {
+                self.headers = rest;
+                let shared_index = index & 0x0fff;
+                if let Some(&s) = shared.get(usize::from(shared_index)) {
+                    s
+                } else {
+                    let peak = table
+                        .shared_tuple(shared_index)
+                        .ok_or(ReadError::InvalidValue)?;
+                    eval(&peak, None)
+                }
+            } else {
+                let embedded = index & 0x8000 != 0;
+                let has_inter = index & 0x4000 != 0;
+                let extra =
+                    usize::from(embedded).wrapping_add(usize::from(has_inter).wrapping_mul(2));
+                let coord_len = extra
+                    .checked_mul(self.tuple_len)
+                    .ok_or(ReadError::InvalidValue)?;
+                let (coord_bytes, after) = rest
+                    .split_at_checked(coord_len)
+                    .ok_or(ReadError::InvalidValue)?;
+                self.headers = after;
+                let (peak_tuple, inter_bytes) = if embedded {
+                    let (peak_bytes, rem) = coord_bytes
+                        .split_at_checked(self.tuple_len)
+                        .ok_or(ReadError::InvalidValue)?;
+                    (Tuple { bytes: peak_bytes }, rem)
+                } else {
+                    (
+                        table
+                            .shared_tuple(index & 0x0fff)
+                            .ok_or(ReadError::InvalidValue)?,
+                        coord_bytes,
+                    )
+                };
+                let intermediate = if has_inter {
+                    let (start_bytes, end_bytes) = inter_bytes
+                        .split_at_checked(self.tuple_len)
+                        .ok_or(ReadError::InvalidValue)?;
+                    Some((Tuple { bytes: start_bytes }, Tuple { bytes: end_bytes }))
+                } else {
+                    None
+                };
+                eval(&peak_tuple, intermediate.as_ref().map(|(s, e)| (s, e)))
+            };
+            if !is_zero(scalar) {
+                let tuple_bytes = self
+                    .bytes
+                    .get(data..next_data)
+                    .ok_or(ReadError::InvalidValue)?;
+                return Ok(Some((tuple_bytes, index & 0x2000 != 0, scalar)));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Where a tuple variation is in its glyph's data.

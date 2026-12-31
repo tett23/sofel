@@ -2808,3 +2808,229 @@ fn adr0421_i5_shared_points_shrink_across_reused_scratch() {
     );
     assert_eq!(hb_pts5_reused, hb_pts5_fresh);
 }
+
+#[test]
+fn adr0433_i2_ft_gvar_deltas_points_matches_closure_and_iup_wrap() {
+    use sofel_font::read::gvar::Gvar;
+    use sofel_font::var::gvar::{FtScratch, ft_deltas_at, ft_deltas_at_points};
+
+    let fvar = fvar_one_axis();
+    // 6 contour points (0..=5) + 4 phantoms (6..=9) = 10 total.
+    // Private point list [1, 4]: IUP interpolates gap [5, 0] (wrapping around end)
+    // and gap [2, 3], with coordinates near 32768 where `<< 16` wraps in i32.
+    let gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 24, 0, 1, 0, 0, // shared tuple at 24, 1 glyph
+        0, 0, 0, 26, // data at 26
+        0, 0, 0, 9, // glyph 0: 18 bytes
+        0x40, 0x00, // shared tuple 0: 1.0
+        0, 1, 0, 8, // 1 tuple, data at 8
+        0, 10, 0x20, 0, // size 10, private points, shared peak 0
+        2, 1, 1, 3, // private points: 1, 4
+        1, 20, 80, // x deltas: +20, +80
+        1, 0xf6, 0x32, // y deltas: -10, +50
+    ];
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+
+    let pts = [
+        sofel_geom::Point { x: 32767, y: 10 },
+        sofel_geom::Point { x: 32760, y: 20 },
+        sofel_geom::Point { x: 32768, y: 60 },
+        sofel_geom::Point { x: 32775, y: 80 },
+        sofel_geom::Point { x: 32780, y: 100 },
+        sofel_geom::Point { x: 32770, y: 50 },
+    ];
+    let phantoms = [
+        sofel_geom::Point { x: -12, y: 0 },
+        sofel_geom::Point { x: 600, y: 0 },
+        sofel_geom::Point { x: 0, y: 800 },
+        sofel_geom::Point { x: 0, y: -200 },
+    ];
+    let closure_orig = |i: usize| {
+        let p = pts
+            .get(i)
+            .or_else(|| phantoms.get(i.wrapping_sub(pts.len())))
+            .copied()
+            .unwrap_or_default();
+        [p.x.wrapping_shl(16), p.y.wrapping_shl(16)]
+    };
+
+    let loc = Location::from_normalized_16_16(&font, &[Fixed(0x8000)]);
+    let mut prep = loc.clone();
+    prep.prepare(&font);
+    let mut closure_scratch = FtScratch::default();
+    let mut points_scratch = FtScratch::default();
+    for location in [&loc, &prep] {
+        assert_eq!(
+            font.instance(location).ft_gvar_deltas(
+                0,
+                10,
+                || core::iter::once(5),
+                closure_orig,
+                &mut closure_scratch,
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            font.instance(location).ft_gvar_deltas_points(
+                0,
+                &pts,
+                &phantoms,
+                || core::iter::once(5),
+                &mut points_scratch,
+            ),
+            Ok(true)
+        );
+        assert_eq!(points_scratch.deltas(), closure_scratch.deltas());
+    }
+
+    let gvar_table = Gvar::new(font.table(Tag::new(b"gvar")).unwrap(), Tag::new(b"gvar")).unwrap();
+    assert_eq!(
+        ft_deltas_at(
+            &gvar_table,
+            0,
+            &[0x8000],
+            &[],
+            10,
+            || core::iter::once(5),
+            closure_orig,
+            &mut closure_scratch,
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        ft_deltas_at_points(
+            &gvar_table,
+            0,
+            &[0x8000],
+            &[],
+            &pts,
+            &phantoms,
+            || core::iter::once(5),
+            &mut points_scratch,
+        ),
+        Ok(true)
+    );
+    assert_eq!(points_scratch.deltas(), closure_scratch.deltas());
+}
+
+#[test]
+fn adr0433_i4_single_pass_ft_gvar_deltas_parity_and_errors() {
+    use sofel_font::read::gvar::Gvar;
+    use sofel_font::var::gvar::{FtScratch, GvarError, ft_deltas_at_points};
+
+    let fvar = fvar_one_axis();
+    // 2 glyphs: glyph 0 has 3 tuples (shared zero, shared+inter non-zero, embedded+inter zero),
+    // glyph 1 is empty.
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 26, 0, 2, 0, 0, // shared tuple at 26, 2 glyphs
+        0, 0, 0, 28, // data at 28
+        0, 0, 0, 0, 0, 0, // glyph offsets
+        0x40, 0x00, // shared tuple 0: 1.0
+    ];
+    let start = gvar.len();
+    // 3 tuples: 4 + 4 + 8 + 10 = 26 -> data_at = 26
+    gvar.extend_from_slice(&[
+        0, 3, 0, 26, // 3 tuples, no shared points, data at 26
+        0, 4, 0, 0, // tuple 0: shared 0 (zero at 0x4000? no, skipped when shared=[0])
+        0, 4, 0x40, 0, 0x10, 0x00, 0x40, 0x00, // tuple 1: shared 0 + intermediate [0.25, 1.0]
+        0, 4, 0xc0, 0, 0x40, 0x00, 0x30, 0x00, 0x40,
+        0x00, // tuple 2: embedded+inter [0.75, 1.0]
+        3, 1, 2, 3, 4, 0x83, // tuple 0 data (4 bytes, actually 6! unused if skipped)
+    ]);
+    // Fix tuple sizes to 6 bytes each and valid packed deltas.
+    gvar.truncate(start);
+    gvar.extend_from_slice(&[
+        0, 3, 0, 26, // 3 tuples, data at 26
+        0, 6, 0, 0, // tuple 0: shared 0
+        0, 6, 0x40, 0, 0x10, 0x00, 0x40, 0x00, // tuple 1: shared 0 + inter [0.25, 1.0]
+        0, 6, 0xc0, 0, 0x40, 0x00, 0x30, 0x00, 0x40,
+        0x00, // tuple 2: embedded+inter [0.75, 1.0]
+        3, 5, 5, 5, 5, 0x83, // tuple 0 deltas
+        3, 10, 20, 30, 40, 0x83, // tuple 1 deltas
+        3, 1, 1, 1, 1, 0x83, // tuple 2 deltas
+    ]);
+    let glen = gvar.len().saturating_sub(start);
+    let half = u16::try_from(glen / 2).unwrap().to_be_bytes();
+    gvar.get_mut(22..24).unwrap().copy_from_slice(&half);
+    gvar.get_mut(24..26).unwrap().copy_from_slice(&half);
+
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let table = Gvar::new(font.table(Tag::new(b"gvar")).unwrap(), Tag::new(b"gvar")).unwrap();
+
+    let phantoms = [sofel_geom::Point::default(); 4];
+    let mut scratch = FtScratch::default();
+
+    // Empty glyph (glyph 1) returns Ok(false) even when count < 4.
+    assert_eq!(
+        ft_deltas_at_points(
+            &table,
+            1,
+            &[0x8000],
+            &[],
+            &[],
+            &phantoms,
+            core::iter::empty,
+            &mut scratch
+        ),
+        Ok(false)
+    );
+    // At coord 0.5 (0x8000), with shared=[0]: tuple 0 skipped, tuple 1 active ((0.5-0.25)/(1.0-0.25)=1/3), tuple 2 skipped.
+    assert_eq!(
+        ft_deltas_at_points(
+            &table,
+            0,
+            &[0x8000],
+            &[0],
+            &[],
+            &phantoms,
+            core::iter::empty,
+            &mut scratch
+        ),
+        Ok(true)
+    );
+    assert_ne!(scratch.deltas(), &[[0; 2]; 4]);
+
+    // At coord 0.0: every tuple has scalar 0 -> Ok(true) with zero deltas.
+    assert_eq!(
+        ft_deltas_at_points(
+            &table,
+            0,
+            &[0],
+            &[0],
+            &[],
+            &phantoms,
+            core::iter::empty,
+            &mut scratch
+        ),
+        Ok(true)
+    );
+    assert_eq!(scratch.deltas(), &[[0; 2]; 4]);
+
+    // Non-empty glyph with count < 4 fails with InvalidData.
+    let mut small_scratch = FtScratch::default();
+    assert_eq!(
+        sofel_font::var::gvar::ft_deltas_at(
+            &table,
+            0,
+            &[0],
+            &[0],
+            3,
+            core::iter::empty,
+            |_| [0; 2],
+            &mut small_scratch
+        ),
+        Err(GvarError::InvalidData)
+    );
+}
