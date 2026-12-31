@@ -1417,8 +1417,15 @@ impl Rasterizer {
             return Err(RasterError::TooLarge);
         }
         let (w, h) = (pixel_box.width as usize, pixel_box.rows as usize);
-        self.pixels.clear();
-        self.pixels.resize(w.saturating_mul(h), 0);
+        let n_pixels = w.saturating_mul(h);
+        if self.pixels.len() < n_pixels {
+            self.pixels.resize(n_pixels, 0);
+        } else {
+            self.pixels.truncate(n_pixels);
+        }
+        if self.reference {
+            self.pixels.fill(0);
+        }
         if w == 0 || h == 0 {
             return Ok(DirectPen {
                 raster: Some(self),
@@ -1575,8 +1582,15 @@ impl Rasterizer {
         options: RenderOptions,
     ) -> Result<Bitmap<'_>, RasterError> {
         let (w, h) = (b.width as usize, b.rows as usize);
-        self.pixels.clear();
-        self.pixels.resize(w.saturating_mul(h), 0);
+        let n_pixels = w.saturating_mul(h);
+        if self.pixels.len() < n_pixels {
+            self.pixels.resize(n_pixels, 0);
+        } else {
+            self.pixels.truncate(n_pixels);
+        }
+        if self.reference {
+            self.pixels.fill(0);
+        }
         if w > 0 && h > 0 {
             let grid = if options.overlap {
                 if u64::from(b.width).wrapping_mul(4) > 0x7FFF {
@@ -2059,6 +2073,13 @@ impl Rasterizer {
                     break;
                 };
                 if group.iter().all(|&(lo, hi)| lo > hi) {
+                    let top_row = h
+                        .saturating_sub(1)
+                        .saturating_sub(y0.saturating_add(r0) >> 2);
+                    let start = top_row.saturating_mul(w);
+                    if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
+                        dst.fill(0);
+                    }
                     r0 = r0.saturating_add(4);
                     continue;
                 }
@@ -2120,14 +2141,11 @@ impl Rasterizer {
                         }
 
                         if max_hi == 0 {
-                            if col0_sum != 0 {
-                                dst.fill(col0_sum.min(255).to_le_bytes()[0]);
-                            }
+                            dst.fill(col0_sum.min(255).to_le_bytes()[0]);
                         } else {
                             let px_lo = min_sample_col.saturating_sub(1) >> 2;
                             let px_hi = max_hi.saturating_sub(1) >> 2;
-                            if col0_sum != 0
-                                && px_lo > 0
+                            if px_lo > 0
                                 && let Some(pre) = dst.get_mut(..px_lo)
                             {
                                 pre.fill(col0_sum.min(255).to_le_bytes()[0]);
@@ -2169,9 +2187,7 @@ impl Rasterizer {
                                         .saturating_mul(4)
                                 })
                                 .sum();
-                            if tail_sum != 0
-                                && let Some(tail) = dst.get_mut(px_hi.saturating_add(1)..)
-                            {
+                            if let Some(tail) = dst.get_mut(px_hi.saturating_add(1)..) {
                                 tail.fill(tail_sum.min(255).to_le_bytes()[0]);
                             }
                         }
@@ -2225,18 +2241,27 @@ impl Rasterizer {
                         });
                     }
                 }
+                let top_row = h
+                    .saturating_sub(1)
+                    .saturating_sub(y0.saturating_add(r0) >> 2);
+                let start = top_row.saturating_mul(w);
                 if any_written {
-                    let top_row = h
-                        .saturating_sub(1)
-                        .saturating_sub(y0.saturating_add(r0) >> 2);
-                    let start = top_row.saturating_mul(w);
                     if let (Some(dst), Some(src)) = (
-                        self.pixels
-                            .get_mut(start.saturating_add(min_px)..=start.saturating_add(max_px)),
+                        self.pixels.get_mut(start..start.saturating_add(w)),
                         self.row_sums.get_mut(min_px..=max_px),
                     ) {
-                        sofel_simd::clamp_u16_to_u8_zero(dst, src);
+                        if let Some(pre) = dst.get_mut(..min_px) {
+                            pre.fill(0);
+                        }
+                        if let Some(tail) = dst.get_mut(max_px.saturating_add(1)..) {
+                            tail.fill(0);
+                        }
+                        if let Some(mid) = dst.get_mut(min_px..=max_px) {
+                            sofel_simd::clamp_u16_to_u8_zero(mid, src);
+                        }
                     }
+                } else if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
+                    dst.fill(0);
                 }
                 r0 = r0.saturating_add(4);
             }
@@ -2245,6 +2270,13 @@ impl Rasterizer {
 
         for (r, &(lo, hi)) in self.extent.iter().enumerate() {
             if lo > hi {
+                if scale == 1 {
+                    let y = y0.saturating_add(r);
+                    let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
+                    if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
+                        dst.fill(0);
+                    }
+                }
                 continue;
             }
             let base = r.saturating_mul(columns);
@@ -2273,19 +2305,23 @@ impl Rasterizer {
                     } else {
                         (cells, lo)
                     };
+                    if col_start > 1
+                        && let Some(pre) = dst.get_mut(..col_start.saturating_sub(1))
+                    {
+                        pre.fill(0);
+                    }
                     if !col_cells.is_empty()
                         && let Some(dst_span) = dst.get_mut(col_start.saturating_sub(1)..hi)
                     {
                         cover = sofel_simd::sweep_cells(col_cells, dst_span, cover, fill_nonzero);
                     }
                     let plain = coverage(cover, fill);
-                    if plain != 0
-                        && let Some(tail) = dst.get_mut(hi..)
-                    {
+                    if let Some(tail) = dst.get_mut(hi..) {
                         tail.fill(plain);
                     }
                     continue;
                 }
+                dst.fill(0);
                 let hit_words = if INDEXED {
                     let first_word = lo >> 6;
                     let last_word = hi >> 6;
@@ -3054,5 +3090,123 @@ mod indexed_band_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn adr0439_i2_begin_placed_and_render_box_dirty_buffer_parity() -> Result<(), RasterError> {
+        let mut actual = Rasterizer::new();
+        let mut reference = Rasterizer::new();
+        reference.set_reference_sweep(true);
+
+        let draw_poly = |pen: &mut dyn Pen, scale: i32| {
+            pen.move_to(Point {
+                x: 2 * scale,
+                y: 2 * scale,
+            });
+            pen.line_to(Point {
+                x: 38 * scale,
+                y: 5 * scale,
+            });
+            pen.line_to(Point {
+                x: 32 * scale,
+                y: 36 * scale,
+            });
+            pen.line_to(Point {
+                x: 4 * scale,
+                y: 30 * scale,
+            });
+            pen.close();
+        };
+
+        // Seed dirty non-zero pixels across a large buffer before reusing Rasterizer.
+        let big_box = pixel_box(0, 0, 128 * 64, 128 * 64);
+        let opts_plain = RenderOptions {
+            fill: FillRule::NonZero,
+            overlap: false,
+            ppem: None,
+        };
+        let mut pen = actual.begin_placed(big_box, opts_plain)?;
+        draw_poly(&mut pen, 128 * 64 / 40);
+        let _ = pen.finish();
+
+        // Now test empty, SingleBand, MultiBand, overlap (folded & multi-band), and sparse wide.
+        let cases = [
+            (
+                pixel_box(0, 0, 0, 0),
+                RenderOptions {
+                    fill: FillRule::NonZero,
+                    overlap: false,
+                    ppem: None,
+                },
+                1,
+                BAND_CELLS,
+            ),
+            (
+                pixel_box(0, 0, 48 * 64, 48 * 64),
+                RenderOptions {
+                    fill: FillRule::NonZero,
+                    overlap: false,
+                    ppem: None,
+                },
+                64,
+                BAND_CELLS,
+            ),
+            (
+                pixel_box(0, 0, 48 * 64, 48 * 64),
+                RenderOptions {
+                    fill: FillRule::EvenOdd,
+                    overlap: true,
+                    ppem: None,
+                },
+                256,
+                BAND_CELLS,
+            ),
+            // Force MultiBand with fold_rows_in_band = false (band_cells small).
+            (
+                pixel_box(0, 0, 40 * 64, 40 * 64),
+                RenderOptions {
+                    fill: FillRule::NonZero,
+                    overlap: true,
+                    ppem: None,
+                },
+                256,
+                200,
+            ),
+            // Force wide sparse row (> 256 px).
+            (
+                pixel_box(0, 0, 320 * 64, 48 * 64),
+                RenderOptions {
+                    fill: FillRule::NonZero,
+                    overlap: false,
+                    ppem: None,
+                },
+                64,
+                BAND_CELLS,
+            ),
+        ];
+        for (idx, &(b, opts, scale, band_cells)) in cases.iter().enumerate() {
+            actual.band_cells = band_cells;
+            let mut pen_act = actual.begin_placed(b, opts)?;
+            if b.width > 0 && b.rows > 0 {
+                draw_poly(&mut pen_act, scale);
+            }
+            let bm_act = pen_act.finish();
+            let act_pixels = bm_act.pixels.to_vec();
+            let act_meta = (bm_act.left, bm_act.top, bm_act.width, bm_act.rows);
+
+            reference.band_cells = band_cells;
+            let mut pen_ref = reference.begin_placed(b, opts)?;
+            if b.width > 0 && b.rows > 0 {
+                draw_poly(&mut pen_ref, scale);
+            }
+            let bm_ref = pen_ref.finish();
+            assert_eq!(
+                act_meta,
+                (bm_ref.left, bm_ref.top, bm_ref.width, bm_ref.rows),
+                "case {idx} meta"
+            );
+            assert_eq!(act_pixels, bm_ref.pixels, "case {idx} begin_placed pixels");
+        }
+        Ok(())
     }
 }

@@ -839,15 +839,30 @@ fn draw_tables(
                     .ok()?;
                 outline_budget = outline_budget.checked_sub(paint_mask.work_used())?;
                 let mut mask = pop_buffer(masks, n);
-                clips.last()?.write_mask(&mut mask, area)?;
-                let touched = paint_mask.intersect_bounded(
-                    left,
-                    top,
-                    width,
-                    &mut mask,
-                    cells,
-                    &mut budget,
-                )?;
+                let touched = match clips.last()? {
+                    Clip::Rect(rect) => paint_mask.intersect_rect_bounded(
+                        left,
+                        top,
+                        width,
+                        area.rows,
+                        *rect,
+                        &mut mask,
+                        cells,
+                        &mut budget,
+                    )?,
+                    Clip::Mask(parent) => {
+                        mask.clear();
+                        mask.extend_from_slice(parent);
+                        paint_mask.intersect_bounded(
+                            left,
+                            top,
+                            width,
+                            &mut mask,
+                            cells,
+                            &mut budget,
+                        )?
+                    }
+                };
                 if let StaticCommand::FillGlyph(_, solid) = command {
                     budget = budget.checked_sub(n)?;
                     if let Some(bounds) = touched {

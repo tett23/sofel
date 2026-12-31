@@ -187,16 +187,8 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
         }
         let expected_src = src_pitch.saturating_mul(rows);
         if let Some(src_all) = src.pixels.get(..expected_src) {
-            dst.pixels.reserve(total);
-            const CHUNK_PX: usize = 64;
-            let mut buf = [0u8; CHUNK_PX * 4];
-            for chunk in src_all.chunks(CHUNK_PX) {
-                let bytes = chunk.len().saturating_mul(4);
-                if let Some(out) = buf.get_mut(..bytes) {
-                    sofel_simd::blend_bgra_first_row(chunk, out, bgra);
-                    dst.pixels.extend_from_slice(out);
-                }
-            }
+            dst.pixels.resize(total, 0);
+            sofel_simd::blend_bgra_first_row(src_all, &mut dst.pixels, bgra);
             return;
         }
         dst.pixels.resize(total, 0);
@@ -279,7 +271,22 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
         .unwrap_or(0)
         .saturating_mul(4);
     let src_pitch = usize_of(src.width);
-    for y in 0..usize_of(src.rows) {
+    let src_rows = usize_of(src.rows);
+    let expected_src = src_pitch.saturating_mul(src_rows);
+    if ox == 0
+        && pitch == src_pitch.saturating_mul(4)
+        && let Some(src_all) = src.pixels.get(..expected_src)
+    {
+        let start = oy.saturating_mul(pitch);
+        if let Some(out_all) = dst
+            .pixels
+            .get_mut(start..start.saturating_add(expected_src.saturating_mul(4)))
+        {
+            blend_row(src_all, out_all, bgra);
+            return;
+        }
+    }
+    for y in 0..src_rows {
         let start = y.saturating_mul(src_pitch);
         let Some(line) = src.pixels.get(start..start.saturating_add(src_pitch)) else {
             break;
@@ -681,6 +688,91 @@ mod adr0168_tests {
             blend_layer(&mut second_actual, &second, [70, 80, 90, 0]);
             ref_blend_layer(&mut second_expected, &second, [70, 80, 90, 0]);
             assert_eq!(second_actual, second_expected);
+        }
+    }
+
+    #[test]
+    fn adr0439_i1_blend_first_and_contiguous_layer_match_reference() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut byte = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        let ref_first = |dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]| {
+            dst.left = src.left;
+            dst.top = src.top;
+            dst.width = src.width;
+            dst.rows = src.rows;
+            dst.pixels.clear();
+            let w = usize_of(src.width);
+            let h = usize_of(src.rows);
+            dst.pixels.resize(w * h * 4, 0);
+            for y in 0..h {
+                let s = y * w;
+                let Some(line) = src.pixels.get(s..s + w) else {
+                    break;
+                };
+                let d = y * w * 4;
+                let Some(out) = dst.pixels.get_mut(d..d + w * 4) else {
+                    break;
+                };
+                old_blend_row(line, out, bgra);
+            }
+        };
+        let ref_over = |dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]| {
+            let mut copy = dst.clone();
+            let pitch = usize_of(copy.width) * 4;
+            let oy = usize::try_from(i64::from(copy.top) - i64::from(src.top)).unwrap_or(0);
+            let ox = usize::try_from(i64::from(src.left) - i64::from(copy.left)).unwrap_or(0) * 4;
+            let w = usize_of(src.width);
+            for y in 0..usize_of(src.rows) {
+                let Some(line) = src.pixels.get(y * w..(y + 1) * w) else {
+                    break;
+                };
+                let at = (oy + y) * pitch + ox;
+                let Some(out) = copy.pixels.get_mut(at..at + w * 4) else {
+                    break;
+                };
+                old_blend_row(line, out, bgra);
+            }
+            *dst = copy;
+        };
+        for width in [1u32, 7, 63, 64, 65, 130] {
+            let rows = 3u32;
+            let pixels: Vec<u8> = (0..width * rows).map(|_| byte()).collect();
+            let src = Bitmap {
+                left: 1,
+                top: 5,
+                width,
+                rows,
+                pixels: &pixels,
+            };
+            for bgra in [[10, 20, 30, 0], [10, 20, 30, 128], [200, 150, 90, 255]] {
+                let mut actual = BgraImage {
+                    pixels: alloc::vec![0xAA; 1024],
+                    ..Default::default()
+                };
+                actual.pixels.clear();
+                let mut expected = BgraImage::default();
+                blend_layer(&mut actual, &src, bgra);
+                ref_first(&mut expected, &src, bgra);
+                assert_eq!(actual, expected, "first width={width} bgra={bgra:?}");
+
+                // Contiguous second layer (ox == 0, pitch == src_pitch * 4, inside rows).
+                let second_px: Vec<u8> = (0..width * 2).map(|_| byte()).collect();
+                let second = Bitmap {
+                    left: 1,
+                    top: 4,
+                    width,
+                    rows: 2,
+                    pixels: &second_px,
+                };
+                blend_layer(&mut actual, &second, [40, 80, 160, 200]);
+                ref_over(&mut expected, &second, [40, 80, 160, 200]);
+                assert_eq!(actual, expected, "contiguous second width={width}");
+            }
         }
     }
 }
