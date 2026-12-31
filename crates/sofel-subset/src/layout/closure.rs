@@ -68,16 +68,26 @@ impl<'a> Closure<'a> {
     }
 
     fn is_done(&mut self, index: u32) -> bool {
+        const FULL_GLYPHS_BIT: u64 = 1u64 << 63;
         let mut pop = self.glyphs.len();
         if pop == u64::from(INVALID) {
             pop = pop.wrapping_sub(1);
         }
+        let top_level = self.stack.is_empty();
+        let full_marker = pop | FULL_GLYPHS_BIT;
         let parent = self.stack.last().unwrap_or(&self.glyphs);
         let idx = index as usize;
         if let (Some(cnt), Some(covered)) = (
             self.scratch.done_count.get_mut(idx),
             self.scratch.done_set.get_mut(idx),
         ) {
+            if *cnt == full_marker {
+                return true;
+            }
+            if top_level {
+                *cnt = full_marker;
+                return false;
+            }
             if *cnt != pop {
                 *cnt = pop;
                 covered.clear();
@@ -93,6 +103,13 @@ impl<'a> Closure<'a> {
                 .done_extra
                 .entry(index)
                 .or_insert_with(|| (u64::MAX, BitSet::new()));
+            if entry.0 == full_marker {
+                return true;
+            }
+            if top_level {
+                entry.0 = full_marker;
+                return false;
+            }
             if entry.0 != pop {
                 entry.0 = pop;
                 entry.1.clear();

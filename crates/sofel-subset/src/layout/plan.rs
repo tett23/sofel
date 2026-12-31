@@ -869,26 +869,49 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
             }
         }
     }
-    for i in feature_indices.iter().collect::<Vec<_>>() {
-        let tag = t.feature_tag(i as usize);
+    let feature_tag_of = |i: u32| -> u32 {
+        prepared
+            .and_then(|pl| pl.feature_tags.get(i as usize).copied())
+            .unwrap_or_else(|| t.feature_tag(i as usize))
+    };
+    let feature_has_kept_lookup = |i: u32| -> bool {
+        if let Some(pl) = prepared
+            && !substitutes.contains_key(&i)
+        {
+            pl.feature_to_lookups
+                .neighbors(i)
+                .iter()
+                .any(|l| lookups.contains_key(l))
+        } else {
+            feature_lookups(feature(i)).any(|l| lookups.contains_key(&l))
+        }
+    };
+    let feature_has_non_null_params = |i: u32, tag: u32| -> bool {
+        if let Some(pl) = prepared
+            && !substitutes.contains_key(&i)
+        {
+            pl.feature_has_params.has(i)
+        } else {
+            !feature_params(feature(i), tag).is_null()
+        }
+    };
+    feature_indices.retain(|i| {
+        let tag = feature_tag_of(i);
         if tag == u32::from_be_bytes(*b"pref") {
-            continue;
+            return true;
         }
-        let f = feature(i);
-        if !feature_params(f, tag).is_null() && tag == u32::from_be_bytes(*b"size") {
-            continue;
+        if tag == u32::from_be_bytes(*b"size") && feature_has_non_null_params(i, tag) {
+            return true;
         }
-        if !feature_lookups(f).any(|l| lookups.contains_key(&l)) && !alternate.has(i) {
-            feature_indices.remove(i);
-        }
-    }
+        feature_has_kept_lookup(i) || alternate.has(i)
+    });
 
     // _GSUBGPOS_find_duplicate_features
     let mut duplicates: IdMap = IdMap::new();
     if !feature_indices.is_empty() {
         let mut unique: BTreeMap<u32, BitSet> = BTreeMap::new();
         for i in feature_indices.iter() {
-            let tag = t.feature_tag(i as usize);
+            let tag = feature_tag_of(i);
             if tag == INVALID {
                 continue;
             }
@@ -898,18 +921,71 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
                 continue;
             };
             let mut found = None;
+            let i_has_params = feature_has_non_null_params(i, tag);
             for other in same.iter() {
                 if variable.has(i) || variable.has(other) {
                     continue;
                 }
-                let f = feature(i);
-                let of = feature(other);
-                if !equal_params(f, of, tag) {
+                if i_has_params != feature_has_non_null_params(other, tag) {
                     continue;
                 }
-                let a = feature_lookups(f).filter(|l| lookups.contains_key(l));
-                let b = feature_lookups(of).filter(|l| lookups.contains_key(l));
-                if a.eq(b) {
+                if i_has_params && !equal_params(feature(i), feature(other), tag) {
+                    continue;
+                }
+                let lookups_eq = if let Some(pl) = prepared {
+                    match (
+                        !substitutes.contains_key(&i),
+                        !substitutes.contains_key(&other),
+                    ) {
+                        (true, true) => {
+                            let a = pl
+                                .feature_to_lookups
+                                .neighbors(i)
+                                .iter()
+                                .copied()
+                                .filter(|l| lookups.contains_key(l));
+                            let b = pl
+                                .feature_to_lookups
+                                .neighbors(other)
+                                .iter()
+                                .copied()
+                                .filter(|l| lookups.contains_key(l));
+                            a.eq(b)
+                        }
+                        (true, false) => {
+                            let a = pl
+                                .feature_to_lookups
+                                .neighbors(i)
+                                .iter()
+                                .copied()
+                                .filter(|l| lookups.contains_key(l));
+                            let b =
+                                feature_lookups(feature(other)).filter(|l| lookups.contains_key(l));
+                            a.eq(b)
+                        }
+                        (false, true) => {
+                            let a = feature_lookups(feature(i)).filter(|l| lookups.contains_key(l));
+                            let b = pl
+                                .feature_to_lookups
+                                .neighbors(other)
+                                .iter()
+                                .copied()
+                                .filter(|l| lookups.contains_key(l));
+                            a.eq(b)
+                        }
+                        (false, false) => {
+                            let a = feature_lookups(feature(i)).filter(|l| lookups.contains_key(l));
+                            let b =
+                                feature_lookups(feature(other)).filter(|l| lookups.contains_key(l));
+                            a.eq(b)
+                        }
+                    }
+                } else {
+                    let a = feature_lookups(feature(i)).filter(|l| lookups.contains_key(l));
+                    let b = feature_lookups(feature(other)).filter(|l| lookups.contains_key(l));
+                    a.eq(b)
+                };
+                if lookups_eq {
                     found = Some(other);
                     break;
                 }

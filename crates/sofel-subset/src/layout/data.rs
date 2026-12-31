@@ -426,6 +426,9 @@ impl<'a> Cov<'a> {
     /// The covered glyphs of `glyphs` (those that [`Self::has`] accepts).
     pub fn covered(self, glyphs: &BitSet) -> BitSet {
         let mut out = BitSet::new();
+        if glyphs.is_empty() {
+            return out;
+        }
         // Records in ascending order can be merged with the set; a search
         // of records in another order depends on where it looks.
         let n = self.count() as u64;
@@ -441,7 +444,8 @@ impl<'a> Cov<'a> {
                 }
                 return out;
             }
-            if let Some(r) = self.records2()
+            if n.saturating_mul(4) <= glyphs.len()
+                && let Some(r) = self.records2()
                 && ranges_ascend(r)
             {
                 for r in r {
@@ -1126,6 +1130,48 @@ impl<'a> Cls<'a> {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0441_i2_cov_covered_small_and_large_glyphsets() {
+        // Format 1 sorted: [1, 5, 10, 64, 65, 200]
+        let mut cov1 = alloc::vec![0u8, 1, 0, 6];
+        for g in [1u16, 5, 10, 64, 65, 200] {
+            cov1.extend_from_slice(&g.to_be_bytes());
+        }
+        // Format 2 ascending: [2..=4], [63..=66], [120..=130], [500..=510]
+        let mut cov2 = alloc::vec![0u8, 2, 0, 4];
+        let mut cov_idx = 0u16;
+        for (a, z) in [(2u16, 4u16), (63, 66), (120, 130), (500, 510)] {
+            cov2.extend_from_slice(&a.to_be_bytes());
+            cov2.extend_from_slice(&z.to_be_bytes());
+            cov2.extend_from_slice(&cov_idx.to_be_bytes());
+            cov_idx = cov_idx.saturating_add(z - a + 1);
+        }
+        // Format 2 non-ascending: [10..=12], [2..=3]
+        let cov2_unsorted = [0u8, 2, 0, 2, 0, 10, 0, 12, 0, 0, 0, 2, 0, 3, 0, 3];
+        for data in [cov1.as_slice(), cov2.as_slice(), cov2_unsorted.as_slice()] {
+            let cov = Cov(D(data));
+            let empty = BitSet::new();
+            assert_eq!(cov.covered(&empty), BitSet::new());
+
+            let small = BitSet::from_values([0, 2, 5, 64, 125, 505, 900]);
+            let large = BitSet::from_values((0..600).step_by(2));
+            for gs in [&small, &large] {
+                let mut reference = BitSet::new();
+                for g in gs.iter() {
+                    if cov.has(g) {
+                        reference.add(g);
+                    }
+                }
+                assert_eq!(cov.covered(gs), reference);
+            }
         }
     }
 }

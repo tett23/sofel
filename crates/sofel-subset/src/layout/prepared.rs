@@ -113,6 +113,7 @@ pub(crate) struct PreparedLayout {
     pub has_feature_variations: bool,
     pub feature_tags: Vec<u32>,
     pub script_tags: Vec<u32>,
+    pub feature_has_params: BitSet,
     pub feature_to_lookups: CsrGraph,
     pub default_features: BitSet,
     pub default_lookups: BitSet,
@@ -304,11 +305,17 @@ impl PreparedLayout {
         let script_count = t.script_count();
         let feature_tags: Vec<u32> = (0..feature_count).map(|i| t.feature_tag(i)).collect();
         let script_tags: Vec<u32> = (0..script_count).map(|i| t.script_tag(i)).collect();
+        let mut feature_has_params = BitSet::new();
         let feature_to_lookups = CsrGraph::from_degree_and_fill(
             feature_count,
             |deg| {
                 for fi in 0..feature_count {
                     let f = t.feature(fi);
+                    if !super::feature_params(f, feature_tags.get(fi).copied().unwrap_or(0))
+                        .is_null()
+                    {
+                        feature_has_params.add(n32(fi));
+                    }
                     if let Some(d) = deg.get_mut(fi) {
                         *d = u32::from(f.u16(2));
                     }
@@ -350,6 +357,7 @@ impl PreparedLayout {
             has_feature_variations,
             feature_tags,
             script_tags,
+            feature_has_params,
             feature_to_lookups,
             default_features,
             default_lookups,
@@ -1211,6 +1219,7 @@ impl<'a> CompiledClosure<'a> {
     }
 
     fn should_visit(&mut self, index: u32) -> bool {
+        const FULL_GLYPHS_BIT: u64 = 1u64 << 63;
         let over = self.lookup_count > MAX_LOOKUP_VISIT_COUNT;
         self.lookup_count = self.lookup_count.saturating_add(1);
         if over {
@@ -1220,12 +1229,21 @@ impl<'a> CompiledClosure<'a> {
         if pop == u64::from(INVALID) {
             pop = pop.wrapping_sub(1);
         }
+        let top_level = self.stack.is_empty();
+        let full_marker = pop | FULL_GLYPHS_BIT;
         let parent = self.stack.last().unwrap_or(&self.glyphs);
         let idx = index as usize;
         if let (Some(cnt), Some(covered)) = (
             self.scratch.done_count.get_mut(idx),
             self.scratch.done_set.get_mut(idx),
         ) {
+            if *cnt == full_marker {
+                return false;
+            }
+            if top_level {
+                *cnt = full_marker;
+                return true;
+            }
             if *cnt != pop {
                 *cnt = pop;
                 covered.clear();
@@ -1241,6 +1259,13 @@ impl<'a> CompiledClosure<'a> {
                 .done_extra
                 .entry(index)
                 .or_insert_with(|| (u64::MAX, BitSet::new()));
+            if entry.0 == full_marker {
+                return false;
+            }
+            if top_level {
+                entry.0 = full_marker;
+                return true;
+            }
             if entry.0 != pop {
                 entry.0 = pop;
                 entry.1.clear();

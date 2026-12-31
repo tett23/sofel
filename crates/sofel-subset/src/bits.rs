@@ -188,11 +188,55 @@ impl BitSet {
 
     /// Adds the members of `other` in `a..=b`.
     pub fn add_range_of(&mut self, other: &BitSet, a: u32, b: u32) {
-        let mut g = other.next(a.wrapping_sub(1));
-        while g <= b && g != INVALID {
-            self.add(g);
-            g = other.next(g);
+        if a > b || a > CAP || other.pop == 0 {
+            return;
         }
+        let b = b.min(CAP);
+        let (wa, lo) = split(a);
+        let (wb, hi) = split(b);
+        if wa >= other.words.len() {
+            return;
+        }
+        let end_w = wb.min(other.words.len().saturating_sub(1));
+        let first_mask = u64::MAX << lo;
+        let last_mask = u64::MAX >> 63u32.wrapping_sub(hi);
+        let mut last_nz = None;
+        let mut mask = first_mask;
+        for (i, &w) in (wa..=end_w).zip(other.words.get(wa..=end_w).unwrap_or(&[])) {
+            if i == wb {
+                mask &= last_mask;
+            }
+            if w & mask != 0 {
+                last_nz = Some(i);
+            }
+            mask = u64::MAX;
+        }
+        let Some(last_nz) = last_nz else {
+            return;
+        };
+        if self.words.len() <= last_nz {
+            self.words.resize(last_nz.saturating_add(1), 0);
+        }
+        let mut added = 0u64;
+        let mut mask = first_mask;
+        for (i, (dst, &src)) in (wa..=last_nz).zip(
+            self.words
+                .get_mut(wa..=last_nz)
+                .into_iter()
+                .flatten()
+                .zip(other.words.get(wa..=last_nz).unwrap_or(&[])),
+        ) {
+            if i == wb {
+                mask &= last_mask;
+            }
+            let bits = src & mask;
+            if bits != 0 {
+                added = added.wrapping_add(u64::from((bits & !*dst).count_ones()));
+                *dst |= bits;
+            }
+            mask = u64::MAX;
+        }
+        self.pop = self.pop.saturating_add(added);
     }
 
     /// Removes `v` (`del`).
@@ -427,6 +471,34 @@ impl BitSet {
             .all(|(i, &w)| w & !other.words.get(i).copied().unwrap_or(0) == 0)
     }
 
+    /// Removes every member for which `keep` returns `false`, in ascending order.
+    pub fn retain(&mut self, mut keep: impl FnMut(u32) -> bool) {
+        let mut removed = 0u64;
+        for (i, word) in self.words.iter_mut().enumerate() {
+            let mut rest = *word;
+            if rest == 0 {
+                continue;
+            }
+            let base = u32::try_from(i).unwrap_or(0) << 6;
+            let mut clear = 0u64;
+            while rest != 0 {
+                let tz = rest.trailing_zeros();
+                if !keep(base | tz) {
+                    clear |= 1u64 << tz;
+                }
+                rest &= rest.wrapping_sub(1);
+            }
+            if clear != 0 {
+                *word &= !clear;
+                removed = removed.saturating_add(u64::from(clear.count_ones()));
+            }
+        }
+        while self.words.last() == Some(&0) {
+            self.words.pop();
+        }
+        self.pop = self.pop.saturating_sub(removed);
+    }
+
     /// Whether a member lies in `a..=b` (`intersects (first, last)`).
     pub fn intersects_range(&self, a: u32, b: u32) -> bool {
         if a > b {
@@ -524,5 +596,37 @@ mod tests {
         assert_eq!(s.len(), 0);
         assert!(s.is_empty());
         assert_eq!(s.capacity(), cap_before);
+    }
+
+    #[test]
+    fn adr0441_i2_bitset_add_range_of_and_retain() {
+        let mut src = BitSet::new();
+        for g in [0, 1, 63, 64, 65, 127, 128, 255, 500, CAP] {
+            src.add(g);
+        }
+        for (a, b) in [
+            (10, 5),
+            (CAP + 1, CAP + 10),
+            (200, 250),
+            (0, 64),
+            (63, 128),
+            (400, INVALID),
+        ] {
+            let mut fast = BitSet::new();
+            fast.add_range_of(&src, a, b);
+            let mut reference = BitSet::new();
+            let mut g = src.next(a.wrapping_sub(1));
+            while g <= b && g != INVALID {
+                reference.add(g);
+                g = src.next(g);
+            }
+            assert_eq!(fast, reference);
+            assert_eq!(fast.len(), reference.iter().count() as u64);
+        }
+        let mut retained = src.clone();
+        retained.retain(|v| v % 2 == 0 || v == 127);
+        let expected = BitSet::from_values(src.iter().filter(|&v| v % 2 == 0 || v == 127));
+        assert_eq!(retained, expected);
+        assert_eq!(retained.len(), expected.iter().count() as u64);
     }
 }

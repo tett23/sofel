@@ -392,3 +392,160 @@ fn adr0257_i1_i4_i5_prepared_csr_dag_matches_unprepared_and_terminates() {
         }
     });
 }
+
+/// Build a GSUB/GPOS table with scripts/langsys, features (with optional featureParams), and lookups.
+fn build_layout_table_custom(
+    features: &[(&[u8; 4], &[u16], Vec<u8>)],
+    langsys_features: &[(&[u8; 4], &[u16])],
+    lookups: &[(u16, Vec<u8>)],
+) -> Vec<u8> {
+    // ScriptList: 1 script 'DFLT', default LangSys uses all features, plus extra LangSys records.
+    let mut ls_hdr = Buf::new().u16(0).u16(0xFFFF).u16(features.len() as u16);
+    for i in 0..features.len() {
+        ls_hdr = ls_hdr.u16(i as u16);
+    }
+    let default_ls = ls_hdr.done();
+    let mut script_links = vec![(0usize, 2usize, default_ls)];
+    let mut script_hdr = Buf::new().u16(0).u16(langsys_features.len() as u16);
+    for (i, (tag, feats)) in langsys_features.iter().enumerate() {
+        let off_pos = 4 + i * 6 + 4;
+        script_hdr = script_hdr.tag(tag).u16(0);
+        let mut l = Buf::new().u16(0).u16(0xFFFF).u16(feats.len() as u16);
+        for &f in *feats {
+            l = l.u16(f);
+        }
+        script_links.push((off_pos, 2, l.done()));
+    }
+    let script_tbl = link(script_hdr.done(), script_links);
+    let script_list = link(
+        Buf::new().u16(1).tag(b"DFLT").u16(0).done(),
+        vec![(6, 2, script_tbl)],
+    );
+
+    let mut fl_hdr = Buf::new().u16(features.len() as u16);
+    let mut fl_links = Vec::new();
+    for (i, (tag, lidxs, params)) in features.iter().enumerate() {
+        fl_hdr = fl_hdr.tag(tag).u16(0);
+        let mut f_hdr = Buf::new().u16(0).u16(lidxs.len() as u16);
+        for &l in *lidxs {
+            f_hdr = f_hdr.u16(l);
+        }
+        let feat_tbl = if params.is_empty() {
+            f_hdr.done()
+        } else {
+            link(f_hdr.done(), vec![(0, 2, params.clone())])
+        };
+        fl_links.push((2 + i * 6 + 4, 2, feat_tbl));
+    }
+    let feature_list = link(fl_hdr.done(), fl_links);
+
+    let mut ll_hdr = Buf::new().u16(lookups.len() as u16);
+    let mut ll_links = Vec::new();
+    for (i, (ltype, st)) in lookups.iter().enumerate() {
+        ll_hdr = ll_hdr.u16(0);
+        let lookup = link(
+            Buf::new().u16(*ltype).u16(0).u16(1).u16(0).done(),
+            vec![(6, 2, st.clone())],
+        );
+        ll_links.push((2 + i * 2, 2, lookup));
+    }
+    let lookup_list = link(ll_hdr.done(), ll_links);
+
+    link(
+        Buf::new().u32(0x0001_0000).u16(0).u16(0).u16(0).done(),
+        vec![
+            (4, 2, script_list),
+            (6, 2, feature_list),
+            (8, 2, lookup_list),
+        ],
+    )
+}
+
+#[test]
+fn adr0441_i3_top_level_done_marker_matches_closure() {
+    // Lookup 0: SingleSubst glyph 1 -> glyph 2
+    let l0 = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(2).done(),
+        vec![(2, 2, coverage1(&[1]))],
+    );
+    // Lookup 1: ContextFormat1 on glyph 1 chaining to Lookup 0
+    let rule = Buf::new().u16(1).u16(1).u16(0).u16(0).done();
+    let rule_set = link(Buf::new().u16(1).u16(0).done(), vec![(2, 2, rule)]);
+    let l1 = link(
+        Buf::new().u16(1).u16(0).u16(1).u16(0).done(),
+        vec![(2, 2, coverage1(&[1])), (6, 2, rule_set)],
+    );
+    // Lookup 2: SingleSubst glyph 2 -> glyph 3 (reached on stage 2 after glyph 2 added)
+    let l2 = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(3).done(),
+        vec![(2, 2, coverage1(&[2]))],
+    );
+    // Lookup 3: SingleSubst glyph 10 -> glyph 11 (inactive, exercises FULL_GLYPHS_BIT skip)
+    let l3 = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(11).done(),
+        vec![(2, 2, coverage1(&[10]))],
+    );
+    // Put l1 before l0 so top-level visits l1 -> recurses l0, then top-level visits l0 (hit!),
+    // then l2 fires on stage 2. Also l0 recursed from l1 after top-level visit.
+    let gsub = build_layout_table_custom(
+        &[(b"liga", &[1, 0, 2, 3], Vec::new())],
+        &[(b"JAN ", &[0])],
+        &[(1, l0), (5, l1), (1, l2), (1, l3)],
+    );
+    let mut tables = sample_tables();
+    tables.push((b"GSUB", gsub));
+    tables.sort_by_key(|(t, _)| **t);
+    let data = sfnt(&tables);
+    assert_same(&data);
+
+    let font = Font::new(&data, 0).unwrap();
+    let prepared = Prepared::new(&font);
+    let inp = input(set(&[0x41]), RangeSet::new(), Flags::DEFAULT);
+    let p_plain = Plan::new(&font, &inp).unwrap();
+    let p_fast = Plan::with_prepared(&font, &prepared, &inp).unwrap();
+    assert_eq!(
+        p_plain.new_to_old_glyphs(),
+        &[(0, 0), (1, 1), (2, 2), (3, 3)]
+    );
+    assert_eq!(
+        p_plain.execute(&font).unwrap(),
+        p_fast.execute(&font).unwrap()
+    );
+}
+
+#[test]
+fn adr0441_i4_prepared_feature_metadata_and_langsys_parity() {
+    // GSUB with duplicate 'ss01' features having DIFFERENT vs EQUAL FeatureParams,
+    // a 'size' feature with params (empty lookup list -> kept!), a dead feature, and 2 LangSys.
+    let l0 = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(2).done(),
+        vec![(2, 2, coverage1(&[1]))],
+    );
+    let l1 = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(3).done(),
+        vec![(2, 2, coverage1(&[20]))],
+    );
+    let size_params = Buf::new().u16(100).u16(0).u16(0).u16(0).u16(0).done();
+    let ss_params_a = Buf::new().u16(0).u16(256).done();
+    let ss_params_b = Buf::new().u16(0).u16(257).done();
+    let gsub = build_layout_table_custom(
+        &[
+            (b"ss01", &[0], ss_params_a.clone()),
+            (b"ss01", &[0], ss_params_b),
+            (b"ss01", &[0], ss_params_a), // duplicate of feature 0!
+            (b"size", &[], size_params),  // empty lookups, valid params -> kept!
+            (b"dead", &[1], Vec::new()),  // only inactive glyph 20 -> pruned!
+        ],
+        &[
+            (b"ENG ", &[0, 1, 2, 3, 4]),
+            (b"FRA ", &[0, 2, 3]),
+            (b"DEU ", &[4]),
+        ],
+        &[(1, l0), (1, l1)],
+    );
+    let mut tables = sample_tables();
+    tables.push((b"GSUB", gsub));
+    tables.sort_by_key(|(t, _)| **t);
+    let data = sfnt(&tables);
+    assert_same(&data);
+}
