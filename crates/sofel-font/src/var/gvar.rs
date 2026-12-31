@@ -901,6 +901,13 @@ pub(crate) struct GvarCacheEntry<C, S> {
     shared: Vec<S>,
 }
 
+/// Pre-resolved `gvar` table and shared tuple scalars for a HarfBuzz outline walk.
+pub(crate) struct ResolvedHbGvar<'a> {
+    table: Gvar<'a>,
+    coords: &'a [i32],
+    shared: &'a [f32],
+}
+
 impl Instance<'_, '_, '_, '_> {
     /// Apply HarfBuzz gvar deltas to floating point outline and phantom points.
     pub fn apply_gvar_hb(
@@ -954,20 +961,17 @@ impl Instance<'_, '_, '_, '_> {
         })
     }
 
-    /// Calls `apply` with the gvar table, the location and its shared
-    /// scalars, unless there is nothing to move.
+    /// Resolves the `gvar` table, coordinates and shared scalars once across
+    /// a composite outline walk.
     #[inline]
-    fn with_gvar_hb(
-        &self,
-        gvar_cache: Option<&mut GvarCacheEntry<i32, f32>>,
-        apply: impl FnOnce(&Gvar<'_>, &[i32], &[f32]) -> Result<bool, GvarError>,
-    ) -> Result<bool, GvarError> {
+    pub(crate) fn resolve_hb_gvar<'a>(
+        &'a self,
+        gvar_cache: Option<&'a mut GvarCacheEntry<i32, f32>>,
+    ) -> Option<ResolvedHbGvar<'a>> {
         if !self.location.hb_nonzero {
-            return Ok(false);
+            return None;
         }
-        let Some((table, table_bytes)) = table_with_bytes(self.font) else {
-            return Ok(false);
-        };
+        let (table, table_bytes) = table_with_bytes(self.font)?;
         let location_shared = self
             .location
             .gvar_prepared
@@ -988,7 +992,50 @@ impl Instance<'_, '_, '_, '_> {
         } else {
             &[]
         };
-        apply(&table, &self.location.hb_coords, shared)
+        Some(ResolvedHbGvar {
+            table,
+            coords: &self.location.hb_coords,
+            shared,
+        })
+    }
+
+    /// Moves `points` using an already resolved `gvar` table and shared scalars.
+    #[inline]
+    pub(crate) fn hb_gvar_points_resolved<I: Iterator<Item = usize>>(
+        resolved: &ResolvedHbGvar<'_>,
+        glyph: u32,
+        points: &mut [[f32; 2]],
+        ends: impl Fn() -> I,
+        scratch: &mut HbScratch,
+        phantom_only: bool,
+        budget: &mut i64,
+    ) -> Result<bool, GvarError> {
+        let mut fill_ends = |out: &mut Vec<(usize, usize)>| fill_contour_ends(&ends, out);
+        hb_tuples(
+            &resolved.table,
+            glyph,
+            resolved.coords,
+            resolved.shared,
+            points,
+            &mut fill_ends,
+            scratch,
+            phantom_only,
+            budget,
+        )
+    }
+
+    /// Calls `apply` with the gvar table, the location and its shared
+    /// scalars, unless there is nothing to move.
+    #[inline]
+    fn with_gvar_hb(
+        &self,
+        gvar_cache: Option<&mut GvarCacheEntry<i32, f32>>,
+        apply: impl FnOnce(&Gvar<'_>, &[i32], &[f32]) -> Result<bool, GvarError>,
+    ) -> Result<bool, GvarError> {
+        let Some(resolved) = self.resolve_hb_gvar(gvar_cache) else {
+            return Ok(false);
+        };
+        apply(&resolved.table, resolved.coords, resolved.shared)
     }
 
     /// Apply FreeType gvar deltas to 16.16 outline and phantom points.
@@ -1377,11 +1424,10 @@ fn hb_tuples(
             } else {
                 &mut *working
             };
-            for ((sum, &x), &y) in sums[start..]
-                .iter_mut()
-                .zip(&work.xs[start..count])
-                .zip(&work.ys[start..count])
-            {
+            let sums_slice = sums.get_mut(start..count).unwrap_or(&mut []);
+            let xs = work.xs.get(start..count).unwrap_or(&[]);
+            let ys = work.ys.get(start..count).unwrap_or(&[]);
+            for ((sum, &x), &y) in sums_slice.iter_mut().zip(xs).zip(ys) {
                 sum[0] += delta_f32(x) * scalar;
                 sum[1] += delta_f32(y) * scalar;
             }
@@ -1558,11 +1604,11 @@ fn ft_deltas_parts<C: FtCoord, O: OriginalPoints<i32>>(
         let small = (0..=0x10000).contains(&scalar);
         if sums.is_empty() {
             if small && listed == Listed::All {
+                let xs = work.xs.get(..count).unwrap_or(&[]);
+                let ys = work.ys.get(..count).unwrap_or(&[]);
                 sums.extend(
-                    work.xs
-                        .iter()
-                        .zip(&work.ys)
-                        .take(count)
+                    xs.iter()
+                        .zip(ys)
                         .map(|(&x, &y)| [x.wrapping_mul(scalar), y.wrapping_mul(scalar)]),
                 );
                 continue;
@@ -1570,7 +1616,9 @@ fn ft_deltas_parts<C: FtCoord, O: OriginalPoints<i32>>(
             sums.resize(count, [0; 2]);
         }
         if listed == Listed::All {
-            let deltas = sums.iter_mut().zip(work.xs.iter().zip(&work.ys));
+            let xs = work.xs.get(..count).unwrap_or(&[]);
+            let ys = work.ys.get(..count).unwrap_or(&[]);
+            let deltas = sums.iter_mut().zip(xs.iter().zip(ys));
             if small {
                 for (sum, (&x, &y)) in deltas {
                     sum[0] = sum[0].wrapping_add(x.wrapping_mul(scalar));

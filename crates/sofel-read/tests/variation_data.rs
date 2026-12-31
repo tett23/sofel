@@ -207,3 +207,60 @@ fn adr0421_i3_delta_set_index_map_pair_parity() {
         }
     }
 }
+
+#[test]
+fn adr0446_i4_delta_set_index_map_pair_direct_read() {
+    for width in 1u8..=4 {
+        for inner_bits in [1u8, 4, 8, 16] {
+            let entry_format = ((width - 1) << 4) | (inner_bits - 1);
+            let mask = (1u32 << u32::from(inner_bits)) - 1;
+            let count = 5usize;
+            let mut bytes = vec![0, entry_format, 0, u8::try_from(count).unwrap()];
+            let mut expected = Vec::new();
+            for i in 0..count {
+                let raw = match width {
+                    1 => u32::from(u8::try_from((i * 37 + 3) & 0xff).unwrap()),
+                    2 => u32::from(u16::try_from((i * 257 + 19) & 0xffff).unwrap()),
+                    3 => u32::try_from((i * 0x1_0203 + 0x12_3456) & 0xff_ffff).unwrap(),
+                    _ => {
+                        if i == count - 1 {
+                            u32::MAX
+                        } else {
+                            u32::try_from(i * 0x0102_0304 + 0x0012_3456).unwrap()
+                        }
+                    }
+                };
+                match width {
+                    1 => bytes.push(u8::try_from(raw).unwrap()),
+                    2 => bytes.extend_from_slice(&u16::try_from(raw).unwrap().to_be_bytes()),
+                    3 => bytes.extend_from_slice(&raw.to_be_bytes()[1..]),
+                    _ => bytes.extend_from_slice(&raw.to_be_bytes()),
+                }
+                if width == 4 && raw == u32::MAX {
+                    expected.push((u16::MAX, u16::MAX));
+                } else {
+                    #[allow(clippy::cast_possible_truncation)]
+                    expected.push((
+                        ((raw >> u32::from(inner_bits)) as u16),
+                        ((raw & mask) as u16),
+                    ));
+                }
+            }
+            let map = DeltaSetIndexMap::new(&bytes).unwrap();
+            for idx in [0u32, 1, 2, 3, 4, 5, 100] {
+                let exp = expected[usize::try_from(idx).unwrap().min(count - 1)];
+                assert_eq!(
+                    map.map_pair(idx),
+                    exp,
+                    "w={width} bits={inner_bits} idx={idx}"
+                );
+            }
+        }
+    }
+    // Empty format 0 and format 1 maps act as identity.
+    for empty in [&[0u8, 0, 0, 0][..], &[1u8, 0, 0, 0, 0, 0][..]] {
+        let map = DeltaSetIndexMap::new(empty).unwrap();
+        assert_eq!(map.map_pair(0x0003_0009), (3, 9));
+        assert_eq!(map.map_pair(u32::MAX), (u16::MAX, u16::MAX));
+    }
+}

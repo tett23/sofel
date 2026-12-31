@@ -91,7 +91,7 @@ pub fn hb_roundf(v: f64) -> f64 {
         let i = shifted as i64;
         #[allow(clippy::cast_precision_loss)]
         let t = i as f64;
-        return if t > shifted { t - 1.0 } else { t };
+        return t - if t > shifted { 1.0 } else { 0.0 };
     }
     shifted
 }

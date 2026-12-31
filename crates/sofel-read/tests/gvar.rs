@@ -720,3 +720,179 @@ fn adr0440_i3_packed_deltas_long_runs_and_short_tail() {
         None
     );
 }
+
+#[test]
+fn adr0446_i1_tuple_scanner_reenters_skip_and_reads_mixed_deltas() {
+    // 1-axis gvar: shared[0] = 1.0 (zero at location), shared[1] = 0.5 (active).
+    // Include inactive embedded (0x8000) and intermediate (0x4000) tuples in the middle of
+    // shared-zero runs so TupleScanner must re-enter the 4-tuple skip loop cleanly, plus 0x2000.
+    let mut gvar_bytes = vec![
+        0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+        0, 0, 0, 26, 0, 2, 0, 0, // shared at 26, 2 glyphs, short offsets
+        0, 0, 0, 30, // data at 30
+        0, 0, 0, 0, 0, 0, // 3 glyph offsets
+        0x40, 0x00, 0x20, 0x00, // shared 0 = 1.0, shared 1 = 0.5
+    ];
+    let make_glyph = |specs: &[(u16, &[u8])], payloads: &[&[u8]]| -> Vec<u8> {
+        let headers_len = 4 + specs
+            .iter()
+            .map(|(_, extra)| 4 + extra.len())
+            .sum::<usize>();
+        let mut out = Vec::new();
+        out.extend_from_slice(&u16::try_from(specs.len()).unwrap().to_be_bytes());
+        out.extend_from_slice(&u16::try_from(headers_len).unwrap().to_be_bytes());
+        for ((idx, extra), payload) in specs.iter().zip(payloads.iter()) {
+            out.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
+            out.extend_from_slice(&idx.to_be_bytes());
+            out.extend_from_slice(extra);
+        }
+        for payload in payloads {
+            out.extend_from_slice(payload);
+        }
+        if out.len() % 2 != 0 {
+            out.push(0);
+        }
+        out
+    };
+    // Glyph 0: 14 tuples:
+    //  0..4: shared 0 (zero)
+    //  4: embedded peak -1.0 (0x8000, inactive)
+    //  5..9: shared 0 (zero)
+    //  9: intermediate (0x4000, shared 0 peak, start=0.25, end=1.0 -> inactive at 0)
+    //  10..12: shared 0 (zero)
+    //  12: active shared 1
+    //  13: shared 0 with 0x2000 (inactive private flag)
+    let specs0: [(u16, &[u8]); 14] = [
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0x8000, &[0xc0, 0x00]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0x4000, &[0x10, 0x00, 0x40, 0x00]),
+        (0, &[]),
+        (0, &[]),
+        (1, &[]),
+        (0x2000, &[]),
+    ];
+    let payloads0: [&[u8]; 14] = [
+        &[1],
+        &[2],
+        &[3],
+        &[4],
+        &[5],
+        &[6],
+        &[7],
+        &[8],
+        &[9],
+        &[10],
+        &[11],
+        &[12],
+        &[0xaa, 0xbb],
+        &[14],
+    ];
+    let g0 = make_glyph(&specs0, &payloads0);
+
+    // Glyph 1: 6 tuples without 0x2000 (embedded inactive at index 0, then 5 shared-0 zeros).
+    let specs1: [(u16, &[u8]); 6] = [
+        (0x8000, &[0xc0, 0x00]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+    ];
+    let payloads1: [&[u8]; 6] = [&[1], &[2], &[3], &[4], &[5], &[6]];
+    let g1 = make_glyph(&specs1, &payloads1);
+
+    let data_base = gvar_bytes.len();
+    gvar_bytes.extend_from_slice(&g0);
+    let off1 = (gvar_bytes.len() - data_base) / 2;
+    gvar_bytes[22..24].copy_from_slice(&u16::try_from(off1).unwrap().to_be_bytes());
+    gvar_bytes.extend_from_slice(&g1);
+    let off2 = (gvar_bytes.len() - data_base) / 2;
+    gvar_bytes[24..26].copy_from_slice(&u16::try_from(off2).unwrap().to_be_bytes());
+
+    let table = Gvar::new(&gvar_bytes, gvar::TAG).unwrap();
+    let shared = [0i32, 0x4000];
+    let mut s0 = table.scan_tuples(0).unwrap().unwrap();
+    assert!(s0.remaining_has_private_points());
+    let active = s0
+        .next_active(&table, &shared, |s| s == 0, |_, _| 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(active, (&[0xaa, 0xbb][..], false, 0x4000));
+    assert!(s0.remaining_has_private_points());
+    assert_eq!(
+        s0.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        None
+    );
+    assert!(!s0.remaining_has_private_points());
+
+    let mut s1 = table.scan_tuples(1).unwrap().unwrap();
+    assert!(!s1.remaining_has_private_points());
+    assert_eq!(
+        s1.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        None
+    );
+
+    // Mixed delta runs: lengths 1, 8, 9, 16, 32, 64 across zero, i8, and i16, plus <16B and truncation.
+    let mut encoded = Vec::new();
+    let mut expected = Vec::new();
+    encoded.push(0x80 | 0); // zero x 1
+    expected.push(0);
+    encoded.push(0x80 | 7); // zero x 8
+    expected.extend(core::iter::repeat_n(0, 8));
+    encoded.push(0x80 | 8); // zero x 9
+    expected.extend(core::iter::repeat_n(0, 9));
+    encoded.push(15); // i8 x 16
+    for i in 0..16i8 {
+        let v = i - 8;
+        encoded.push(v.cast_unsigned());
+        expected.push(i32::from(v));
+    }
+    encoded.push(0x40 | 31); // i16 x 32
+    for i in 0..32i16 {
+        let v = i * 100 - 1500;
+        encoded.extend_from_slice(&v.to_be_bytes());
+        expected.push(i32::from(v));
+    }
+    encoded.push(63); // i8 x 64
+    for i in 0..64i8 {
+        let v = i.wrapping_sub(32);
+        encoded.push(v.cast_unsigned());
+        expected.push(i32::from(v));
+    }
+    let total = expected.len();
+    let mut out = vec![-1i32; total + 8];
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&encoded, &mut out, total),
+        Some(encoded.len())
+    );
+    assert_eq!(&out[..total], expected.as_slice());
+    let (pd, used) = PackedDeltas::parse(&encoded, total).unwrap();
+    assert_eq!(used, encoded.len());
+    assert_eq!(pd.iter().map(i32::from).collect::<Vec<_>>(), expected);
+
+    // < 16B zero + i8 tail, and truncated zero/i8/i16.
+    let small = [0x80 | 7, 1, 5, (-3i8).cast_unsigned()];
+    let mut small_out = vec![-1i32; 18];
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&small, &mut small_out, 10),
+        Some(4)
+    );
+    assert_eq!(&small_out[..10], &[0, 0, 0, 0, 0, 0, 0, 0, 5, -3]);
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&small[..3], &mut small_out, 10),
+        None
+    );
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&[0x40 | 0, 0x12], &mut small_out, 1),
+        None
+    );
+}

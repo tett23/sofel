@@ -511,3 +511,32 @@ fn adr0431_i1_blend_bgra_row_matches_scalar() {
         }
     }
 }
+
+#[test]
+fn adr0446_i2_glyf_coordinates_short_tail_parity() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for axis in [sofel_simd::Axis::X, sofel_simd::Axis::Y] {
+        for groups in [1usize, 2, 3, 4] {
+            for data_len in 0..=15usize {
+                for _ in 0..8 {
+                    let mut flags = vec![[0u8; 4]; groups];
+                    for f in flags.iter_mut().flatten() {
+                        *f = (rng.next() as u8) & 0x36;
+                    }
+                    let data = rng.bytes(data_len);
+                    let mut out_simd = vec![[-1i32; 4]; groups];
+                    let mut out_scalar = vec![[-1i32; 4]; groups];
+                    let used_simd =
+                        sofel_simd::glyf_coordinates(&flags, axis, &data, &mut out_simd);
+                    let used_scalar =
+                        scalar::glyf_coordinates(&flags, axis, &data, &mut out_scalar);
+                    assert_eq!(
+                        (used_simd, out_simd),
+                        (used_scalar, out_scalar),
+                        "{axis:?} groups={groups} data_len={data_len}"
+                    );
+                }
+            }
+        }
+    }
+}

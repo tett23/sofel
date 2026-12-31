@@ -440,3 +440,66 @@ fn adr0405_i1_simple_header_and_flags_match_simple() {
     assert!(h_over.read_flags(&mut vec![0u8; 32]).is_none());
     assert_eq!(h_over.simple(&mut []).err(), g_over.simple().err());
 }
+
+#[test]
+fn adr0446_i2_read_flags_short_tail_and_repeat_boundaries() {
+    use sofel_read::glyf::{ON_CURVE, REPEAT, X_SHORT, Y_SHORT};
+
+    let build = |n_pts: usize, flags_raw: &[u8], tail_bytes: &[u8]| -> Vec<u8> {
+        let mut g = Vec::new();
+        g.extend_from_slice(&1i16.to_be_bytes());
+        g.extend_from_slice(&[0u8; 8]);
+        g.extend_from_slice(&u16::try_from(n_pts - 1).unwrap().to_be_bytes());
+        g.extend_from_slice(&0u16.to_be_bytes());
+        g.extend_from_slice(flags_raw);
+        g.extend_from_slice(tail_bytes);
+        g
+    };
+
+    // Points 1..=15 where flags_raw has >= 8 bytes available after it (x/y coordinates follow)
+    // and where repeats either fall inside left < 8 or beyond left (in coord bytes!).
+    for n_pts in 1..=15usize {
+        // Case A: no repeats in flags, coordinate bytes intentionally have 0x08 (REPEAT bit) right after flags!
+        let flags_a: Vec<u8> = (0..n_pts)
+            .map(|i| ON_CURVE | if i % 2 == 0 { X_SHORT } else { Y_SHORT })
+            .collect();
+        let coord_tail = [REPEAT | ON_CURVE; 16];
+        let ga = build(n_pts, &flags_a, &coord_tail);
+        let ha = Glyph::new(&ga).unwrap().simple_header().unwrap();
+        let mut out_a = vec![0u8; n_pts + 16];
+        let rem_a = ha.read_flags(&mut out_a).unwrap();
+        assert_eq!(&out_a[..n_pts], flags_a.as_slice(), "no-repeat n={n_pts}");
+        assert_eq!(rem_a, &coord_tail[..], "no-repeat rem n={n_pts}");
+        let mut exact_a = vec![0u8; n_pts];
+        let rem_exact = ha.read_flags(&mut exact_a).unwrap();
+        assert_eq!(exact_a, flags_a);
+        assert_eq!(rem_exact, &coord_tail[..]);
+
+        // Case B: repeat inside the last < 8 points (when n_pts >= 2).
+        if n_pts >= 2 {
+            let rep_count = u8::try_from(n_pts - 2).unwrap();
+            let flags_b = [ON_CURVE, ON_CURVE | X_SHORT | REPEAT, rep_count];
+            let gb = build(n_pts, &flags_b, &coord_tail);
+            let hb = Glyph::new(&gb).unwrap().simple_header().unwrap();
+            let mut out_b = vec![0u8; n_pts + 16];
+            let rem_b = hb.read_flags(&mut out_b).unwrap();
+            assert_eq!(out_b[0], ON_CURVE);
+            assert!(
+                out_b[1..n_pts]
+                    .iter()
+                    .all(|&f| f == (ON_CURVE | X_SHORT | REPEAT))
+            );
+            assert_eq!(rem_b, &coord_tail[..], "repeat rem n={n_pts}");
+        }
+    }
+
+    // Overrun repeat in < 8 tail must return None.
+    let g_over = build(5, &[ON_CURVE | REPEAT, 5], &[0u8; 16]);
+    let h_over = Glyph::new(&g_over).unwrap().simple_header().unwrap();
+    assert!(h_over.read_flags(&mut vec![0u8; 21]).is_none());
+
+    // Truncated source before left flags finishes must return None.
+    let g_short = build(5, &[ON_CURVE, ON_CURVE, ON_CURVE], &[]);
+    let h_short = Glyph::new(&g_short).unwrap().simple_header().unwrap();
+    assert!(h_short.read_flags(&mut vec![0u8; 21]).is_none());
+}
