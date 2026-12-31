@@ -1,60 +1,140 @@
 //! Traverse the LookupList before building shaping accelerators.
 use super::super::{Lookup, LookupList, counted, uint};
 use super::{
-    children::{self, Budget},
+    children::{self, Budget, TableMemo},
     target,
 };
 use crate::{ReadError, be, gpos, gsub};
 
-pub(super) fn coverage(data: &[u8], budget: &mut Budget) -> bool {
+pub(super) enum Cost {
+    Invalid,
+    Unknown,
+    Bytes(usize),
+}
+
+pub(super) fn coverage_cost(data: &[u8]) -> Cost {
     let Some(format) = be::u16_at(data, 0) else {
-        return false;
+        return Cost::Invalid;
     };
     let (count_width, size) = match format {
         1 => (2usize, 2usize),
         2 => (2, 6),
         3 => (3, 3),
         4 => (3, 9),
-        _ => return true,
+        _ => return Cost::Unknown,
     };
     let Ok((_, records)) = counted(data, 2, count_width, size) else {
-        return false;
+        return Cost::Invalid;
     };
-    budget.take(records.len())
+    Cost::Bytes(records.len())
 }
 
-pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
+pub(super) fn coverage(data: &[u8], budget: &mut Budget) -> bool {
+    match coverage_cost(data) {
+        Cost::Invalid => false,
+        Cost::Unknown => true,
+        Cost::Bytes(n) => budget.take(n),
+    }
+}
+
+pub(super) fn coverage_memo(data: &[u8], budget: &mut Budget, memo: &mut TableMemo) -> bool {
+    let rel = memo.subslice_rel(data);
+    if let Some(r) = rel
+        && let Some(cost_plus_1) = memo.get(r, false)
+    {
+        return children::apply_cost(cost_plus_1, budget);
+    }
+    match coverage_cost(data) {
+        Cost::Invalid => false,
+        Cost::Unknown => {
+            if let Some(r) = rel {
+                memo.put(r, false, 0);
+            }
+            true
+        }
+        Cost::Bytes(n) => {
+            if let Some(r) = rel
+                && let Some(cost_plus_1) = u32::try_from(n).ok().and_then(|v| v.checked_add(1))
+            {
+                memo.put(r, false, cost_plus_1);
+            }
+            budget.take(n)
+        }
+    }
+}
+
+pub(super) fn class_bytes_cost(data: &[u8]) -> Cost {
     let Some(format) = be::u16_at(data, 0) else {
-        return false;
+        return Cost::Invalid;
     };
     let (at, count_width, size) = match format {
         1 => {
             if data.len() < 4 {
-                return false;
+                return Cost::Invalid;
             }
             (4usize, 2usize, 2usize)
         }
         2 => (2, 2, 6),
         3 => {
             if data.len() < 5 {
-                return false;
+                return Cost::Invalid;
             }
             (5, 3, 3)
         }
         4 => (2, 3, 8),
-        _ => return true,
+        _ => return Cost::Unknown,
     };
     let Ok((_, records)) = counted(data, at, count_width, size) else {
-        return false;
+        return Cost::Invalid;
     };
-    budget.take(records.len())
+    Cost::Bytes(records.len())
+}
+
+pub(super) fn class_bytes_memo(data: &[u8], budget: &mut Budget, memo: &mut TableMemo) -> bool {
+    let rel = memo.subslice_rel(data);
+    if let Some(r) = rel
+        && let Some(cost_plus_1) = memo.get(r, true)
+    {
+        return children::apply_cost(cost_plus_1, budget);
+    }
+    match class_bytes_cost(data) {
+        Cost::Invalid => false,
+        Cost::Unknown => {
+            if let Some(r) = rel {
+                memo.put(r, true, 0);
+            }
+            true
+        }
+        Cost::Bytes(n) => {
+            if let Some(r) = rel
+                && let Some(cost_plus_1) = u32::try_from(n).ok().and_then(|v| v.checked_add(1))
+            {
+                memo.put(r, true, cost_plus_1);
+            }
+            budget.take(n)
+        }
+    }
+}
+
+pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
+    match class_bytes_cost(data) {
+        Cost::Invalid => false,
+        Cost::Unknown => true,
+        Cost::Bytes(n) => budget.take(n),
+    }
 }
 
 fn known(ty: u16, positioning: bool) -> bool {
     (1..=if positioning { 9 } else { 8 }).contains(&ty)
 }
 
-fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -> bool {
+fn subtable_body(
+    data: &[u8],
+    ty: u16,
+    positioning: bool,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> bool {
     let Some(fmt) = be::u16_at(data, 0) else {
         return false;
     };
@@ -217,12 +297,12 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     }
                 }
             }
-            gpos::CONTEXT => match children::context_body(data, fmt, budget) {
+            gpos::CONTEXT => match children::context_body(data, fmt, budget, memo) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
             },
-            gpos::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget) {
+            gpos::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget, memo) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
@@ -301,12 +381,12 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     return false;
                 }
             }
-            gsub::CONTEXT => match children::context_body(data, fmt, budget) {
+            gsub::CONTEXT => match children::context_body(data, fmt, budget, memo) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
             },
-            gsub::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget) {
+            gsub::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget, memo) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
@@ -332,8 +412,8 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                 let Ok((_, subs)) = counted(data, at, gw, gw) else {
                     return false;
                 };
-                let ok = children::covers(data, backtrack, gw, budget)
-                    && children::covers(data, lookahead, gw, budget)
+                let ok = children::covers(data, backtrack, gw, budget, memo)
+                    && children::covers(data, lookahead, gw, budget, memo)
                     && budget.take(subs.len());
                 if !ok {
                     return false;
@@ -352,16 +432,33 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
         _ => fmt == 2,
     };
     let width: usize = if wide { 4 } else { 2 };
+    let is_context =
+        ty == context.0 || ty == context.1 || (!positioning && ty == gsub::REVERSE_CHAIN_SINGLE);
+    if is_context {
+        let mut reference =
+            |field: usize, check: fn(&[u8], &mut Budget, &mut TableMemo) -> bool| {
+                uint(data, field, width)
+                    .is_some_and(|off| target(data, off, |d| check(d, budget, memo)))
+            };
+        if !reference(2, coverage_memo) {
+            return false;
+        }
+        if matches!(fmt, 2 | 5) && (ty == context.0 || ty == context.1) {
+            let count = if ty == context.0 { 1 } else { 3 };
+            return (1usize..=count).all(|i| {
+                reference(
+                    2usize.saturating_add(i.saturating_mul(width)),
+                    class_bytes_memo,
+                )
+            });
+        }
+        return true;
+    }
     let mut reference = |field: usize, check: fn(&[u8], &mut Budget) -> bool| {
         uint(data, field, width).is_some_and(|off| target(data, off, |d| check(d, budget)))
     };
     if !reference(2, coverage) {
         return false;
-    }
-    if matches!(fmt, 2 | 5) && (ty == context.0 || ty == context.1) {
-        let count = if ty == context.0 { 1 } else { 3 };
-        return (1usize..=count)
-            .all(|i| reference(2usize.saturating_add(i.saturating_mul(width)), class_bytes));
     }
     if positioning && matches!(ty, 4..=6) {
         return reference(2usize.saturating_add(width), coverage)
@@ -370,7 +467,13 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
     true
 }
 
-fn extension_subtable(data: &[u8], positioning: bool, extension: u16, budget: &mut Budget) -> bool {
+fn extension_subtable(
+    data: &[u8],
+    positioning: bool,
+    extension: u16,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> bool {
     let Some(fmt) = be::u16_at(data, 0) else {
         return false;
     };
@@ -383,11 +486,17 @@ fn extension_subtable(data: &[u8], positioning: bool, extension: u16, budget: &m
     inner != extension
         && (!known(inner, positioning)
             || target(data, offset, |t| {
-                subtable_body(t, inner, positioning, budget)
+                subtable_body(t, inner, positioning, budget, memo)
             }))
 }
 
-fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, budget: &mut Budget) -> bool {
+fn lookup(
+    value: Lookup<'_>,
+    positioning: bool,
+    visited: &mut usize,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> bool {
     let extension = if positioning {
         gpos::EXTENSION
     } else {
@@ -409,7 +518,7 @@ fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, budget: &mu
                 Some(off) => value
                     .data()
                     .get(usize::from(off)..)
-                    .is_some_and(|d| extension_subtable(d, positioning, extension, budget)),
+                    .is_some_and(|d| extension_subtable(d, positioning, extension, budget, memo)),
                 None => false,
             };
         }
@@ -432,7 +541,9 @@ fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, budget: &mu
             || (0..n).all(|i| {
                 value.subtable_data(i).is_some_and(|d| {
                     be::u32_at(d, 4).is_some_and(|off| {
-                        target(d, off, |t| subtable_body(t, first, positioning, budget))
+                        target(d, off, |t| {
+                            subtable_body(t, first, positioning, budget, memo)
+                        })
                     })
                 })
             });
@@ -443,7 +554,7 @@ fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, budget: &mu
             Some(off) => value
                 .data()
                 .get(usize::from(off)..)
-                .is_some_and(|d| subtable_body(d, ty, positioning, budget)),
+                .is_some_and(|d| subtable_body(d, ty, positioning, budget, memo)),
             None => false,
         })
 }
@@ -453,10 +564,11 @@ pub(super) fn inspect(
     positioning: bool,
     budget: &mut Budget,
     visited: &mut usize,
+    memo: &mut TableMemo,
 ) -> bool {
     budget.take(list.offsets.len())
         && (0..list.len()).all(|i| match list.lookup(i) {
-            Ok(Some(value)) => lookup(value, positioning, visited, budget),
+            Ok(Some(value)) => lookup(value, positioning, visited, budget, memo),
             Ok(None) => true,
             Err(_) => false,
         })

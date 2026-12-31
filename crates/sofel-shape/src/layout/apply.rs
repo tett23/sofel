@@ -17,8 +17,8 @@ use sofel_font::read::GlyphId;
 use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
 use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray, Lookup,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, Coverage, CoverageArray,
+    GlyphArray, Lookup, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
 use super::chain_rules::{CompiledSetView, FlatChainRule};
@@ -4362,6 +4362,25 @@ pub(crate) fn apply_context<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
 ) -> bool {
+    apply_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+}
+
+/// Applies `SequenceContext` on the cold path when the current glyph is
+/// already known to be covered by the subtable's primary coverage.
+pub(crate) fn apply_context_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &SequenceContext<'a>,
+) -> bool {
+    apply_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+}
+
+#[inline(always)]
+fn apply_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &SequenceContext<'a>,
+    digest_second: Digest,
+    context_id: Option<ContextSubtableId>,
+) -> bool {
     let glyph = GlyphId(
         c.buffer
             .soa
@@ -4391,7 +4410,7 @@ pub(crate) fn apply_context<'p, 'a, const TRACK_UNSAFE: bool>(
             class_def,
             rule_sets,
         } => {
-            if coverage.get(glyph).is_none() {
+            if !FIRST_COVERED && coverage.get(glyph).is_none() {
                 return false;
             }
             let _ = digest_second;
@@ -4455,9 +4474,11 @@ pub(crate) fn apply_context<'p, 'a, const TRACK_UNSAFE: bool>(
                     },
                 )
             } else {
-                let first = coverages.get(0).ok().flatten();
-                if first.and_then(|f| f.get(glyph)).is_none() {
-                    return false;
+                if !FIRST_COVERED {
+                    let first = coverages.get(0).ok().flatten();
+                    if first.and_then(|f| f.get(glyph)).is_none() {
+                        return false;
+                    }
                 }
                 (coverages.len(), MatchFn::Coverage(*coverages, 1))
             };
@@ -5998,6 +6019,25 @@ pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
 ) -> bool {
+    apply_chain_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+}
+
+/// Applies `ChainedSequenceContext` on the cold path when the current glyph
+/// is already known to be covered by the subtable's primary coverage.
+pub(crate) fn apply_chain_context_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &ChainedSequenceContext<'a>,
+) -> bool {
+    apply_chain_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+}
+
+#[inline(always)]
+fn apply_chain_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &ChainedSequenceContext<'a>,
+    digest_second: Digest,
+    context_id: Option<ContextSubtableId>,
+) -> bool {
     let glyph = GlyphId(
         c.buffer
             .soa
@@ -6029,7 +6069,7 @@ pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
             lookahead_class_def,
             rule_sets,
         } => {
-            if coverage.get(glyph).is_none() {
+            if !FIRST_COVERED && coverage.get(glyph).is_none() {
                 return false;
             }
             let _ = digest_second;
@@ -6066,7 +6106,7 @@ pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
             input,
             lookahead,
             lookups,
-        } => apply_chain_coverages::<TRACK_UNSAFE>(
+        } => apply_chain_coverages::<TRACK_UNSAFE, FIRST_COVERED>(
             c,
             glyph,
             *backtrack,
@@ -6081,7 +6121,7 @@ pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[cfg_attr(debug_assertions, inline(never))]
 #[allow(clippy::too_many_arguments)]
-fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool>(
+fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     glyph: GlyphId,
     backtrack: CoverageArray<'a>,
@@ -6164,9 +6204,11 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool>(
                 ),
             )
         } else {
-            let first = input.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
-                return false;
+            if !FIRST_COVERED {
+                let first = input.get(0).ok().flatten();
+                if first.and_then(|f| f.get(glyph)).is_none() {
+                    return false;
+                }
             }
             (
                 (backtrack.len(), MatchFn::Coverage(backtrack, 0)),
@@ -6898,10 +6940,156 @@ fn apply_present<const TRACK_UNSAFE: bool>(
     }
 }
 
+const COLD_LEN_LIMIT: usize = 32;
+
 struct ColdEntry<T> {
     pos: usize,
     table: T,
     hit_mask: u32,
+}
+
+struct ColdUnique {
+    cps: [u32; COLD_LEN_LIMIT],
+    masks: [u32; COLD_LEN_LIMIT],
+    len: usize,
+}
+
+impl ColdUnique {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            cps: [0; COLD_LEN_LIMIT],
+            masks: [0; COLD_LEN_LIMIT],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn populate(&mut self, codepoints: &[u32], active_props: u32) {
+        self.len = 0;
+        let mut rem = active_props;
+        while rem != 0 {
+            let j = rem.trailing_zeros() as usize;
+            rem &= rem.wrapping_sub(1);
+            let Some(&cp) = codepoints.get(j) else {
+                break;
+            };
+            let bit = 1u32 << j;
+            let mut found = false;
+            for (u_cp, u_mask) in self
+                .cps
+                .get(..self.len)
+                .unwrap_or(&[])
+                .iter()
+                .zip(self.masks.get_mut(..self.len).unwrap_or(&mut []))
+            {
+                if *u_cp == cp {
+                    *u_mask |= bit;
+                    found = true;
+                    break;
+                }
+            }
+            if !found
+                && let (Some(c_slot), Some(m_slot)) =
+                    (self.cps.get_mut(self.len), self.masks.get_mut(self.len))
+            {
+                *c_slot = cp;
+                *m_slot = bit;
+                self.len = self.len.wrapping_add(1);
+            }
+        }
+    }
+
+    #[inline]
+    fn hit_mask(&self, cov: &Coverage<'_>) -> u32 {
+        if cov.format() == 0 || cov.num_records() == 0 {
+            return 0;
+        }
+        let mut hit_mask = 0u32;
+        for (&cp, &mask) in self
+            .cps
+            .get(..self.len)
+            .unwrap_or(&[])
+            .iter()
+            .zip(self.masks.get(..self.len).unwrap_or(&[]))
+        {
+            if cov.get(GlyphId(cp)).is_some() {
+                hit_mask |= mask;
+            }
+        }
+        hit_mask
+    }
+}
+
+enum ColdGlyphs<'a, 'b> {
+    Single { cp: u32, bit: u32 },
+    Direct { cps: &'a [u32], active_props: u32 },
+    Unique(&'b ColdUnique),
+}
+
+impl<'a, 'b> ColdGlyphs<'a, 'b> {
+    #[inline]
+    fn from_active(
+        cps: &'a [u32],
+        active_props: u32,
+        num_subtables: usize,
+        unique_opt: &'b mut Option<ColdUnique>,
+    ) -> Self {
+        if active_props.count_ones() == 1 {
+            let j = active_props.trailing_zeros() as usize;
+            return Self::Single {
+                cp: cps.get(j).copied().unwrap_or(0),
+                bit: 1u32 << j,
+            };
+        }
+        if num_subtables <= 1 {
+            return Self::Direct { cps, active_props };
+        }
+        let unique = unique_opt.get_or_insert_with(ColdUnique::new);
+        unique.populate(cps, active_props);
+        Self::Unique(unique)
+    }
+
+    #[inline]
+    fn hit_mask(&self, cov: &Coverage<'_>) -> u32 {
+        if cov.format() == 0 || cov.num_records() == 0 {
+            return 0;
+        }
+        match self {
+            Self::Single { cp, bit } => {
+                if cov.get(GlyphId(*cp)).is_some() {
+                    *bit
+                } else {
+                    0
+                }
+            }
+            Self::Direct { cps, active_props } => {
+                let mut hit_mask = 0u32;
+                let mut rem = *active_props;
+                let mut prev: Option<(u32, bool)> = None;
+                while rem != 0 {
+                    let j = rem.trailing_zeros() as usize;
+                    rem &= rem.wrapping_sub(1);
+                    let Some(&cp) = cps.get(j) else {
+                        break;
+                    };
+                    let matched = match prev {
+                        Some((p, hit)) if p == cp => hit,
+                        _ => {
+                            let hit = cov.get(GlyphId(cp)).is_some();
+                            prev = Some((cp, hit));
+                            hit
+                        }
+                    };
+                    if matched {
+                        hit_mask |= 1u32 << j;
+                    }
+                }
+                hit_mask
+            }
+            Self::Unique(unique) => unique.hit_mask(cov),
+        }
+    }
 }
 
 struct ColdScratch<T> {
@@ -7014,7 +7202,7 @@ fn active_mask_u32(buffer: &Buffer, mask: Mask) -> u32 {
     for (j, &m) in buffer
         .soa
         .masks
-        .get(..buffer.len.min(32))
+        .get(..buffer.len.min(COLD_LEN_LIMIT))
         .unwrap_or_default()
         .iter()
         .enumerate()
@@ -7032,6 +7220,9 @@ fn filter_props_mask(
     active_mask: u32,
     props: u32,
 ) -> u32 {
+    if props == 0 {
+        return active_mask;
+    }
     let mut filtered = 0u32;
     let mut rem = active_mask;
     while rem != 0 {
@@ -7048,6 +7239,7 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     index: usize,
     scratch: &ColdScratch<SubstSubtable<'a>>,
+    union_hit_mask: u32,
     skipped_any: bool,
     has_context: bool,
 ) -> bool {
@@ -7056,6 +7248,11 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
     let mut ret = false;
     let mut hit_mask_valid = true;
     let mut raw_fallback = false;
+    let first_at = union_hit_mask.trailing_zeros() as usize;
+    if first_at > 0 && first_at < c.buffer.len && !c.buffer.next_glyphs(first_at) {
+        c.buffer.sync();
+        return false;
+    }
     while c.buffer.successful && advance_to_next_match(c, index, Digest::full()) {
         let applied = if raw_fallback {
             apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
@@ -7063,11 +7260,17 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
             let at = c.buffer.idx;
             let mut ok = false;
             for entry in scratch.iter() {
-                if hit_mask_valid && at < 32 && (entry.hit_mask & (1u32 << at)) == 0 {
+                if hit_mask_valid && (at >= COLD_LEN_LIMIT || (entry.hit_mask & (1u32 << at)) == 0)
+                {
                     continue;
                 }
                 c.subtable_index = Some(entry.pos);
-                if super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None) {
+                let matched = if hit_mask_valid {
+                    super::gsub::apply_cold::<TRACK_UNSAFE>(c, &entry.table)
+                } else {
+                    super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None)
+                };
+                if matched {
                     ok = true;
                     hit_mask_valid = false;
                     if skipped_any
@@ -7115,11 +7318,18 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
             } else {
                 let mut ok = false;
                 for entry in scratch.iter() {
-                    if hit_mask_valid && at < 32 && (entry.hit_mask & (1u32 << at)) == 0 {
+                    if hit_mask_valid
+                        && (at >= COLD_LEN_LIMIT || (entry.hit_mask & (1u32 << at)) == 0)
+                    {
                         continue;
                     }
                     c.subtable_index = Some(entry.pos);
-                    if super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None) {
+                    let matched = if hit_mask_valid {
+                        super::gsub::apply_cold::<TRACK_UNSAFE>(c, &entry.table)
+                    } else {
+                        super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None)
+                    };
+                    if matched {
                         ok = true;
                         hit_mask_valid = false;
                         if skipped_any
@@ -7149,41 +7359,45 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
 
 fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    index: usize,
     scratch: &ColdScratch<PosSubtable<'a>>,
+    union_hit_mask: u32,
 ) -> bool {
     c.buffer.idx = 0;
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match(c, index, Digest::full()) {
-        let at = c.buffer.idx;
+    let mut rem = union_hit_mask;
+    while rem != 0 && c.buffer.successful {
+        let at = rem.trailing_zeros() as usize;
+        rem &= rem.wrapping_sub(1);
+        if at >= c.buffer.len {
+            break;
+        }
+        if at < c.buffer.idx {
+            continue;
+        }
+        c.buffer.idx = at;
+        let bit = 1u32 << at;
         let mut applied = false;
         for entry in scratch.iter() {
-            if at < 32 && (entry.hit_mask & (1u32 << at)) == 0 {
+            if entry.hit_mask & bit == 0 {
                 continue;
             }
             c.subtable_index = Some(entry.pos);
-            if super::gpos::apply::<TRACK_UNSAFE>(
-                c,
-                &entry.table,
-                None,
-                None,
-                None,
-                Digest::full(),
-                None,
-            ) {
+            if super::gpos::apply_cold::<TRACK_UNSAFE>(c, &entry.table) {
                 applied = true;
                 break;
             }
         }
         if applied {
             ret = true;
-        } else {
-            let _ = c.buffer.next_glyph();
         }
+    }
+    if c.buffer.successful {
+        c.buffer.idx = c.buffer.len;
     }
     ret
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
@@ -7196,6 +7410,7 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
     per_syllable: bool,
     active_mask: u32,
     scratch: &mut ColdScratch<SubstSubtable<'a>>,
+    unique_opt: &mut Option<ColdUnique>,
 ) {
     let props = raw_lookup_props(raw);
     let active_props = filter_props_mask(c, active_mask, props);
@@ -7203,32 +7418,30 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
         return;
     }
     scratch.clear();
-    let len = c.buffer.len.min(32);
+    let len = c.buffer.len.min(COLD_LEN_LIMIT);
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let glyphs = ColdGlyphs::from_active(cps, active_props, raw.num_subtables(), unique_opt);
     let mut skipped_any = false;
     let mut has_context = false;
+    let mut union_hit_mask = 0u32;
     let mut pos = 0usize;
     for k in 0..raw.num_subtables() {
-        let Ok(table) = gsub_view::subtable(&raw, k) else {
+        let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&raw, k) else {
             continue;
         };
-        let cov = subst_coverage(&table);
-        let mut hit_mask = 0u32;
-        let mut rem = active_props;
-        while rem != 0 {
-            let j = rem.trailing_zeros() as usize;
-            rem &= rem.wrapping_sub(1);
-            if let Some(&cp) = cps.get(j)
-                && cov.get(GlyphId(cp)).is_some()
-            {
-                hit_mask |= 1u32 << j;
-            }
-        }
+        let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
+            continue;
+        };
+        let hit_mask = glyphs.hit_mask(&cov);
         if hit_mask != 0 {
+            let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
+                continue;
+            };
             has_context |= matches!(
                 table,
                 SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
             );
+            union_hit_mask |= hit_mask;
             scratch.push(ColdEntry {
                 pos,
                 table,
@@ -7254,12 +7467,20 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool>(
         return;
     }
     if !reverse {
-        apply_forward_cold_gsub::<TRACK_UNSAFE>(c, index, scratch, skipped_any, has_context);
+        apply_forward_cold_gsub::<TRACK_UNSAFE>(
+            c,
+            index,
+            scratch,
+            union_hit_mask,
+            skipped_any,
+            has_context,
+        );
     } else {
         apply_backward_cold_gsub::<TRACK_UNSAFE>(c, index, scratch, skipped_any, has_context);
     }
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
@@ -7272,6 +7493,7 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
     per_syllable: bool,
     active_mask: u32,
     scratch: &mut ColdScratch<PosSubtable<'a>>,
+    unique_opt: &mut Option<ColdUnique>,
 ) {
     let props = raw_lookup_props(raw);
     let active_props = filter_props_mask(c, active_mask, props);
@@ -7279,26 +7501,24 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
         return;
     }
     scratch.clear();
-    let len = c.buffer.len.min(32);
+    let len = c.buffer.len.min(COLD_LEN_LIMIT);
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let glyphs = ColdGlyphs::from_active(cps, active_props, raw.num_subtables(), unique_opt);
+    let mut union_hit_mask = 0u32;
     let mut pos = 0usize;
     for k in 0..raw.num_subtables() {
-        let Ok(table) = gpos_view::subtable(&raw, k) else {
+        let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&raw, k) else {
             continue;
         };
-        let cov = pos_coverage(&table);
-        let mut hit_mask = 0u32;
-        let mut rem = active_props;
-        while rem != 0 {
-            let j = rem.trailing_zeros() as usize;
-            rem &= rem.wrapping_sub(1);
-            if let Some(&cp) = cps.get(j)
-                && cov.get(GlyphId(cp)).is_some()
-            {
-                hit_mask |= 1u32 << j;
-            }
-        }
+        let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
+            continue;
+        };
+        let hit_mask = glyphs.hit_mask(&cov);
         if hit_mask != 0 {
+            let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
+                continue;
+            };
+            union_hit_mask |= hit_mask;
             scratch.push(ColdEntry {
                 pos,
                 table,
@@ -7320,13 +7540,16 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
     if c.buffer.len == 0 || c.lookup_mask == 0 {
         return;
     }
-    apply_forward_cold_gpos::<TRACK_UNSAFE>(c, index, scratch);
+    apply_forward_cold_gpos::<TRACK_UNSAFE>(c, scratch, union_hit_mask);
 }
 
 /// A buffer's first run shorter than this is applied without the tables
 /// that later runs repay: which lookups start at a glyph, the rules by
 /// neighbour, and the sets of contexts and pairs.
 const WARM_RUN: usize = 128;
+
+const COLD_MULTI_LEN_LIMIT: usize = 16;
+const COLD_SUBTABLE_LIMIT: usize = 64;
 
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
 /// pauses between stages.
@@ -7383,6 +7606,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     }
     let mut cold_scratch = ColdTableScratch::Uninit;
     let mut parsed_cache = use_lazy.then(LazyParsedCache::default);
+    let mut cold_unique: Option<ColdUnique> = None;
     let is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
     let mut i = 0usize;
     for stage in stages {
@@ -7423,7 +7647,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                         } else {
                             if !is_warm {
                                 let len = c.buffer.len;
-                                if len <= 32 {
+                                if len <= COLD_LEN_LIMIT {
                                     let active_mask = active_mask_u32(c.buffer, lookup.mask);
                                     if active_mask == 0 {
                                         continue;
@@ -7435,7 +7659,12 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                                     else {
                                         continue;
                                     };
-                                    if raw.num_subtables() <= 1 {
+                                    let max_subs = if len <= COLD_MULTI_LEN_LIMIT {
+                                        COLD_SUBTABLE_LIMIT
+                                    } else {
+                                        1
+                                    };
+                                    if raw.num_subtables() <= max_subs {
                                         apply_cold_gsub_lookup::<TRACK_UNSAFE>(
                                             &mut c,
                                             raw,
@@ -7447,6 +7676,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                                             lookup.per_syllable,
                                             active_mask,
                                             cold_scratch.gsub_mut(),
+                                            &mut cold_unique,
                                         );
                                         continue;
                                     }
@@ -7477,7 +7707,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                                 entry.accel_built,
                             )
                         }
-                    } else if c.buffer.len <= 32 {
+                    } else if c.buffer.len <= COLD_LEN_LIMIT {
                         let active_mask = active_mask_u32(c.buffer, lookup.mask);
                         if active_mask == 0 {
                             continue;
@@ -7501,6 +7731,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                             lookup.per_syllable,
                             active_mask,
                             cold_scratch.gsub_mut(),
+                            &mut cold_unique,
                         );
                         continue;
                     } else {
@@ -7551,7 +7782,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                     } else {
                         if !is_warm {
                             let len = c.buffer.len;
-                            if len <= 32 {
+                            if len <= COLD_LEN_LIMIT {
                                 let active_mask = active_mask_u32(c.buffer, lookup.mask);
                                 if active_mask == 0 {
                                     continue;
@@ -7564,7 +7795,12 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                                 else {
                                     continue;
                                 };
-                                if raw.num_subtables() <= 1 {
+                                let max_subs = if len <= COLD_MULTI_LEN_LIMIT {
+                                    COLD_SUBTABLE_LIMIT
+                                } else {
+                                    1
+                                };
+                                if raw.num_subtables() <= max_subs {
                                     apply_cold_gpos_lookup::<TRACK_UNSAFE>(
                                         &mut c,
                                         raw,
@@ -7576,6 +7812,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                                         lookup.per_syllable,
                                         active_mask,
                                         cold_scratch.gpos_mut(),
+                                        &mut cold_unique,
                                     );
                                     continue;
                                 }
@@ -7604,7 +7841,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                             entry.accel_built,
                         )
                     }
-                } else if c.buffer.len <= 32 {
+                } else if c.buffer.len <= COLD_LEN_LIMIT {
                     let active_mask = active_mask_u32(c.buffer, lookup.mask);
                     if active_mask == 0 {
                         continue;
@@ -7628,6 +7865,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                         lookup.per_syllable,
                         active_mask,
                         cold_scratch.gpos_mut(),
+                        &mut cold_unique,
                     );
                     continue;
                 } else {

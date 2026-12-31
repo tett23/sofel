@@ -14,7 +14,10 @@ use sofel_font::read::{GlyphId, ReadError, be, device::Device, layout::lookup_fl
 use sofel_font::var::{HbF32, StoreKind};
 use sofel_geom::float::i32_to_f32;
 
-use super::apply::{ApplyContext, Match, Which, apply_chain_context, apply_context};
+use super::apply::{
+    ApplyContext, Match, Which, apply_chain_context, apply_chain_context_cold, apply_context,
+    apply_context_cold,
+};
 use super::pair_cache::Kept;
 use crate::buffer::{Buffer, Pos, scratch};
 use crate::digest::Digest;
@@ -548,13 +551,51 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
+    apply_with::<TRACK_UNSAFE, false>(
+        c,
+        s,
+        index,
+        lazy_pair_idx,
+        lazy_pair_cov_map,
+        digest_second,
+        context_id,
+    )
+}
+
+/// Applies a positioning subtable on the cold path when the current glyph is
+/// already known to be covered by the subtable's primary coverage.
+pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+) -> bool {
+    apply_with::<TRACK_UNSAFE, true>(c, s, None, None, None, Digest::full(), None)
+}
+
+#[inline(always)]
+fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+    index: Option<&super::pair_index::PairIndex>,
+    lazy_pair_idx: Option<u32>,
+    lazy_pair_cov_map: Option<u32>,
+    digest_second: Digest,
+    context_id: Option<super::context_index::ContextSubtableId>,
+) -> bool {
     let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
     match s {
         PosSubtable::Context(ctx) => {
-            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            if FIRST_COVERED {
+                apply_context_cold::<TRACK_UNSAFE>(c, ctx)
+            } else {
+                apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            }
         }
         PosSubtable::ChainContext(ctx) => {
-            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            if FIRST_COVERED {
+                apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
+            } else {
+                apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            }
         }
         PosSubtable::Single { .. } | PosSubtable::SingleArray { .. } => {
             apply_single_pos(c, s, glyph)

@@ -248,6 +248,39 @@ fn widths(format: u16, wide: u16) -> Option<(usize, usize)> {
     }
 }
 
+/// Reads only the primary [`Coverage`] of the subtable at `data` as lookup
+/// type `ty` (not an extension) without constructing the full subtable view.
+pub fn primary_coverage(ty: u16, data: &[u8]) -> Option<Coverage<'_>> {
+    let format = be::u16_at(data, 0)?;
+    match ty {
+        SINGLE => match format {
+            1 | 3 => {
+                let (cw, dw) = if format == 1 {
+                    (2usize, 2usize)
+                } else {
+                    (4, 3)
+                };
+                need(data, cw.saturating_add(dw).saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            2 | 4 => {
+                let cw = if format == 2 { 2usize } else { 4 };
+                need(data, cw.saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            _ => None,
+        },
+        MULTIPLE | ALTERNATE | LIGATURE | REVERSE_CHAIN_SINGLE => {
+            let (cw, _) = widths(format, 2)?;
+            need(data, cw.saturating_add(2)).ok()?;
+            Some(coverage_at(data, 2, cw))
+        }
+        CONTEXT => SequenceContext::primary_coverage(data),
+        CHAIN_CONTEXT => ChainedSequenceContext::primary_coverage(data),
+        _ => None,
+    }
+}
+
 /// Reads the subtable at the start of `data` as lookup type `ty` (not an
 /// extension).
 pub fn parse(ty: u16, data: &[u8]) -> Result<SubstSubtable<'_>, ReadError> {

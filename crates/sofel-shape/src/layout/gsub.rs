@@ -9,8 +9,8 @@ use sofel_font::read::layout::GlyphArray;
 
 use super::apply::{
     ApplyContext, LAZY_PART_REV_BT, LAZY_PART_REV_LA, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL,
-    MatchFn, MatchPositions, Skip, Which, apply_chain_context, apply_context, ligate_input,
-    match_backtrack, match_input, match_lookahead,
+    MatchFn, MatchPositions, Skip, Which, apply_chain_context, apply_chain_context_cold,
+    apply_context, apply_context_cold, ligate_input, match_backtrack, match_input, match_lookahead,
 };
 use super::map::MAX_VALUE;
 use crate::buffer::gprops;
@@ -18,6 +18,25 @@ use crate::digest::Digest;
 
 /// Applies a subtable at the current glyph.
 pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &SubstSubtable<'a>,
+    digest_second: Digest,
+    context_id: Option<super::context_index::ContextSubtableId>,
+) -> bool {
+    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+}
+
+/// Applies a subtable on the cold path when the current glyph is already
+/// known to be covered by the subtable's primary coverage.
+pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &SubstSubtable<'a>,
+) -> bool {
+    apply_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+}
+
+#[inline(always)]
+fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
@@ -91,10 +110,18 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
             apply_ligature_set::<TRACK_UNSAFE>(c, ligs, digest_second)
         }
         SubstSubtable::Context(ctx) => {
-            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            if FIRST_COVERED {
+                apply_context_cold::<TRACK_UNSAFE>(c, ctx)
+            } else {
+                apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            }
         }
         SubstSubtable::ChainContext(ctx) => {
-            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            if FIRST_COVERED {
+                apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
+            } else {
+                apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+            }
         }
         SubstSubtable::ReverseChainSingle {
             coverage,

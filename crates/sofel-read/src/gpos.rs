@@ -754,6 +754,55 @@ fn widths(format: u16, narrow: u16, wide: u16) -> Option<(usize, usize)> {
     }
 }
 
+/// Reads only the primary [`Coverage`] of the subtable at `data` as lookup
+/// type `ty` (not an extension) without constructing the full subtable view.
+pub fn primary_coverage(ty: u16, data: &[u8]) -> Option<Coverage<'_>> {
+    let format = be::u16_at(data, 0)?;
+    match ty {
+        SINGLE => match format {
+            1 | 3 => {
+                let cw = if format == 1 { 2usize } else { 4 };
+                need(data, cw.saturating_add(4)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            2 | 4 => {
+                let cw = if format == 2 { 2usize } else { 4 };
+                need(data, cw.saturating_add(4)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            _ => None,
+        },
+        PAIR => match format {
+            1 | 3 => {
+                let cw = if format == 1 { 2usize } else { 4 };
+                need(data, cw.saturating_add(6)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            2 | 4 => {
+                let cw = if format == 2 { 2usize } else { 4 };
+                let at = cw.saturating_mul(3).saturating_add(10);
+                need(data, at).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            _ => None,
+        },
+        CURSIVE => {
+            let (cw, _) = widths(format, 1, 2)?;
+            need(data, cw.saturating_add(2)).ok()?;
+            Some(coverage_at(data, 2, cw))
+        }
+        MARK_BASE | MARK_LIG | MARK_MARK => {
+            let (cw, _) = widths(format, 1, 2)?;
+            let header = cw.saturating_mul(4).saturating_add(4);
+            need(data, header).ok()?;
+            Some(coverage_at(data, 2, cw))
+        }
+        CONTEXT => SequenceContext::primary_coverage(data),
+        CHAIN_CONTEXT => ChainedSequenceContext::primary_coverage(data),
+        _ => None,
+    }
+}
+
 /// Reads the subtable at the start of `data` as lookup type `ty` (not an
 /// extension).
 pub fn parse(ty: u16, data: &[u8]) -> Result<PosSubtable<'_>, ReadError> {

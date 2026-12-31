@@ -17,22 +17,148 @@ impl Budget {
     }
 }
 
-pub(super) fn covers(base: &[u8], offsets: &[u8], width: usize, budget: &mut Budget) -> bool {
+const MEMO_SLOTS: usize = 256;
+const MEMO_MASK: usize = MEMO_SLOTS - 1;
+const CLASS_KEY_BIT: u32 = 0x8000_0000;
+
+/// Fixed-size stack-allocated memo of validated `Coverage` and `ClassDef`
+/// record byte lengths keyed by offset inside the layout table.
+pub(super) struct TableMemo {
+    base_addr: usize,
+    base_end: usize,
+    slots: Option<[(u32, u32); MEMO_SLOTS]>,
+}
+
+impl TableMemo {
+    pub(super) fn new(data: &[u8]) -> Self {
+        let base_addr = data.as_ptr().addr();
+        Self {
+            base_addr,
+            base_end: base_addr.saturating_add(data.len()),
+            slots: None,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn subslice_rel(&self, slice: &[u8]) -> Option<usize> {
+        let addr = slice.as_ptr().addr();
+        if addr.checked_add(slice.len()) != Some(self.base_end) {
+            return None;
+        }
+        addr.checked_sub(self.base_addr)
+    }
+
+    #[inline(always)]
+    fn key(rel: usize, class: bool) -> Option<u32> {
+        let raw = u32::try_from(rel).ok()?.checked_add(1)?;
+        if raw >= CLASS_KEY_BIT {
+            return None;
+        }
+        Some(if class { raw | CLASS_KEY_BIT } else { raw })
+    }
+
+    #[inline(always)]
+    fn slot_index(rel: usize) -> usize {
+        ((rel >> 1) ^ (rel >> 9)) & MEMO_MASK
+    }
+
+    #[inline(always)]
+    pub(super) fn get(&self, rel: usize, class: bool) -> Option<u32> {
+        let slots = self.slots.as_ref()?;
+        let k = Self::key(rel, class)?;
+        let &(slot_key, cost_plus_1) = slots.get(Self::slot_index(rel))?;
+        (slot_key == k).then_some(cost_plus_1)
+    }
+
+    #[inline(always)]
+    pub(super) fn put(&mut self, rel: usize, class: bool, cost_plus_1: u32) {
+        if let Some(k) = Self::key(rel, class) {
+            let slots = match self.slots {
+                Some(ref mut s) => s,
+                None => self.slots.insert([(0, 0); MEMO_SLOTS]),
+            };
+            if let Some(slot) = slots.get_mut(Self::slot_index(rel)) {
+                *slot = (k, cost_plus_1);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) fn apply_cost(cost_plus_1: u32, budget: &mut Budget) -> bool {
+    match cost_plus_1.checked_sub(1) {
+        None => true,
+        Some(cost) => budget.take(be::to_usize(cost)),
+    }
+}
+
+pub(super) fn covers(
+    base: &[u8],
+    offsets: &[u8],
+    width: usize,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> bool {
     if !budget.take(offsets.len()) {
         return false;
     }
     if width == 2 {
+        let base_rel = memo.subslice_rel(base);
+        let mut prev_off = 0u16;
+        let mut prev_cost = 0u32;
         offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
             let off = u16::from_be_bytes([a, b]);
-            off == 0
-                || base
-                    .get(usize::from(off)..)
-                    .is_some_and(|d| super::lookups::coverage(d, budget))
+            if off == 0 {
+                return true;
+            }
+            if off == prev_off {
+                return apply_cost(prev_cost, budget);
+            }
+            if let Some(b_rel) = base_rel
+                && let Some(rel) = b_rel.checked_add(usize::from(off))
+                && let Some(cost_plus_1) = memo.get(rel, false)
+            {
+                prev_off = off;
+                prev_cost = cost_plus_1;
+                return apply_cost(cost_plus_1, budget);
+            }
+            let Some(d) = base.get(usize::from(off)..) else {
+                return false;
+            };
+            match super::lookups::coverage_cost(d) {
+                super::lookups::Cost::Invalid => false,
+                super::lookups::Cost::Unknown => {
+                    if let Some(b_rel) = base_rel
+                        && let Some(rel) = b_rel.checked_add(usize::from(off))
+                    {
+                        memo.put(rel, false, 0);
+                    }
+                    prev_off = off;
+                    prev_cost = 0;
+                    true
+                }
+                super::lookups::Cost::Bytes(n) => {
+                    if let Some(cost_plus_1) = u32::try_from(n).ok().and_then(|v| v.checked_add(1))
+                    {
+                        if let Some(b_rel) = base_rel
+                            && let Some(rel) = b_rel.checked_add(usize::from(off))
+                        {
+                            memo.put(rel, false, cost_plus_1);
+                        }
+                        prev_off = off;
+                        prev_cost = cost_plus_1;
+                    }
+                    budget.take(n)
+                }
+            }
         })
     } else {
         offsets.chunks_exact(width).all(|chunk| {
-            uint(chunk, 0, width)
-                .is_some_and(|off| target(base, off, |d| super::lookups::coverage(d, budget)))
+            uint(chunk, 0, width).is_some_and(|off| {
+                target(base, off, |d| {
+                    super::lookups::coverage_memo(d, budget, memo)
+                })
+            })
         })
     }
 }
@@ -146,7 +272,12 @@ pub(super) fn single_coverage_budget(
         && budget.take(rec_len)
 }
 
-pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
+pub(super) fn context_body(
+    data: &[u8],
+    fmt: u16,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w_set, w_val) = if fmt == 1 {
@@ -198,13 +329,18 @@ pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option
             if be::slice_at(data, n.saturating_add(6), m).is_none() {
                 return Some(false);
             }
-            Some(covers(data, offsets, width, budget) && budget.take(m))
+            Some(covers(data, offsets, width, budget, memo) && budget.take(m))
         }
         _ => None,
     }
 }
 
-pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
+pub(super) fn chain_body(
+    data: &[u8],
+    fmt: u16,
+    budget: &mut Budget,
+    memo: &mut TableMemo,
+) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w) = if fmt == 1 { (2usize, 2usize) } else { (4, 3) };
@@ -252,9 +388,9 @@ pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<b
                 return Some(false);
             }
             Some(
-                covers(data, backtrack, 2, budget)
-                    && covers(data, input, 2, budget)
-                    && covers(data, lookahead, 2, budget)
+                covers(data, backtrack, 2, budget, memo)
+                    && covers(data, input, 2, budget, memo)
+                    && covers(data, lookahead, 2, budget, memo)
                     && budget.take(lookups.len()),
             )
         }
