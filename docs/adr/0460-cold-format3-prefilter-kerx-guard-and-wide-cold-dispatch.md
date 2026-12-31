@@ -1,6 +1,6 @@
 # ADR 0460: `kerx` 探索省略、単一部分表 `ColdBufferUnique`、冷経路 Format 3 事前フィルタ、および `u128` 二系統冷ディスパッチ
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
