@@ -1626,3 +1626,299 @@ fn adr0433_i3_non_native_vary_phantoms_matches_draw_and_native_hinting() {
         assert!(info_native.cbox.x_max > info_native.cbox.x_min);
     }
 }
+
+#[test]
+fn adr0446_i3_composite_metrics_and_decompose_quads_parity() {
+    // Verify composite glyphs with mixed USE_MY_METRICS=0 and USE_MY_METRICS=1 components,
+    // 1-point off-curve contours, and Scratch::decompose parity with draw.
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let head = Buf::new()
+        .u32(0x0001_0000)
+        .u32(0x0001_0000)
+        .u32(0)
+        .u32(0x5F0F_3CF5)
+        .u16(0)
+        .u16(1000)
+        .i64(0)
+        .i64(0)
+        .i16(0)
+        .i16(0)
+        .i16(300)
+        .i16(300)
+        .u16(0)
+        .u16(8)
+        .i16(2)
+        .i16(1)
+        .i16(0)
+        .done();
+    let maxp = Buf::new()
+        .u32(0x0001_0000)
+        .u16(4)
+        .u16(8)
+        .u16(2)
+        .u16(8)
+        .u16(2)
+        .u16(2)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(2)
+        .u16(0)
+        .done();
+    let hhea = Buf::new()
+        .u32(0x0001_0000)
+        .i16(800)
+        .i16(-200)
+        .i16(0)
+        .u16(1000)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(1)
+        .i16(0)
+        .i16(0)
+        .i64(0)
+        .i16(0)
+        .u16(4)
+        .done();
+    let mut hmtx = Buf::new();
+    for lsb in [0i16, 15, 25, 35] {
+        hmtx = hmtx.u16(600).i16(lsb);
+    }
+    let hmtx = hmtx.done();
+    // g1: simple glyph with contour 0 (3 points: off, on, off) + contour 1 (1 off-curve point)
+    let g1 = vec![
+        0, 2, 0, 15, 0, 0, 0, 120, 0, 120, // header (xMin=15 == lsb=15)
+        0, 2, 0, 3, // endPts = [2, 3]
+        0, 0, // instrLen = 0
+        0x00, 0x01, 0x00, 0x00, // flags: off, on, off, off (all i16)
+        0, 15, 0, 105, 0, 0, 0xff, 0xb0, // dx: 15, +105 (120), 0 (120), -80 (40)
+        0, 0, 0, 0, 0, 120, 0xff, 0xc4, // dy: 0, 0, +120, -60 (60)
+    ];
+    // g2: composite without USE_MY_METRICS (g1 at +10, +20)
+    let g2 = vec![
+        0xff, 0xff, 0, 0, 0, 0, 0, 150, 0, 150, // header (xMin=0 != lsb=25)
+        0x00, 0x02, // ARGS_ARE_XY_VALUES
+        0, 1, // glyph 1
+        10, 20,
+    ];
+    // g3: composite with two components: first without USE_MY_METRICS, second with USE_MY_METRICS
+    let g3 = vec![
+        0xff, 0xff, 0, 0, 0, 0, 0, 200, 0, 200, // header
+        0x00, 0x22, // MORE_COMPONENTS | ARGS_ARE_XY_VALUES
+        0, 1, // glyph 1
+        0, 0, // dx=0, dy=0
+        0x02, 0x02, // ARGS_ARE_XY_VALUES | USE_MY_METRICS
+        0, 1, // glyph 1
+        40, 50, // dx=40, dy=50
+    ];
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in [&[][..], &g1[..], &g2[..], &g3[..]] {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+    let gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 30, 0, 4, 0, 0, // shared at 30, 4 glyphs, short offsets
+        0, 0, 0, 32, // data at 32
+        0, 0, 0, 0, 0, 13, 0, 13, 0, 13, // glyph 1 only (26 bytes)
+        0x40, 0x00, // shared 0 = +1.0
+        // g1: 1 tuple (shared 0, All points: 4 + 4 phantoms = 8)
+        0, 1, 0, 8, 0, 18, 0, 0, // hdr
+        7, 8, 8, 8, 8, 8, 8, 8, 8, // dx = +8
+        7, 4, 4, 4, 4, 4, 4, 4, 4, // dy = +4
+    ];
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let loc =
+        sofel_font::var::Location::from_normalized_16_16(&font, &[sofel_font::read::Fixed(0x8000)]);
+    let outlines = sofel_outline::Outlines::new(font.instance(&loc));
+    for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48)] {
+        for gid in [1u32, 2, 3] {
+            let mut s_draw = Scratch::default();
+            let mut cmd_draw = Vec::new();
+            let info_draw = outlines
+                .draw(
+                    GlyphId(gid),
+                    scale,
+                    &mut s_draw,
+                    &mut FnPen(|c| cmd_draw.push(c)),
+                )
+                .unwrap();
+            let mut s_load = Scratch::default();
+            let info_load = outlines.load(GlyphId(gid), scale, &mut s_load).unwrap();
+            let mut cmd_load = Vec::new();
+            s_load
+                .decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))
+                .unwrap();
+            assert_eq!(info_draw, info_load, "gid={gid} {scale:?}");
+            assert_eq!(cmd_draw, cmd_load, "gid={gid} {scale:?}");
+            // Non-zero offset uses general decompose_contour path.
+            let mut cmd_off = Vec::new();
+            s_load
+                .decompose(Point { x: 5, y: -3 }, 1, &mut FnPen(|c| cmd_off.push(c)))
+                .unwrap();
+            assert_ne!(cmd_off, cmd_load);
+        }
+    }
+
+    // Also test TAG_CUBIC and invalid tag value 2 (single cubic point) via wide GLYF.
+    let wide_head = Buf::new()
+        .u32(0x0001_0000)
+        .u32(0x0001_0000)
+        .u32(0)
+        .u32(0x5F0F_3CF5)
+        .u16(0)
+        .u16(1000)
+        .i64(0)
+        .i64(0)
+        .i16(0)
+        .i16(0)
+        .i16(300)
+        .i16(300)
+        .u16(0)
+        .u16(8)
+        .i16(2)
+        .i16(1)
+        .i16(0)
+        .done();
+    let wide_maxp = Buf::new()
+        .u32(0x0001_0000)
+        .u16(3)
+        .u16(8)
+        .u16(1)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .done();
+    let wide_hhea = Buf::new()
+        .u32(0x0001_0000)
+        .i16(800)
+        .i16(-200)
+        .i16(0)
+        .u16(1000)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(1)
+        .i16(0)
+        .i16(0)
+        .i64(0)
+        .i16(0)
+        .u16(3)
+        .done();
+    let wide_hmtx = Buf::new()
+        .u16(600)
+        .i16(0)
+        .u16(600)
+        .i16(0)
+        .u16(600)
+        .i16(0)
+        .done();
+    // g1: valid 4-point cubic contour (ON, CUBIC, CUBIC, ON)
+    let cg1 = vec![
+        0, 1, 0, 0, 0, 0, 0, 100, 0, 100, // header
+        0, 3, // endPts
+        0, 0, // instrLen
+        0x01, 0x80, 0x80, 0x01, // flags
+        0, 0, 0, 30, 0, 40, 0, 30, // dx
+        0, 0, 0, 80, 0, 0, 0xff, 0xb0, // dy
+    ];
+    // g2: invalid single CUBIC point (tag == 2)
+    let cg2 = vec![
+        0, 1, 0, 0, 0, 0, 0, 10, 0, 10, // header
+        0, 0, // endPts
+        0, 0,    // instrLen
+        0x80, // CUBIC alone -> tag 2
+        0, 10, 0, 10,
+    ];
+    let mut wide_glyf = Vec::new();
+    let mut wide_loca = Vec::new();
+    for g in [&[][..], &cg1[..], &cg2[..]] {
+        wide_loca.extend_from_slice(&u32::try_from(wide_glyf.len()).unwrap().to_be_bytes());
+        wide_glyf.extend_from_slice(g);
+    }
+    wide_loca.extend_from_slice(&u32::try_from(wide_glyf.len()).unwrap().to_be_bytes());
+    let mut wide_tables = vec![
+        (b"GLYF", wide_glyf),
+        (b"LOCA", wide_loca),
+        (b"head", wide_head),
+        (b"hhea", wide_hhea),
+        (b"hmtx", wide_hmtx),
+        (b"maxp", wide_maxp),
+    ];
+    wide_tables.sort_by_key(|(t, _)| **t);
+    let wide_bytes = sfnt(&wide_tables);
+    let wide_font = Font::new(&wide_bytes, 0).unwrap();
+    let wide_outlines = sofel_outline::Outlines::new(wide_font.default_instance());
+    let mut s_cubic = Scratch::default();
+    wide_outlines
+        .load(GlyphId(1), Scale::Unscaled, &mut s_cubic)
+        .unwrap();
+    let mut cmd_cubic_load = Vec::new();
+    s_cubic
+        .decompose(Point::default(), 1, &mut FnPen(|c| cmd_cubic_load.push(c)))
+        .unwrap();
+    let mut cmd_cubic_draw = Vec::new();
+    wide_outlines
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut Scratch::default(),
+            &mut FnPen(|c| cmd_cubic_draw.push(c)),
+        )
+        .unwrap();
+    assert_eq!(cmd_cubic_load, cmd_cubic_draw);
+    assert!(
+        cmd_cubic_load
+            .iter()
+            .any(|c| matches!(c, Command::CubicTo(..)))
+    );
+
+    let mut s_bad = Scratch::default();
+    wide_outlines
+        .load(GlyphId(2), Scale::Unscaled, &mut s_bad)
+        .unwrap();
+    assert_eq!(
+        s_bad.decompose(Point::default(), 1, &mut FnPen(|_| {})),
+        Err(OutlineError::InvalidOutline)
+    );
+}

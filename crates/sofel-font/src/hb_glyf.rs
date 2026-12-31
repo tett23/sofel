@@ -90,7 +90,11 @@ pub(crate) fn control_box(
     scratch.outline.clear();
     scratch.components.clear();
     scratch.positions.clear();
-    let [shift, _] = outline_at(instance, glyph, scratch, &mut budget)?[0];
+    let mut gvar_cache = core::mem::take(&mut scratch.cache.gvar);
+    let resolved = instance.resolve_hb_gvar(Some(&mut gvar_cache));
+    let phantoms = outline_at(instance, glyph, resolved.as_ref(), scratch, &mut budget);
+    scratch.cache.gvar = gvar_cache;
+    let [shift, _] = phantoms?[0];
     let Some((&first, points)) = scratch.outline.split_first() else {
         return Some(sofel_geom::Rect::default());
     };
@@ -159,6 +163,7 @@ fn design_phantoms(font: &Font<'_>, glyph: GlyphId, data: &HbGlyphData<'_>) -> [
 fn outline_at(
     instance: Instance<'_, '_, '_, '_>,
     glyph: GlyphId,
+    gvar: Option<&crate::var::gvar::ResolvedHbGvar<'_>>,
     scratch: &mut GlyphScratch,
     budget: &mut i64,
 ) -> Option<[[f32; 2]; 4]> {
@@ -183,6 +188,7 @@ fn outline_at(
         let count = header.num_points();
         scratch.simple.read(&header)?;
         let end = start.checked_add(count)?;
+        scratch.outline.reserve(count.checked_add(4)?);
         scratch.outline.extend(
             scratch
                 .simple
@@ -192,31 +198,34 @@ fn outline_at(
         if scratch.outline.len() != end {
             return None;
         }
-        scratch.outline.extend(design);
-        instance
-            .hb_gvar_points(
+        scratch.outline.extend_from_slice(&design);
+        if let Some(resolved) = gvar {
+            Instance::hb_gvar_points_resolved(
+                resolved,
                 glyph.0,
                 scratch.outline.get_mut(start..)?,
                 || header.end_points().map(usize::from),
                 &mut scratch.gvar,
-                &mut scratch.cache.gvar,
                 false,
                 budget,
             )
             .ok()?;
+        }
         let phantoms = scratch.outline.get(end..)?.try_into().ok()?;
         scratch.outline.truncate(end);
         return Some(phantoms);
     }
     scratch.stack.push(glyph.0);
-    let result = pushed_composite_at(instance, glyph, data, design, start, scratch, budget);
+    let result = pushed_composite_at(instance, glyph, gvar, data, design, start, scratch, budget);
     scratch.stack.pop();
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pushed_composite_at(
     instance: Instance<'_, '_, '_, '_>,
     glyph: GlyphId,
+    gvar: Option<&crate::var::gvar::ResolvedHbGvar<'_>>,
     data: HbGlyphData<'_>,
     design: [[f32; 2]; 4],
     start: usize,
@@ -242,17 +251,18 @@ fn pushed_composite_at(
     let count = last.checked_sub(first)?;
     scratch.outline.extend(design);
     // Each component is a contour of its own.
-    instance
-        .hb_gvar_points(
+    if let Some(resolved) = gvar {
+        Instance::hb_gvar_points_resolved(
+            resolved,
             glyph.0,
             scratch.outline.get_mut(start..)?,
             || 0..count,
             &mut scratch.gvar,
-            &mut scratch.cache.gvar,
             false,
             budget,
         )
         .ok()?;
+    }
     let end = start.checked_add(count)?;
     let mut phantoms: [[f32; 2]; 4] = scratch.outline.get(end..)?.try_into().ok()?;
     scratch
@@ -266,7 +276,7 @@ fn pushed_composite_at(
             continue;
         }
         let child_at = scratch.outline.len();
-        let child_phantoms = outline_at(instance, component.glyph, scratch, budget)?;
+        let child_phantoms = outline_at(instance, component.glyph, gvar, scratch, budget)?;
         if component.flags & USE_MY_METRICS != 0 {
             phantoms = child_phantoms;
         }

@@ -711,11 +711,13 @@ pub(crate) fn glyf_coordinates(
             let [a, b, c, d, e, f, g, h, ..] = last.to_le_bytes();
             return [a, b, c, d, e, f, g, h];
         }
-        let mut bytes = [0u8; 8];
-        for (to, from) in bytes.iter_mut().zip(data.iter().skip(at)) {
-            *to = *from;
+        let rem = data.get(at..).unwrap_or(&[]);
+        let len = rem.len().min(7);
+        let mut word = 0u64;
+        for &b in rem.get(..len).unwrap_or(&[]).iter().rev() {
+            word = (word << 8) | u64::from(b);
         }
-        bytes
+        word.to_le_bytes()
     }
 
     let bit = axis.bit();

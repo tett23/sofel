@@ -344,17 +344,20 @@ impl<'a> TupleScanner<'a> {
     fn scan_remaining_private_points(&self) -> bool {
         let mut headers = self.headers;
         let mut rem = self.remaining;
-        while rem >= 4
-            && let Some((chunk, rest)) = headers.split_first_chunk::<16>()
-        {
-            let &[_, _, i0a, _, _, _, i1a, _, _, _, i2a, _, _, _, i3a, _] = chunk;
-            if (i0a | i1a | i2a | i3a) & 0xe0 != 0 {
+        while rem != 0 {
+            while rem >= 4
+                && let Some((chunk, rest)) = headers.split_first_chunk::<16>()
+            {
+                let &[_, _, i0a, _, _, _, i1a, _, _, _, i2a, _, _, _, i3a, _] = chunk;
+                if (i0a | i1a | i2a | i3a) & 0xe0 != 0 {
+                    break;
+                }
+                headers = rest;
+                rem = rem.wrapping_sub(4);
+            }
+            if rem == 0 {
                 break;
             }
-            headers = rest;
-            rem = rem.wrapping_sub(4);
-        }
-        while rem != 0 {
             rem = rem.wrapping_sub(1);
             let &[_, _, i0, i1, ref rest @ ..] = headers else {
                 return false;
@@ -392,61 +395,61 @@ impl<'a> TupleScanner<'a> {
         is_zero: impl Fn(S) -> bool,
         mut eval: impl FnMut(&Tuple<'a>, Option<(&Tuple<'a>, &Tuple<'a>)>) -> S,
     ) -> Result<Option<ActiveTuple<'a, S>>, ReadError> {
-        while self.remaining >= 4
-            && let Some((chunk, rest)) = self.headers.split_first_chunk::<16>()
-        {
-            let &[
-                s0a,
-                s0b,
-                i0a,
-                i0b,
-                s1a,
-                s1b,
-                i1a,
-                i1b,
-                s2a,
-                s2b,
-                i2a,
-                i2b,
-                s3a,
-                s3b,
-                i3a,
-                i3b,
-            ] = chunk;
-            if (i0a | i1a | i2a | i3a) & 0xc0 != 0 {
-                break;
-            }
-            let k0 = usize::from(u16::from_be_bytes([i0a, i0b]) & 0x0fff);
-            let k1 = usize::from(u16::from_be_bytes([i1a, i1b]) & 0x0fff);
-            let k2 = usize::from(u16::from_be_bytes([i2a, i2b]) & 0x0fff);
-            let k3 = usize::from(u16::from_be_bytes([i3a, i3b]) & 0x0fff);
-            let (Some(&sc0), Some(&sc1), Some(&sc2), Some(&sc3)) = (
-                shared.get(k0),
-                shared.get(k1),
-                shared.get(k2),
-                shared.get(k3),
-            ) else {
-                break;
-            };
-            if !(is_zero(sc0) && is_zero(sc1) && is_zero(sc2) && is_zero(sc3)) {
-                break;
-            }
-            let total = usize::from(u16::from_be_bytes([s0a, s0b]))
-                .wrapping_add(usize::from(u16::from_be_bytes([s1a, s1b])))
-                .wrapping_add(usize::from(u16::from_be_bytes([s2a, s2b])))
-                .wrapping_add(usize::from(u16::from_be_bytes([s3a, s3b])));
-            let Some(next_data) = self.data.checked_add(total) else {
-                break;
-            };
-            if next_data > self.bytes.len() {
-                break;
-            }
-            self.data = next_data;
-            self.headers = rest;
-            self.saw_private |= (i0a | i1a | i2a | i3a) & 0x20 != 0;
-            self.remaining = self.remaining.wrapping_sub(4);
-        }
         while self.remaining != 0 {
+            while self.remaining >= 4
+                && let Some((chunk, rest)) = self.headers.split_first_chunk::<16>()
+            {
+                let &[
+                    s0a,
+                    s0b,
+                    i0a,
+                    i0b,
+                    s1a,
+                    s1b,
+                    i1a,
+                    i1b,
+                    s2a,
+                    s2b,
+                    i2a,
+                    i2b,
+                    s3a,
+                    s3b,
+                    i3a,
+                    i3b,
+                ] = chunk;
+                if (i0a | i1a | i2a | i3a) & 0xc0 != 0 {
+                    break;
+                }
+                let k0 = usize::from(u16::from_be_bytes([i0a, i0b]) & 0x0fff);
+                let k1 = usize::from(u16::from_be_bytes([i1a, i1b]) & 0x0fff);
+                let k2 = usize::from(u16::from_be_bytes([i2a, i2b]) & 0x0fff);
+                let k3 = usize::from(u16::from_be_bytes([i3a, i3b]) & 0x0fff);
+                let (Some(&sc0), Some(&sc1), Some(&sc2), Some(&sc3)) = (
+                    shared.get(k0),
+                    shared.get(k1),
+                    shared.get(k2),
+                    shared.get(k3),
+                ) else {
+                    break;
+                };
+                if !(is_zero(sc0) && is_zero(sc1) && is_zero(sc2) && is_zero(sc3)) {
+                    break;
+                }
+                let total = usize::from(u16::from_be_bytes([s0a, s0b]))
+                    .wrapping_add(usize::from(u16::from_be_bytes([s1a, s1b])))
+                    .wrapping_add(usize::from(u16::from_be_bytes([s2a, s2b])))
+                    .wrapping_add(usize::from(u16::from_be_bytes([s3a, s3b])));
+                if total > self.bytes.len().saturating_sub(self.data) {
+                    break;
+                }
+                self.data = self.data.wrapping_add(total);
+                self.headers = rest;
+                self.saw_private |= (i0a | i1a | i2a | i3a) & 0x20 != 0;
+                self.remaining = self.remaining.wrapping_sub(4);
+            }
+            if self.remaining == 0 {
+                break;
+            }
             self.remaining = self.remaining.wrapping_sub(1);
             let &[s0, s1, i0, i1, ref rest @ ..] = self.headers else {
                 self.remaining = 0;
@@ -1267,37 +1270,45 @@ pub fn read_packed_deltas_padded(data: &[u8], out: &mut [i32], count: usize) -> 
         at = at.wrapping_add(1);
         let n = usize::from(control & 0x3f).wrapping_add(1);
         left = left.checked_sub(n)?;
-        let zero = control & 0x80 != 0;
-        let words = control & 0x40 != 0;
-        let size = match (zero, words) {
-            (true, _) => 0,
-            (false, true) => n.wrapping_mul(2),
-            (false, false) => n,
-        };
-        let run = data.get(at..)?;
-        if size > run.len() {
-            return None;
+        if control & 0x80 != 0 {
+            if n <= 8
+                && let Some(o) = out.first_chunk_mut::<8>()
+            {
+                *o = [0; 8];
+                out = out.get_mut(n..)?;
+            } else {
+                let (head, tail) = out.split_at_mut_checked(n)?;
+                head.fill(0);
+                out = tail;
+            }
+            continue;
         }
+        let words = control & 0x40 != 0;
+        let size = if words { n.wrapping_mul(2) } else { n };
+        let run = data.get(at..)?;
+        let (run_bytes, _) = run.split_at_checked(size)?;
         if n <= 8
             && let Some(o) = out.first_chunk_mut::<8>()
             && let Some(window) = window(data, run)
         {
             // The kinds follow no pattern: no branch depends on them. What
             // is written past the run is written again or means nothing.
-            packed_deltas(&window, zero, words, o);
-        } else if zero {
-            out.get_mut(..n)?.fill(0);
-        } else if words {
-            for (o, w) in out.get_mut(..n)?.iter_mut().zip(run.as_chunks::<2>().0) {
-                *o = i32::from(i16::from_be_bytes(*w));
-            }
+            packed_deltas(&window, false, words, o);
+            out = out.get_mut(n..)?;
         } else {
-            for (o, b) in out.get_mut(..n)?.iter_mut().zip(run) {
-                *o = i32::from(i8::from_be_bytes([*b]));
+            let (head, tail) = out.split_at_mut_checked(n)?;
+            if words {
+                for (o, w) in head.iter_mut().zip(run_bytes.as_chunks::<2>().0) {
+                    *o = i32::from(i16::from_be_bytes(*w));
+                }
+            } else {
+                for (o, b) in head.iter_mut().zip(run_bytes) {
+                    *o = i32::from(i8::from_be_bytes([*b]));
+                }
             }
+            out = tail;
         }
         at = at.wrapping_add(size);
-        out = out.get_mut(n..)?;
     }
     Some(at)
 }

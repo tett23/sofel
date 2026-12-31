@@ -34,10 +34,11 @@ impl GlyfPoints {
         let flags = room(&mut self.flags, len.saturating_add(16))?;
         let data = header.read_flags(flags)?;
         // The last group is filled up with points that take no bytes.
-        if let Some(rest) = flags.get_mut(len..groups.saturating_mul(4)) {
-            for flag in rest {
-                *flag = X_SAME_OR_POSITIVE | Y_SAME_OR_POSITIVE;
-            }
+        if let Some(pad) = flags
+            .get_mut(len..)
+            .and_then(|rest| rest.first_chunk_mut::<4>())
+        {
+            *pad = [X_SAME_OR_POSITIVE | Y_SAME_OR_POSITIVE; 4];
         }
         let (flags, _) = flags.as_chunks::<4>();
         let flags = flags.get(..groups)?;
@@ -57,7 +58,11 @@ impl GlyfPoints {
     /// Writes `make` of the x and y of each point to `out`.
     #[inline]
     pub fn write<T>(&self, out: &mut [T], make: impl Fn(i32, i32) -> T) {
-        for (o, (x, y)) in out.iter_mut().zip(self.points()) {
+        let n = self.len.min(out.len());
+        let xs = self.xs.as_flattened().get(..n).unwrap_or(&[]);
+        let ys = self.ys.as_flattened().get(..n).unwrap_or(&[]);
+        let out = out.get_mut(..n).unwrap_or(&mut []);
+        for ((o, &x), &y) in out.iter_mut().zip(xs).zip(ys) {
             *o = make(x, y);
         }
     }

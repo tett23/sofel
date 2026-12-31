@@ -270,22 +270,26 @@ impl<'a> SimpleHeader<'a> {
         }
         while left > 0 {
             let flag;
-            if left >= 8
-                && let Some(&eight) = source.first_chunk::<8>()
+            if let Some(&eight) = source.first_chunk::<8>()
                 && let Some(to) = out.first_chunk_mut::<8>()
             {
                 *to = eight;
                 let word = u64::from_le_bytes(eight);
                 let repeats = word & REPEATS;
                 if repeats == 0 {
-                    source = source.get(8..)?;
-                    out = out.get_mut(8..)?;
-                    left -= 8;
+                    let step = left.min(8);
+                    source = source.get(step..)?;
+                    out = out.get_mut(step..)?;
+                    left -= step;
                     continue;
                 }
                 let before = repeats.trailing_zeros() & !7;
+                let before_bytes = to_usize(before / 8);
+                if before_bytes >= left {
+                    return source.get(left..);
+                }
                 flag = (word >> before).to_le_bytes()[0];
-                let count = to_usize(before / 8) + 1;
+                let count = before_bytes + 1;
                 source = source.get(count..)?;
                 out = out.get_mut(count..)?;
                 left -= count;

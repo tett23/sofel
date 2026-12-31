@@ -98,11 +98,10 @@ impl<'a> DeltaSetIndexMap<'a> {
                 .0
                 .get(i)
                 .map_or(0, |b| u32::from(u16::from_be_bytes(*b))),
-            3 => self
-                .entries
-                .as_chunks::<3>()
-                .0
-                .get(i)
+            3 => i
+                .checked_mul(3)
+                .and_then(|off| self.entries.get(off..))
+                .and_then(|s| s.first_chunk::<3>())
                 .map_or(0, |&[b0, b1, b2]| {
                     (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2)
                 }),

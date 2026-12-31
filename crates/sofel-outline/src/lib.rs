@@ -1668,7 +1668,16 @@ fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
     let mut overlap = false;
     let mut pp1_x = ctx.pp1_x(glyph.0, g.x_min());
     if !ctx.is_default() {
-        scratch.phantoms = ctx.phantoms(glyph.0, g.x_min(), g.y_max());
+        scratch.phantoms = if ctx.native_metrics {
+            ctx.design_phantoms(glyph.0, g.x_min(), g.y_max())
+        } else {
+            [
+                Point { x: pp1_x, y: 0 },
+                Point::default(),
+                Point::default(),
+                Point::default(),
+            ]
+        };
     }
     if let Err(e) = load_composite(
         &ctx,
@@ -1680,6 +1689,7 @@ fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
         None,
         &mut overlap,
         &mut pp1_x,
+        true,
     ) {
         scratch.points.clear();
         scratch.tags.clear();
@@ -1748,7 +1758,16 @@ fn load_glyf_with_tables(
     }
     let mut overlap = false;
     let mut pp1_x = 0;
-    let loaded = load_glyph(&ctx, scratch, glyph.0, 0, false, &mut overlap, &mut pp1_x);
+    let loaded = load_glyph(
+        &ctx,
+        scratch,
+        glyph.0,
+        0,
+        false,
+        &mut overlap,
+        &mut pp1_x,
+        true,
+    );
     if let Err(e) = loaded {
         scratch.points.clear();
         scratch.tags.clear();
@@ -1959,6 +1978,7 @@ fn control_box(points: &[Point]) -> CBox {
 }
 
 /// `load_truetype_glyph` without hinting; tracks all four phantom points.
+#[allow(clippy::too_many_arguments)]
 fn load_glyph(
     ctx: &Context<'_, '_, '_>,
     s: &mut Scratch,
@@ -1967,22 +1987,34 @@ fn load_glyph(
     vertical: bool,
     overlap: &mut bool,
     pp1_x: &mut i32,
+    need_metrics: bool,
 ) -> Result<(), OutlineError> {
     if depth > MAX_RECURSION {
         return Err(OutlineError::InvalidComposite);
     }
     let (offset, len) = ctx.location(glyph);
     if len == 0 {
-        if ctx.native_metrics && ctx.is_default() {
-            s.phantoms = ctx
-                .phantoms_for_program(glyph, 0, 0, vertical)
-                .map(|p| ctx.scale_point(p.x, p.y));
-        }
-        // An empty glyph's box is all zero.
-        *pp1_x = ctx.pp1_x(glyph, 0);
-        if !ctx.is_default() {
-            s.phantoms = ctx.phantoms(glyph, 0, 0);
-            vary_empty_phantoms(ctx, s, glyph, pp1_x)?;
+        if need_metrics || ctx.native_metrics {
+            if ctx.native_metrics && ctx.is_default() {
+                s.phantoms = ctx
+                    .phantoms_for_program(glyph, 0, 0, vertical)
+                    .map(|p| ctx.scale_point(p.x, p.y));
+            }
+            // An empty glyph's box is all zero.
+            *pp1_x = ctx.pp1_x(glyph, 0);
+            if !ctx.is_default() {
+                s.phantoms = if ctx.native_metrics {
+                    ctx.design_phantoms(glyph, 0, 0)
+                } else {
+                    [
+                        Point { x: *pp1_x, y: 0 },
+                        Point::default(),
+                        Point::default(),
+                        Point::default(),
+                    ]
+                };
+                vary_empty_phantoms(ctx, s, glyph, pp1_x)?;
+            }
         }
         return Ok(());
     }
@@ -1993,40 +2025,73 @@ fn load_glyph(
     let g = Glyph::new(data).map_err(|_| OutlineError::InvalidOutline)?;
     let n = g.number_of_contours();
     if n == 0 {
-        if ctx.native_metrics && ctx.is_default() {
-            s.phantoms = ctx
-                .phantoms_for_program(glyph, 0, 0, vertical)
-                .map(|p| ctx.scale_point(p.x, p.y));
-        }
-        *pp1_x = ctx.pp1_x(glyph, 0);
-        if !ctx.is_default() {
-            s.phantoms = ctx.phantoms(glyph, 0, 0);
-            vary_empty_phantoms(ctx, s, glyph, pp1_x)?;
+        if need_metrics || ctx.native_metrics {
+            if ctx.native_metrics && ctx.is_default() {
+                s.phantoms = ctx
+                    .phantoms_for_program(glyph, 0, 0, vertical)
+                    .map(|p| ctx.scale_point(p.x, p.y));
+            }
+            *pp1_x = ctx.pp1_x(glyph, 0);
+            if !ctx.is_default() {
+                s.phantoms = if ctx.native_metrics {
+                    ctx.design_phantoms(glyph, 0, 0)
+                } else {
+                    [
+                        Point { x: *pp1_x, y: 0 },
+                        Point::default(),
+                        Point::default(),
+                        Point::default(),
+                    ]
+                };
+                vary_empty_phantoms(ctx, s, glyph, pp1_x)?;
+            }
         }
         return Ok(());
     }
     if n > 0 && ctx.hint.is_some() && ctx.is_default() {
         // It finds the phantom points itself.
-        return load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap);
-    }
-    *pp1_x = ctx.pp1_x(glyph, g.x_min());
-    if !ctx.is_default() {
-        s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
+        return load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap, need_metrics);
     }
     let code = match ctx.hint {
         Some(_) if n < 0 => Some(g.composite_instructions(ctx.extended)),
         _ => None,
     };
     let vertical = vertical || !matches!(code, Some(Ok([])));
-    if ctx.native_metrics && ctx.is_default() {
-        s.phantoms = ctx
-            .phantoms_for_program(glyph, g.x_min(), g.y_max(), vertical)
-            .map(|p| ctx.scale_point(p.x, p.y));
+    if need_metrics || ctx.native_metrics {
+        let left = ctx.pp1_x(glyph, g.x_min());
+        *pp1_x = left;
+        if ctx.native_metrics && ctx.is_default() {
+            s.phantoms = ctx
+                .phantoms_for_program(glyph, g.x_min(), g.y_max(), vertical)
+                .map(|p| ctx.scale_point(p.x, p.y));
+        } else if !ctx.is_default() {
+            s.phantoms = if ctx.native_metrics {
+                ctx.design_phantoms(glyph, g.x_min(), g.y_max())
+            } else {
+                [
+                    Point { x: left, y: 0 },
+                    Point::default(),
+                    Point::default(),
+                    Point::default(),
+                ]
+            };
+        }
     }
     if n > 0 {
-        load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap)
+        load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap, need_metrics)
     } else {
-        load_composite(ctx, s, &g, glyph, depth, vertical, code, overlap, pp1_x)
+        load_composite(
+            ctx,
+            s,
+            &g,
+            glyph,
+            depth,
+            vertical,
+            code,
+            overlap,
+            pp1_x,
+            need_metrics,
+        )
     }
 }
 
@@ -2089,7 +2154,11 @@ fn moved(p: Point, [dx, dy]: [i32; 2]) -> Point {
     }
 }
 
-#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::too_many_arguments
+)]
 // The slice bounds are lengths recorded immediately above from the same vectors.
 fn load_simple(
     ctx: &Context<'_, '_, '_>,
@@ -2099,6 +2168,7 @@ fn load_simple(
     vertical: bool,
     pp1_x: &mut i32,
     overlap: &mut bool,
+    need_metrics: bool,
 ) -> Result<(), OutlineError> {
     // `TT_Load_Simple_Glyph` checks room for the contours first, then
     // for the points and the four phantom points (root ADR 0179).
@@ -2125,8 +2195,11 @@ fn load_simple(
     if !varied {
         ctx.scale_points(points, 0);
     }
-    s.tags
-        .extend(flags.iter().map(|&f| point_tag(f, ctx.extended)));
+    if !ctx.extended {
+        s.tags.extend(flags.iter().map(|&f| f & glyf::ON_CURVE));
+    } else {
+        s.tags.extend(flags.iter().map(|&f| point_tag(f, true)));
+    }
     s.ends.extend(
         header
             .end_points()
@@ -2142,7 +2215,9 @@ fn load_simple(
         )
         .map_err(|_| OutlineError::InvalidOutline)?;
         let (deltas, phantom_deltas) = s.gvar.deltas().split_at(num_points);
-        *pp1_x = ctx.vary_phantoms(&mut s.phantoms, phantom_deltas);
+        if need_metrics || ctx.native_metrics {
+            *pp1_x = ctx.vary_phantoms(&mut s.phantoms, phantom_deltas);
+        }
         ctx.vary_points(&mut s.points[base..], deltas, 0);
     }
     if let Some((vm, limit)) = &ctx.hint {
@@ -2201,6 +2276,7 @@ fn load_composite(
     code: Option<Result<&[u8], sofel_font::read::ReadError>>,
     overlap: &mut bool,
     pp1_x: &mut i32,
+    need_metrics: bool,
 ) -> Result<(), OutlineError> {
     if s.stack.contains(&glyph) {
         return Err(OutlineError::InvalidComposite);
@@ -2251,21 +2327,25 @@ fn load_composite(
                 component.arg2 = i32::from(y);
             }
         }
-        if !ctx.native_metrics {
-            if !ctx.has_hvar
-                && let Some(&delta) = phantom_deltas.first()
-            {
-                s.phantoms[0] = moved(s.phantoms[0], delta);
-            }
-            *pp1_x = s.phantoms[0].x;
-        } else {
-            for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(phantom_deltas).enumerate() {
-                if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
-                    continue;
+        if need_metrics || ctx.native_metrics {
+            if !ctx.native_metrics {
+                if !ctx.has_hvar
+                    && let Some(&delta) = phantom_deltas.first()
+                {
+                    s.phantoms[0] = moved(s.phantoms[0], delta);
                 }
-                *phantom = moved(*phantom, *delta);
+                *pp1_x = s.phantoms[0].x;
+            } else {
+                for (index, (phantom, delta)) in
+                    s.phantoms.iter_mut().zip(phantom_deltas).enumerate()
+                {
+                    if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
+                        continue;
+                    }
+                    *phantom = moved(*phantom, *delta);
+                }
+                *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
             }
-            *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
         }
     }
     s.stack.push(glyph);
@@ -2284,6 +2364,7 @@ fn load_composite(
         let base = s.points.len();
         let saved_pp1 = *pp1_x;
         let saved = s.phantoms;
+        let child_metrics = c.flags & USE_MY_METRICS != 0;
         load_glyph(
             ctx,
             s,
@@ -2292,16 +2373,19 @@ fn load_composite(
             vertical,
             overlap,
             pp1_x,
+            child_metrics,
         )?;
         // The component's phantom points stay only with USE_MY_METRICS;
         // its offset and transform do not move them.
-        if c.flags & USE_MY_METRICS == 0 {
-            if ctx.is_default() {
-                s.phantoms = saved;
-                *pp1_x = saved_pp1;
-            } else {
-                s.phantoms = saved;
-                *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
+        if !child_metrics {
+            if need_metrics || ctx.native_metrics {
+                if ctx.is_default() {
+                    s.phantoms = saved;
+                    *pp1_x = saved_pp1;
+                } else {
+                    s.phantoms = saved;
+                    *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
+                }
             }
         } else {
             metrics_component = true;
@@ -2313,7 +2397,7 @@ fn load_composite(
     }
     s.stack.pop();
     s.components.truncate(first_component);
-    if !ctx.is_default() && !metrics_component {
+    if !ctx.is_default() && (need_metrics || ctx.native_metrics) && !metrics_component {
         if let Scale::Scaled { x, y } = ctx.scale {
             for phantom in &mut s.phantoms {
                 phantom.x = mul_fix(phantom.x, x.0);
@@ -2666,6 +2750,7 @@ fn decompose(
     pen: &mut impl Pen,
 ) -> Result<(), OutlineError> {
     let invalid = OutlineError::InvalidOutline;
+    let fast_quads = offset == Point::default() && multiplier == 1;
     let mut last: i64 = -1;
     for &end in ends {
         let first = usize::try_from(last.saturating_add(1)).map_err(|_| invalid)?;
@@ -2676,7 +2761,11 @@ fn decompose(
         }
         let contour_pts = points.get(first..=last_u).ok_or(invalid)?;
         let contour_tags = tags.get(first..=last_u).ok_or(invalid)?;
-        decompose_contour(contour_pts, contour_tags, offset, multiplier, pen)?;
+        if fast_quads && contour_tags.iter().all(|&t| t & TAG_CUBIC == 0) {
+            decompose_quads(contour_pts, contour_tags, pen);
+        } else {
+            decompose_contour(contour_pts, contour_tags, offset, multiplier, pen)?;
+        }
     }
     Ok(())
 }

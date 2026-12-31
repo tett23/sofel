@@ -252,3 +252,34 @@ fn adr0421_i2_floor_and_hb_roundf_boundary_bit_parity() {
     }
     assert!(same(hb_roundf32(f32::NEG_INFINITY), f64::NEG_INFINITY));
 }
+
+#[test]
+fn adr0446_i4_branchless_hb_roundf_boundaries() {
+    let cases: [f64; 18] = [
+        -0.0,
+        0.0,
+        -0.499_999_999_999_999_94,
+        -0.5,
+        -0.500_000_000_000_000_1,
+        0.499_999_999_999_999_94,
+        0.5,
+        -1.5,
+        -1.25,
+        -1.75,
+        1.5,
+        (1i64 << 52) as f64 - 0.5,
+        (1i64 << 52) as f64 + 0.5,
+        -((1i64 << 52) as f64) - 0.5,
+        -((1i64 << 52) as f64) + 0.5,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    for v in cases {
+        assert!(same(hb_roundf(v), (v + 0.5).floor()), "v={v:?}");
+    }
+    assert!(same(
+        hb_roundf32(0.499_999_97f32),
+        (f64::from(0.499_999_97f32) + 0.5).floor()
+    ));
+}

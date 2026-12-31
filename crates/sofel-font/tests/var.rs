@@ -3562,3 +3562,365 @@ fn adr0440_i4_location_avar_onthefly_and_index_map_parity() {
     assert_eq!(dsim.map_pair(1), (u16::MAX, u16::MAX));
     assert_eq!(dsim.map_pair(99), (u16::MAX, u16::MAX));
 }
+
+#[test]
+fn adr0446_i2_glyf_points_padding_and_write_parity() {
+    use sofel_font::GlyfPoints;
+    use sofel_font::read::glyf::{Glyph, ON_CURVE, X_SHORT, Y_SHORT};
+
+    let mut gp = GlyfPoints::default();
+    // Test point counts 1..=7 (covering len % 4 == 0, 1, 2, 3) plus shrinking reuse.
+    for n_pts in [7usize, 6, 5, 4, 3, 2, 1] {
+        let mut g = Vec::new();
+        g.extend_from_slice(&1i16.to_be_bytes());
+        g.extend_from_slice(&[0u8; 8]);
+        g.extend_from_slice(&u16::try_from(n_pts - 1).unwrap().to_be_bytes());
+        g.extend_from_slice(&0u16.to_be_bytes());
+        let flags: Vec<u8> = (0..n_pts)
+            .map(|i| ON_CURVE | X_SHORT | Y_SHORT | (if i % 2 == 0 { 0x10 } else { 0x20 }))
+            .collect();
+        g.extend_from_slice(&flags);
+        for i in 0..n_pts {
+            g.push(u8::try_from(i + 1).unwrap());
+        }
+        for i in 0..n_pts {
+            g.push(u8::try_from((i + 1) * 2).unwrap());
+        }
+        let parsed = Glyph::new(&g).unwrap();
+        let header = parsed.simple_header().unwrap();
+        assert!(gp.read(&header).is_some());
+        assert_eq!(gp.flags(), flags.as_slice());
+
+        let expected: Vec<(i32, i32)> = gp.points().collect();
+        assert_eq!(expected.len(), n_pts);
+        let mut out = vec![[-1i32; 2]; n_pts];
+        gp.write(&mut out, |x, y| [x, y]);
+        let expected_arr: Vec<[i32; 2]> = expected.iter().map(|&(x, y)| [x, y]).collect();
+        assert_eq!(out, expected_arr);
+
+        // Shorter output slice must write only out.len() elements without panicking.
+        if n_pts > 1 {
+            let mut short = vec![[-1i32; 2]; n_pts - 1];
+            gp.write(&mut short, |x, y| [x, y]);
+            assert_eq!(short.as_slice(), expected_arr.get(..n_pts - 1).unwrap());
+        }
+        // Zero-length output slice.
+        let mut empty: [[i32; 2]; 0] = [];
+        gp.write(&mut empty, |x, y| [x, y]);
+    }
+}
+
+#[test]
+fn adr0446_i3_hb_glyf_resolved_control_box_and_listed_all_parity() {
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let head = Buf::new()
+        .u32(0x0001_0000)
+        .u32(0x0001_0000)
+        .u32(0)
+        .u32(0x5F0F_3CF5)
+        .u16(0)
+        .u16(1000)
+        .i64(0)
+        .i64(0)
+        .i16(0)
+        .i16(0)
+        .i16(300)
+        .i16(300)
+        .u16(0)
+        .u16(8)
+        .i16(2)
+        .i16(1)
+        .i16(0)
+        .done();
+    let maxp = Buf::new()
+        .u32(0x0001_0000)
+        .u16(4)
+        .u16(8)
+        .u16(2)
+        .u16(8)
+        .u16(2)
+        .u16(2)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(2)
+        .u16(0)
+        .done();
+    let hhea = Buf::new()
+        .u32(0x0001_0000)
+        .i16(800)
+        .i16(-200)
+        .i16(0)
+        .u16(1000)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(1)
+        .i16(0)
+        .i16(0)
+        .i64(0)
+        .i16(0)
+        .u16(4)
+        .done();
+    let mut hmtx = Buf::new();
+    for lsb in [0i16, 10, 15, 20] {
+        hmtx = hmtx.u16(600).i16(lsb);
+    }
+    let hmtx = hmtx.done();
+    // g1: simple 4-point quad
+    let g1 = vec![
+        0, 1, 0, 10, 0, 0, 0, 100, 0, 100, // header
+        0, 3, // endPts
+        0, 0, // instrLen
+        0x01, 0x01, 0x01, 0x01, // flags
+        0, 10, 0, 90, 0, 0, 0xff, 0xa6, // dx
+        0, 0, 0, 0, 0, 100, 0, 0, // dy
+    ];
+    // g2: composite of g1 (no USE_MY_METRICS) + g1 (with USE_MY_METRICS)
+    let g2 = vec![
+        0xff, 0xff, 0, 0, 0, 0, 0, 200, 0, 200, // header
+        0x00, 0x22, // MORE_COMPONENTS | ARGS_ARE_XY_VALUES
+        0, 1, // glyph 1
+        0, 0, // dx=0, dy=0
+        0x02, 0x02, // ARGS_ARE_XY_VALUES | USE_MY_METRICS
+        0, 1, // glyph 1
+        50, 60, // dx=50, dy=60
+    ];
+    // g3: recursive composite referencing g2 and g1
+    let g3 = vec![
+        0xff, 0xff, 0, 0, 0, 0, 0, 250, 0, 250, // header
+        0x00, 0x02, // ARGS_ARE_XY_VALUES
+        0, 2, // glyph 2
+        10, 10, // dx=10, dy=10
+    ];
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in [&[][..], &g1[..], &g2[..], &g3[..]] {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 30, 0, 4, 0, 0, // shared at 30, 4 glyphs, short offsets
+        0, 0, 0, 32, // data at 32
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 5 offsets
+        0x40, 0x00, // shared 0 = +1.0
+    ];
+    let data_base = gvar.len();
+    let mut add_glyph = |idx: usize, chunk: &[u8]| {
+        let off = (gvar.len() - data_base) / 2;
+        gvar.get_mut(20 + idx * 2..22 + idx * 2)
+            .unwrap()
+            .copy_from_slice(&u16::try_from(off).unwrap().to_be_bytes());
+        gvar.extend_from_slice(chunk);
+        if (gvar.len() - data_base) % 2 != 0 {
+            gvar.push(0);
+        }
+        let end = (gvar.len() - data_base) / 2;
+        gvar.get_mut(20 + (idx + 1) * 2..22 + (idx + 1) * 2)
+            .unwrap()
+            .copy_from_slice(&u16::try_from(end).unwrap().to_be_bytes());
+    };
+    // g1: Listed::All (shared 0), 8 points: dx=+20, dy=+10
+    add_glyph(
+        1,
+        &[
+            0, 1, 0, 8, 0, 18, 0, 0, 7, 20, 20, 20, 20, 20, 20, 20, 20, 7, 10, 10, 10, 10, 10, 10,
+            10, 10,
+        ],
+    );
+    // g2: Listed::All (shared 0), 6 points (2 components + 4 phantoms)
+    add_glyph(
+        2,
+        &[
+            0, 1, 0, 8, 0, 14, 0, 0, 5, 4, 4, 4, 4, 4, 4, 5, 8, 8, 8, 8, 8, 8,
+        ],
+    );
+    // g3: Listed::All (shared 0), 5 points (1 component + 4 phantoms)
+    add_glyph(
+        3,
+        &[0, 1, 0, 8, 0, 12, 0, 0, 4, 6, 6, 6, 6, 6, 4, 2, 2, 2, 2, 2],
+    );
+
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let font_bytes = sfnt(&tables);
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let mut loc = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    loc.prepare(&font);
+    let unprep = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+
+    let mut s_prep = GlyphScratch::default();
+    let mut s_unprep = GlyphScratch::default();
+    for gid in [0u32, 1, 2, 3] {
+        let e1 = font
+            .instance(&loc)
+            .glyf_extents_with_scratch(GlyphId(gid), &mut s_prep);
+        let e2 = font
+            .instance(&unprep)
+            .glyf_extents_with_scratch(GlyphId(gid), &mut s_unprep);
+        assert_eq!(e1, e2, "extents gid={gid}");
+        assert_eq!(
+            font.instance(&loc)
+                .varied_glyf_control_box(GlyphId(gid), &mut s_prep),
+            font.instance(&unprep)
+                .varied_glyf_control_box(GlyphId(gid), &mut s_unprep),
+            "cbox gid={gid}"
+        );
+    }
+
+    // Verify Listed::All apply_gvar_hb & ft_gvar_deltas_points match uncached reference.
+    let mut hb_pts = [sofel_font::var::gvar::Point::default(); 8];
+    let mut hb_scratch = sofel_font::var::gvar::HbScratch::default();
+    let mut budget = 1 << 20;
+    assert_eq!(
+        font.instance(&loc)
+            .apply_gvar_hb(1, &mut hb_pts, &mut hb_scratch, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(hb_pts[0].x, 10.0);
+    assert_eq!(hb_pts[0].y, 5.0);
+
+    let pts = [sofel_geom::Point { x: 10, y: 0 }; 4];
+    let ph = [sofel_geom::Point::default(); 4];
+    let mut ft_scratch = sofel_font::var::gvar::FtScratch::default();
+    assert_eq!(
+        font.instance(&loc).ft_gvar_deltas_points(
+            1,
+            &pts,
+            &ph,
+            || core::iter::once(3usize),
+            &mut ft_scratch
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        ft_scratch.deltas().first().copied(),
+        Some([10 << 16, 5 << 16])
+    );
+}
+
+#[test]
+fn adr0446_i4_prepared_item_data_and_advance_parity() {
+    let mut tables = sample_tables();
+    tables.push((
+        b"fvar",
+        Buf::new()
+            .u32(0x0001_0000)
+            .u16(16)
+            .u16(2)
+            .u16(1)
+            .u16(20)
+            .u16(0)
+            .u16(8)
+            .tag(b"wght")
+            .i32(100 << 16)
+            .i32(400 << 16)
+            .i32(900 << 16)
+            .u16(0)
+            .u16(256)
+            .done(),
+    ));
+    // HVAR with width-2 DeltaSetIndexMap and 4-byte/2-byte/1-byte delta rows,
+    // plus truncated trailing item row to verify safe fallback to 0.
+    let hvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(30) // store offset
+        .u32(20) // advance map offset
+        .u32(0)
+        .u32(0)
+        // DeltaSetIndexMap at 20 (len 10): format 0, width 2, inner_bits 8 (0x17), count 3: (0,0), (0,1), (0,2)
+        .u8(0)
+        .u8(0x17)
+        .u16(3)
+        .u16(0)
+        .u16(1)
+        .u16(2)
+        // Store at 30 (len 35): format 1, reg_list_off 12, data_count 1, data_off 22
+        .u16(1)
+        .u32(12)
+        .u16(1)
+        .u32(22)
+        // Region list at 42 (len 10): axis_count 1, region_count 1, start=0.0, peak=1.0, end=1.0
+        .u16(1)
+        .u16(1)
+        .i16(0)
+        .i16(0x4000)
+        .i16(0x4000)
+        // ItemVariationData at 52 (EOF after 5B rows): item_count 3, word_delta_count 1, reg_idx_count 1, idx 0,
+        // rows (2B each * 3 = 6B, but only 5B provided so inner=2 is truncated!).
+        .u16(3)
+        .u16(1)
+        .u16(1)
+        .u16(0)
+        .i16(-15)
+        .i16(40)
+        .u8(0x12)
+        .done();
+    tables.push((b"HVAR", hvar));
+    tables.sort_by_key(|(t, _)| **t);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let mut prep = Location::from_normalized_2_14(&font, &[0x2000]); // 0.5
+    prep.prepare(&font);
+    let unprep = Location::from_normalized_2_14(&font, &[0x2000]);
+    for gid in [0u32, 1, 2] {
+        assert_eq!(
+            font.instance(&prep).advance(GlyphId(gid)),
+            font.instance(&unprep).advance(GlyphId(gid)),
+            "advance gid={gid}"
+        );
+    }
+    // Truncated inner=2 falls back to 0 delta.
+    assert_eq!(
+        font.instance(&prep)
+            .item_delta::<HbF32>(StoreKind::Hvar, 0, 2),
+        Ok(0.0)
+    );
+    assert_eq!(
+        font.instance(&prep).item_delta::<Ft>(StoreKind::Hvar, 0, 2),
+        Ok(0)
+    );
+}
