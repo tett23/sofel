@@ -1,6 +1,6 @@
 # ADR 0433: glyf 輪郭ロードのテーブル再利用と gvar タプル走査の 1 パス化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
