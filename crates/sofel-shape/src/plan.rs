@@ -609,11 +609,16 @@ impl<'a> ShapePlan<'a> {
             .gpos_tag
             .is_some_and(|t| Some(t) != map.chosen_script[GPOS]);
         let has_gpos = !disable_gpos && layout.gpos.has_data;
-        let candidate = font.table(Tag(*b"kerx")).and_then(|t| {
-            crate::aat::kerning::read(t, font.table(Tag(*b"ankr")), font.num_glyphs())
-        });
-        let apply_gpos =
-            has_gpos && (candidate.is_none() || (morx.is_none() && layout.gsub.has_data));
+        let has_gsub = morx.is_none() && layout.gsub.has_data;
+        let has_gpos_kern = has_gpos && map.feature_index(GPOS, kern_tag).is_some();
+        let candidate = (!(has_gsub && has_gpos_kern))
+            .then(|| {
+                font.table(Tag(*b"kerx")).and_then(|t| {
+                    crate::aat::kerning::read(t, font.table(Tag(*b"ankr")), font.num_glyphs())
+                })
+            })
+            .flatten();
+        let apply_gpos = has_gpos && (candidate.is_none() || has_gsub);
         if !selective {
             if apply_gpos {
                 layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
@@ -623,17 +628,16 @@ impl<'a> ShapePlan<'a> {
                 if apply_gpos { &map.lookups[GPOS] } else { &[] },
             );
         }
-        let kerx = candidate.filter(|_| !apply_gpos || map.feature_index(GPOS, kern_tag).is_none());
+        let kerx = candidate.filter(|_| !apply_gpos || !has_gpos_kern);
         let has_kerx = kerx.is_some();
         let script_fallback_position = script_funcs.fallback_position;
-        let legacy_kern = (script_fallback_position
-            && !has_kerx
-            && (!apply_gpos || map.feature_index(GPOS, kern_tag).is_none()))
-        .then(|| {
-            font.table(Tag(*b"kern"))
-                .and_then(crate::aat::kerning::legacy)
-        })
-        .flatten();
+        let legacy_kern =
+            (script_fallback_position && !has_kerx && (!apply_gpos || !has_gpos_kern))
+                .then(|| {
+                    font.table(Tag(*b"kern"))
+                        .and_then(crate::aat::kerning::legacy)
+                })
+                .flatten();
         let apply_fallback_kern =
             script_fallback_position && !apply_gpos && !has_kerx && legacy_kern.is_none();
         let adjust = !apply_gpos
