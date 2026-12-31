@@ -1,6 +1,6 @@
 # ADR 0466: 冷経路 `LazyLayoutCache` 遅延閾値引き上げと冷適用重複探索の削減
 
-Status: proposed
+Status: rejected
 
 ## 文脈
 
