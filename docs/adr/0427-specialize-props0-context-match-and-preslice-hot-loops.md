@@ -1,6 +1,6 @@
 # ADR 0427: 無視条件なし文脈照合のループ外分岐とシェーピング高温走査の事前スライス化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
