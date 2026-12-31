@@ -479,9 +479,11 @@ fn cff_items(b: &mut Bench, testdata: &std::path::Path) {
         hb.set_ppem(0);
         let cff = sofel_font::Cff::new(&font).expect("sofel opens the CFF");
         if cff.is_cid_keyed() {
-            // ADR 0025: lookups through the charset index, which the
-            // "open (FreeType)" item builds; and without it, the cost of
-            // a caller that looks glyphs up once each.
+            // ADR 0025, ADR 0436, ADR 0462: lookups through the charset
+            // index (which "open (FreeType)" builds), using a sequential
+            // cursor inside the measured closure; binary-search lookup for
+            // historical comparison; and unindexed lookup for single-glyph
+            // callers.
             let charset = cff.charset().expect("a CFF charset");
             let mut starts = vec![0u32; charset.num_ranges()];
             let index = charset.index_into(&mut starts).expect("long enough");
@@ -489,6 +491,21 @@ fn cff_items(b: &mut Bench, testdata: &std::path::Path) {
             b.item(
                 name,
                 "cid".into(),
+                &mut || {
+                    let mut cursor = index.cursor();
+                    (0..n)
+                        .map(|g| {
+                            cff.cid_with_cursor(&mut cursor, GlyphId(g))
+                                .map_or(u64::MAX, u64::from)
+                        })
+                        .fold(0, u64::wrapping_add)
+                },
+                Some((&mut ft_cids, Compare::Yes)),
+                None,
+            );
+            b.item(
+                name,
+                "cid (binary search)".into(),
                 &mut || {
                     (0..n)
                         .map(|g| cff.cid_with(&index, GlyphId(g)).map_or(u64::MAX, u64::from))
