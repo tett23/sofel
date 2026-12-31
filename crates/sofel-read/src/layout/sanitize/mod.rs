@@ -34,7 +34,6 @@ fn layout_ok(data: &[u8], positioning: bool) -> bool {
     if !budget.take(header_size(layout.version())) {
         return false;
     }
-    let mut memo = children::TableMemo::new(data);
     // HarfBuzz visits all three narrow lists first. In 1.2 a non-null
     // wide list replaces that result, sharing the same operation budget.
     let mut visited = 0;
@@ -42,9 +41,8 @@ fn layout_ok(data: &[u8], positioning: bool) -> bool {
         target(data, offset, |d| match field {
             4 | 14 => lists::scripts(d, &mut budget),
             6 | 18 => lists::features(d, &mut budget),
-            _ => LookupList::new(d, wide).is_ok_and(|l| {
-                lookups::inspect(l, positioning, &mut budget, &mut visited, &mut memo)
-            }),
+            _ => LookupList::new(d, wide)
+                .is_ok_and(|l| lookups::inspect(l, positioning, &mut budget, &mut visited)),
         })
     };
     let mut scripts = visit_list(4, u32::from(crate::be::u16_at(data, 4).unwrap_or(0)), false);

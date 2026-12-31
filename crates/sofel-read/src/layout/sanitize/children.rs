@@ -1,5 +1,5 @@
 //! Nested references checked while loading a lookup subtable.
-use super::super::{Coverage, counted, follow, uint};
+use super::super::{Coverage, counted, uint};
 use super::target;
 use crate::{be, gpos::ValueFormat};
 
@@ -17,110 +17,20 @@ impl Budget {
     }
 }
 
-const MEMO_SLOTS: usize = 512;
-const MEMO_MASK: usize = MEMO_SLOTS - 1;
-const CLASS_KEY_BIT: u32 = 0x8000_0000;
-
-/// Fixed-size stack-allocated memo of validated `Coverage` and `ClassDef`
-/// record byte lengths keyed by offset inside the layout table.
-pub(super) struct TableMemo {
-    base_addr: usize,
-    base_end: usize,
-    slots: Option<[(u32, u32); MEMO_SLOTS]>,
-}
-
-impl TableMemo {
-    pub(super) fn new(data: &[u8]) -> Self {
-        let base_addr = data.as_ptr().addr();
-        Self {
-            base_addr,
-            base_end: base_addr.saturating_add(data.len()),
-            slots: None,
-        }
-    }
-
-    #[inline(always)]
-    pub(super) fn subslice_rel(&self, slice: &[u8]) -> Option<usize> {
-        let addr = slice.as_ptr().addr();
-        if addr.checked_add(slice.len()) != Some(self.base_end) {
-            return None;
-        }
-        addr.checked_sub(self.base_addr)
-    }
-
-    #[inline(always)]
-    fn key(rel: usize, class: bool) -> Option<u32> {
-        let raw = u32::try_from(rel).ok()?.checked_add(1)?;
-        if raw >= CLASS_KEY_BIT {
-            return None;
-        }
-        Some(if class { raw | CLASS_KEY_BIT } else { raw })
-    }
-
-    #[inline(always)]
-    fn slot_index(rel: usize) -> usize {
-        ((rel >> 1) ^ (rel >> 10)) & MEMO_MASK
-    }
-
-    #[inline(always)]
-    pub(super) fn get(&self, rel: usize, class: bool) -> Option<u32> {
-        let slots = self.slots.as_ref()?;
-        let k = Self::key(rel, class)?;
-        let &(slot_key, cost_plus_1) = slots.get(Self::slot_index(rel))?;
-        (slot_key == k).then_some(cost_plus_1)
-    }
-
-    #[inline(always)]
-    pub(super) fn put(&mut self, rel: usize, class: bool, cost_plus_1: u32) {
-        if let Some(k) = Self::key(rel, class) {
-            let slots = match self.slots {
-                Some(ref mut s) => s,
-                None => self.slots.insert([(0, 0); MEMO_SLOTS]),
-            };
-            if let Some(slot) = slots.get_mut(Self::slot_index(rel)) {
-                *slot = (k, cost_plus_1);
-            }
-        }
-    }
-}
-
-#[inline(always)]
-pub(super) fn apply_cost(cost_plus_1: u32, budget: &mut Budget) -> bool {
-    match cost_plus_1.checked_sub(1) {
-        None => true,
-        Some(cost) => budget.take(be::to_usize(cost)),
-    }
-}
-
-pub(super) fn covers(
-    base: &[u8],
-    offsets: &[u8],
-    width: usize,
-    budget: &mut Budget,
-    memo: &mut TableMemo,
-) -> bool {
+pub(super) fn covers(base: &[u8], offsets: &[u8], width: usize, budget: &mut Budget) -> bool {
     if !budget.take(offsets.len()) {
         return false;
     }
     if width == 2 {
-        let base_rel = memo.subslice_rel(base);
         let mut prev_off = 0u16;
-        let mut prev_cost = 0u32;
+        let mut prev_cost = 0usize;
         offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
             let off = u16::from_be_bytes([a, b]);
             if off == 0 {
                 return true;
             }
             if off == prev_off {
-                return apply_cost(prev_cost, budget);
-            }
-            if let Some(b_rel) = base_rel
-                && let Some(rel) = b_rel.checked_add(usize::from(off))
-                && let Some(cost_plus_1) = memo.get(rel, false)
-            {
-                prev_off = off;
-                prev_cost = cost_plus_1;
-                return apply_cost(cost_plus_1, budget);
+                return budget.take(prev_cost);
             }
             let Some(d) = base.get(usize::from(off)..) else {
                 return false;
@@ -128,37 +38,21 @@ pub(super) fn covers(
             match super::lookups::coverage_cost(d) {
                 super::lookups::Cost::Invalid => false,
                 super::lookups::Cost::Unknown => {
-                    if let Some(b_rel) = base_rel
-                        && let Some(rel) = b_rel.checked_add(usize::from(off))
-                    {
-                        memo.put(rel, false, 0);
-                    }
                     prev_off = off;
                     prev_cost = 0;
                     true
                 }
                 super::lookups::Cost::Bytes(n) => {
-                    if let Some(cost_plus_1) = u32::try_from(n).ok().and_then(|v| v.checked_add(1))
-                    {
-                        if let Some(b_rel) = base_rel
-                            && let Some(rel) = b_rel.checked_add(usize::from(off))
-                        {
-                            memo.put(rel, false, cost_plus_1);
-                        }
-                        prev_off = off;
-                        prev_cost = cost_plus_1;
-                    }
+                    prev_off = off;
+                    prev_cost = n;
                     budget.take(n)
                 }
             }
         })
     } else {
         offsets.chunks_exact(width).all(|chunk| {
-            uint(chunk, 0, width).is_some_and(|off| {
-                target(base, off, |d| {
-                    super::lookups::coverage_memo(d, budget, memo)
-                })
-            })
+            uint(chunk, 0, width)
+                .is_some_and(|off| target(base, off, |d| super::lookups::coverage(d, budget)))
         })
     }
 }
@@ -173,6 +67,32 @@ pub(super) fn visit_sets(
 ) -> bool {
     if !budget.take(offsets.len()) {
         return false;
+    }
+    if set_w == 2 && rule_w == 2 {
+        return offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
+            let off = u16::from_be_bytes([a, b]);
+            if off == 0 {
+                return true;
+            }
+            let Some(set_data) = base.get(usize::from(off)..) else {
+                return false;
+            };
+            let Some(&[rc0, rc1]) = set_data.first_chunk::<2>() else {
+                return false;
+            };
+            let r_len = usize::from(u16::from_be_bytes([rc0, rc1])).saturating_mul(2);
+            let Some(rule_offsets) = set_data.get(2..2usize.saturating_add(r_len)) else {
+                return false;
+            };
+            budget.take(r_len)
+                && rule_offsets.as_chunks::<2>().0.iter().all(|&[ra, rb]| {
+                    let r_off = u16::from_be_bytes([ra, rb]);
+                    r_off == 0
+                        || set_data
+                            .get(usize::from(r_off)..)
+                            .is_some_and(|r_data| inner(r_data, budget))
+                })
+        });
     }
     offsets.chunks_exact(set_w).all(|chunk| {
         uint(chunk, 0, set_w).is_some_and(|off| {
@@ -238,46 +158,74 @@ pub(super) fn single_coverage_budget(
     extra_take: usize,
     budget: &mut Budget,
 ) -> bool {
-    let offset = uint(data, 2, cw).unwrap_or(0);
-    let coverage = follow(data, offset, Coverage::new)
-        .ok()
+    let offset = if cw == 2 {
+        data.get(2..4)
+            .and_then(|s| s.first_chunk::<2>())
+            .map_or(0usize, |&b| usize::from(u16::from_be_bytes(b)))
+    } else {
+        be::to_usize(uint(data, 2, cw).unwrap_or(0))
+    };
+    let cov_opt = (offset != 0)
+        .then(|| data.get(offset..))
         .flatten()
-        .unwrap_or(Coverage::empty());
-    let rec_len = coverage.records_bytes().len();
+        .and_then(|d| {
+            let &[f0, f1] = d.first_chunk::<2>()?;
+            match u16::from_be_bytes([f0, f1]) {
+                1 => {
+                    let &[_, _, c0, c1] = d.first_chunk::<4>()?;
+                    let n16 = u16::from_be_bytes([c0, c1]);
+                    let rec_len = usize::from(n16).saturating_mul(2);
+                    (d.len().saturating_sub(4) >= rec_len).then_some((rec_len, u32::from(n16)))
+                }
+                2 => {
+                    let &[_, _, c0, c1] = d.first_chunk::<4>()?;
+                    let n = usize::from(u16::from_be_bytes([c0, c1]));
+                    let rec_len = n.saturating_mul(6);
+                    let recs = d.get(4..4usize.saturating_add(rec_len))?;
+                    if !budget.fits(rec_len) {
+                        return Some((rec_len, 0));
+                    }
+                    let pop =
+                        recs.as_chunks::<6>()
+                            .0
+                            .iter()
+                            .fold(0u32, |acc, &[a, b, c, d, ..]| {
+                                let first = u16::from_be_bytes([a, b]);
+                                let last = u16::from_be_bytes([c, d]);
+                                if first <= last {
+                                    acc.saturating_add(
+                                        u32::from(last.wrapping_sub(first)).saturating_add(1),
+                                    )
+                                } else {
+                                    acc
+                                }
+                            });
+                    Some((rec_len, pop))
+                }
+                3 | 4 => Coverage::new(d).ok().map(|cov| {
+                    let rec_len = cov.records_bytes().len();
+                    let pop = if cov.format() == 3 {
+                        u32::try_from(cov.num_records()).unwrap_or(u32::MAX)
+                    } else {
+                        cov.ranges().fold(0u32, |n, (first, last)| {
+                            n.saturating_add(last.0.saturating_sub(first.0).saturating_add(1))
+                        })
+                    };
+                    (rec_len, pop)
+                }),
+                _ => None,
+            }
+        });
+    let (rec_len, population) = cov_opt.unwrap_or((0, u32::MAX));
     if !budget.fits(rec_len) {
         return false;
     }
-    let population =
-        match coverage.format() {
-            1 | 3 => u32::try_from(coverage.num_records()).unwrap_or(u32::MAX),
-            2 => coverage.records_bytes().as_chunks::<6>().0.iter().fold(
-                0u32,
-                |n, &[a, b, c, d, ..]| {
-                    let first = u16::from_be_bytes([a, b]);
-                    let last = u16::from_be_bytes([c, d]);
-                    if first <= last {
-                        n.saturating_add(u32::from(last.wrapping_sub(first)).saturating_add(1))
-                    } else {
-                        n
-                    }
-                },
-            ),
-            4 => coverage.ranges().fold(0u32, |n, (first, last)| {
-                n.saturating_add(last.0.saturating_sub(first.0).saturating_add(1))
-            }),
-            _ => u32::MAX,
-        };
     budget.take(be::to_usize(population >> 1))
         && (extra_take == 0 || budget.take(extra_take))
         && budget.take(rec_len)
 }
 
-pub(super) fn context_body(
-    data: &[u8],
-    fmt: u16,
-    budget: &mut Budget,
-    memo: &mut TableMemo,
-) -> Option<bool> {
+pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w_set, w_val) = if fmt == 1 {
@@ -329,18 +277,13 @@ pub(super) fn context_body(
             if be::slice_at(data, n.saturating_add(6), m).is_none() {
                 return Some(false);
             }
-            Some(covers(data, offsets, width, budget, memo) && budget.take(m))
+            Some(covers(data, offsets, width, budget) && budget.take(m))
         }
         _ => None,
     }
 }
 
-pub(super) fn chain_body(
-    data: &[u8],
-    fmt: u16,
-    budget: &mut Budget,
-    memo: &mut TableMemo,
-) -> Option<bool> {
+pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w) = if fmt == 1 { (2usize, 2usize) } else { (4, 3) };
@@ -369,29 +312,49 @@ pub(super) fn chain_body(
             }))
         }
         3 => {
-            let Ok((_, backtrack)) = counted(data, 2, 2, 2) else {
+            let Some(&[_, _, b0, b1]) = data.first_chunk::<4>() else {
                 return Some(false);
             };
-            let at = backtrack.len().saturating_add(4);
-            let Ok((_, input)) = counted(data, at, 2, 2) else {
+            let bt_len = usize::from(u16::from_be_bytes([b0, b1])).saturating_mul(2);
+            let in_at = bt_len.saturating_add(4);
+            let Some(backtrack) = data.get(4..in_at) else {
                 return Some(false);
             };
-            let at = at.saturating_add(2).saturating_add(input.len());
-            let Ok((_, lookahead)) = counted(data, at, 2, 2) else {
+            let Some(&[i0, i1]) = data.get(in_at..).and_then(|s| s.first_chunk::<2>()) else {
                 return Some(false);
             };
-            let at = at.saturating_add(2).saturating_add(lookahead.len());
-            let Ok((_, lookups)) = counted(data, at, 2, 4) else {
+            let in_count = u16::from_be_bytes([i0, i1]);
+            if in_count == 0 {
+                return Some(false);
+            }
+            let in_len = usize::from(in_count).saturating_mul(2);
+            let in_start = in_at.saturating_add(2);
+            let la_at = in_start.saturating_add(in_len);
+            let Some(input) = data.get(in_start..la_at) else {
                 return Some(false);
             };
-            if input.is_empty() {
+            let Some(&[l0, l1]) = data.get(la_at..).and_then(|s| s.first_chunk::<2>()) else {
+                return Some(false);
+            };
+            let la_len = usize::from(u16::from_be_bytes([l0, l1])).saturating_mul(2);
+            let la_start = la_at.saturating_add(2);
+            let lu_at = la_start.saturating_add(la_len);
+            let Some(lookahead) = data.get(la_start..lu_at) else {
+                return Some(false);
+            };
+            let Some(&[r0, r1]) = data.get(lu_at..).and_then(|s| s.first_chunk::<2>()) else {
+                return Some(false);
+            };
+            let rec_len = usize::from(u16::from_be_bytes([r0, r1])).saturating_mul(4);
+            let end = lu_at.saturating_add(2).saturating_add(rec_len);
+            if data.len() < end {
                 return Some(false);
             }
             Some(
-                covers(data, backtrack, 2, budget, memo)
-                    && covers(data, input, 2, budget, memo)
-                    && covers(data, lookahead, 2, budget, memo)
-                    && budget.take(lookups.len()),
+                covers(data, backtrack, 2, budget)
+                    && covers(data, input, 2, budget)
+                    && covers(data, lookahead, 2, budget)
+                    && budget.take(rec_len),
             )
         }
         _ => None,

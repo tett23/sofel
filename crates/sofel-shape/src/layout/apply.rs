@@ -8150,6 +8150,8 @@ struct ColdEntry<T> {
 struct ColdBufferUnique {
     valid: bool,
     buf_len: usize,
+    min_cp: u32,
+    max_cp: u32,
     cps: [u32; COLD_LEN_LIMIT],
     masks: [u32; COLD_LEN_LIMIT],
     len: usize,
@@ -8161,6 +8163,8 @@ impl ColdBufferUnique {
         Self {
             valid: false,
             buf_len: 0,
+            min_cp: u32::MAX,
+            max_cp: 0,
             cps: [0; COLD_LEN_LIMIT],
             masks: [0; COLD_LEN_LIMIT],
             len: 0,
@@ -8179,6 +8183,8 @@ impl ColdBufferUnique {
         }
         self.len = 0;
         self.buf_len = codepoints.len();
+        self.min_cp = u32::MAX;
+        self.max_cp = 0;
         for (j, &cp) in codepoints.iter().take(COLD_LEN_LIMIT).enumerate() {
             let bit = 1u32 << j;
             let mut found = false;
@@ -8202,6 +8208,8 @@ impl ColdBufferUnique {
                 *c_slot = cp;
                 *m_slot = bit;
                 self.len = self.len.wrapping_add(1);
+                self.min_cp = self.min_cp.min(cp);
+                self.max_cp = self.max_cp.max(cp);
             }
         }
         self.valid = true;
@@ -8223,9 +8231,15 @@ impl ColdBufferUnique {
         match cov.format() {
             0 => return 0,
             1 => {
+                if self.min_cp > u32::from(u16::MAX) {
+                    return 0;
+                }
                 let records = cov.records_bytes().as_chunks::<2>().0;
                 if let [only] = records {
                     let target = u32::from(u16::from_be_bytes(*only));
+                    if target < self.min_cp || target > self.max_cp {
+                        return 0;
+                    }
                     for (&cp, &mask) in pairs {
                         let m = mask & active_props;
                         if m != 0 && cp == target {
@@ -8233,9 +8247,21 @@ impl ColdBufferUnique {
                         }
                     }
                 } else {
+                    let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
+                        return 0;
+                    };
+                    let first = u32::from(u16::from_be_bytes(first_b));
+                    let last = u32::from(u16::from_be_bytes(last_b));
+                    let mid_v = records
+                        .get(records.len() >> 1)
+                        .map_or(first, |&b| u32::from(u16::from_be_bytes(b)));
+                    let bounded = first <= mid_v && mid_v <= last;
+                    if bounded && (self.max_cp < first || self.min_cp > last) {
+                        return 0;
+                    }
                     for (&cp, &mask) in pairs {
                         let m = mask & active_props;
-                        if m == 0 {
+                        if m == 0 || (bounded && (cp < first || cp > last)) {
                             continue;
                         }
                         if let Ok(g16) = u16::try_from(cp) {
@@ -8259,12 +8285,18 @@ impl ColdBufferUnique {
                 }
             }
             2 => {
+                if self.min_cp > u32::from(u16::MAX) {
+                    return 0;
+                }
                 let records = cov.records_bytes().as_chunks::<6>().0;
                 if let [[a, b, c, d, ..]] = records {
                     let first = u16::from_be_bytes([*a, *b]);
                     let last = u16::from_be_bytes([*c, *d]);
                     if first <= last {
                         let (lo_g, hi_g) = (u32::from(first), u32::from(last));
+                        if self.max_cp < lo_g || self.min_cp > hi_g {
+                            return 0;
+                        }
                         for (&cp, &mask) in pairs {
                             let m = mask & active_props;
                             if m != 0 && cp >= lo_g && cp <= hi_g {
@@ -8273,9 +8305,21 @@ impl ColdBufferUnique {
                         }
                     }
                 } else {
+                    let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
+                        return 0;
+                    };
+                    let first_cov = u32::from(u16::from_be_bytes([first_b[0], first_b[1]]));
+                    let last_cov = u32::from(u16::from_be_bytes([last_b[2], last_b[3]]));
+                    let mid_cov = records
+                        .get(records.len() >> 1)
+                        .map_or(first_cov, |b| u32::from(u16::from_be_bytes([b[0], b[1]])));
+                    let bounded = first_cov <= mid_cov && mid_cov <= last_cov;
+                    if bounded && (self.max_cp < first_cov || self.min_cp > last_cov) {
+                        return 0;
+                    }
                     for (&cp, &mask) in pairs {
                         let m = mask & active_props;
-                        if m == 0 {
+                        if m == 0 || (bounded && (cp < first_cov || cp > last_cov)) {
                             continue;
                         }
                         if let Ok(g16) = u16::try_from(cp) {

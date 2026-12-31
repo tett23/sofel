@@ -1,24 +1,14 @@
 //! GDEF load-time checks, following HarfBuzz's GDEF sanitizer (ADR 0059).
 
-use super::{children::Budget, lookups::class_bytes, target};
-use crate::ReadError;
+use super::{
+    children::Budget,
+    lookups::{class_bytes, coverage},
+    target,
+};
 use crate::be;
 use crate::device::Device;
 use crate::gdef::{Gdef, VERSION_1_2, VERSION_1_3, VERSION_1_4};
-use crate::layout::{Coverage, counted, uint};
-
-fn coverage(data: &[u8], budget: &mut Budget) -> bool {
-    match Coverage::new(data) {
-        Ok(view) => budget.take(view.num_records().saturating_mul(match view.format() {
-            1 => 2,
-            2 => 6,
-            3 => 3,
-            _ => 9,
-        })),
-        Err(ReadError::UnknownFormat(_)) => true,
-        Err(_) => false,
-    }
-}
+use crate::layout::{counted, uint};
 
 fn attachment_points(data: &[u8], budget: &mut Budget) -> bool {
     counted(data, 0, 2, 2).is_ok_and(|(_, records)| budget.take(records.len()))
