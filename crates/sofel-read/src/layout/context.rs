@@ -512,6 +512,35 @@ pub(crate) fn chain_widths(format: u16) -> Option<Widths> {
 }
 
 impl<'a> SequenceContext<'a> {
+    /// Reads only the primary input coverage without constructing the full
+    /// sequence context view.
+    pub fn primary_coverage(data: &'a [u8]) -> Option<Coverage<'a>> {
+        let format = be::u16_at(data, 0)?;
+        match format {
+            1 | 4 => {
+                let cw = if format == 1 { 2usize } else { 4 };
+                super::need(data, cw.saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            2 | 5 => {
+                let cw = if format == 2 { 2usize } else { 4 };
+                super::need(data, cw.saturating_mul(2).saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            3 | 6 => {
+                let width = if format == 3 { 2usize } else { 3 };
+                let glyphs = be::u16_at(data, 2)?;
+                let _lookups = be::u16_at(data, 4)?;
+                if glyphs == 0 {
+                    return None;
+                }
+                super::need(data, 6usize.saturating_add(width)).ok()?;
+                Some(coverage_at(data, 6, width))
+            }
+            _ => None,
+        }
+    }
+
     /// A view over the subtable.
     ///
     /// Fails with [`ReadError::UnknownFormat`] for a format other than 1
@@ -613,6 +642,35 @@ pub enum ChainedSequenceContext<'a> {
 }
 
 impl<'a> ChainedSequenceContext<'a> {
+    /// Reads only the primary input coverage without constructing the full
+    /// chained sequence context view.
+    pub fn primary_coverage(data: &'a [u8]) -> Option<Coverage<'a>> {
+        let format = be::u16_at(data, 0)?;
+        match format {
+            1 | 4 => {
+                let cw = if format == 1 { 2usize } else { 4 };
+                super::need(data, cw.saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            2 | 5 => {
+                let cw = if format == 2 { 2usize } else { 4 };
+                super::need(data, cw.saturating_mul(4).saturating_add(2)).ok()?;
+                Some(coverage_at(data, 2, cw))
+            }
+            3 => {
+                let bt_count = usize::from(be::u16_at(data, 2)?);
+                let at = bt_count.saturating_mul(2).saturating_add(4);
+                let in_count = be::u16_at(data, at)?;
+                if in_count == 0 {
+                    return None;
+                }
+                super::need(data, at.saturating_add(4)).ok()?;
+                Some(coverage_at(data, at.saturating_add(2), 2))
+            }
+            _ => None,
+        }
+    }
+
     /// A view over the subtable.
     ///
     /// Fails with [`ReadError::UnknownFormat`] for a format other than 1
