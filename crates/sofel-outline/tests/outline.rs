@@ -2139,3 +2139,423 @@ fn adr0448_i4_vary_points_zero_and_nonzero_pp1_parity() {
     outlines.load(GlyphId(2), Scale::Unscaled, &mut s).unwrap();
     assert_eq!(s.points()[0], p(40, 4)); // 30 + 10 = 40, 0 + 4 = 4
 }
+
+#[test]
+fn adr0450_i1_i2_composite_child_cache_parity_and_invalidation() {
+    use sofel_font::read::Tag;
+    use sofel_font::var::{Location, Variation};
+    use sofel_outline::Outlines;
+    use std::path::PathBuf;
+
+    let make_rect = |pts: usize, overlap: bool| {
+        let mut pts_vec = Vec::with_capacity(pts);
+        for i in 0..pts {
+            pts_vec.push(Pt::On((i * 10) as i16, ((i % 2) * 100) as i16));
+        }
+        let mut g = simple_glyph(&[&pts_vec], false, &[]);
+        if overlap {
+            // first flag byte is after header (10) + 1 contour end (2) + instrLen (2) = 14
+            g[14] |= sofel_font::read::glyf::OVERLAP_SIMPLE;
+        }
+        g
+    };
+    let composite = |c0: u16, use_metrics_0: bool, c1: u16, use_metrics_1: bool| {
+        let f0 = 0x0002 | 0x0020 | if use_metrics_0 { 0x0200 } else { 0 };
+        let f1 = 0x0002 | if use_metrics_1 { 0x0200 } else { 0 };
+        Buf::new()
+            .i16(-1)
+            .i16(0)
+            .i16(0)
+            .i16(500)
+            .i16(500)
+            .u16(f0)
+            .u16(c0)
+            .u8(5)
+            .u8(7)
+            .u16(f1)
+            .u16(c1)
+            .u8(20)
+            .u8(10)
+            .done()
+    };
+
+    // Build synthetic font with >16,384 child points across distinct children to test ring wrap & 2-way eviction.
+    // GIDs 30, 263, 640 all map to bucket 277 under `(g * 0x9E37_79B1 >> 23) & 0x1ff`.
+    let mut glyphs = vec![Vec::new()];
+    // 1..=35: 500-point simple glyphs (35 * 500 = 17,500 > 16,384 ring cap), glyph 2 has OVERLAP_SIMPLE.
+    for i in 1..=35 {
+        glyphs.push(make_rect(500, i == 2));
+    }
+    glyphs.resize(641, Vec::new());
+    glyphs[263] = make_rect(500, false);
+    glyphs[640] = make_rect(500, false);
+    let comp_start = glyphs.len() as u16;
+    // comp_start: (1 without USE_MY_METRICS, 2 with overlap)
+    glyphs.push(composite(1, false, 2, false));
+    // comp_start + 1: (1 WITH USE_MY_METRICS, 3 without) -> tests delayed USE_MY_METRICS upgrade
+    glyphs.push(composite(1, true, 3, false));
+    // comp_start + 2..4: genuine 2-way collision & eviction on bucket 277 (30, 263, 640)
+    glyphs.push(composite(30, false, 263, false));
+    glyphs.push(composite(640, true, 30, false));
+    // Additional composites wrapping the 16,384-point ring
+    for pair in 0..17u16 {
+        let a = 1 + (pair * 2) % 35;
+        let b = 1 + (pair * 2 + 1) % 35;
+        glyphs.push(composite(a, pair % 2 == 0, b, false));
+    }
+
+    let n_glyphs = glyphs.len() as u16;
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[50..52].copy_from_slice(&1i16.to_be_bytes());
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&n_glyphs.to_be_bytes());
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[34..36].copy_from_slice(&n_glyphs.to_be_bytes());
+    let mut hmtx = Vec::new();
+    for g in 0..n_glyphs {
+        hmtx.extend_from_slice(&(500u16 + g).to_be_bytes());
+        hmtx.extend_from_slice(&((g as i16) * 3 - 20).to_be_bytes());
+    }
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in &glyphs {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(400 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let mut gvar = vec![0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let shared_off = 20 + (usize::from(n_glyphs) + 1) * 4;
+    gvar[8..12].copy_from_slice(&(shared_off as u32).to_be_bytes());
+    gvar[12..14].copy_from_slice(&n_glyphs.to_be_bytes());
+    gvar[14..16].copy_from_slice(&1u16.to_be_bytes()); // long offsets
+    let data_off = shared_off + 2;
+    gvar[16..20].copy_from_slice(&(data_off as u32).to_be_bytes());
+    gvar.resize(data_off, 0);
+    gvar[shared_off..shared_off + 2].copy_from_slice(&0x4000i16.to_be_bytes());
+    for g in 0..n_glyphs {
+        let off = gvar.len() - data_off;
+        gvar[20 + usize::from(g) * 4..24 + usize::from(g) * 4]
+            .copy_from_slice(&(off as u32).to_be_bytes());
+        if (1..=35).contains(&g) || g == 263 || g == 640 {
+            // 504 points all delta +3 on x, +2 on y
+            let mut deltas = Vec::new();
+            let mut rem = 504usize;
+            while rem > 0 {
+                let n = rem.min(64);
+                deltas.push((n - 1) as u8);
+                deltas.extend(core::iter::repeat_n(3u8, n));
+                rem -= n;
+            }
+            let mut rem = 504usize;
+            while rem > 0 {
+                let n = rem.min(64);
+                deltas.push((n - 1) as u8);
+                deltas.extend(core::iter::repeat_n(2u8, n));
+                rem -= n;
+            }
+            let mut chunk = vec![0, 1, 0, 8];
+            chunk.extend_from_slice(&(deltas.len() as u16).to_be_bytes());
+            chunk.extend_from_slice(&0u16.to_be_bytes());
+            chunk.extend_from_slice(&deltas);
+            gvar.extend_from_slice(&chunk);
+        }
+    }
+    let end = gvar.len() - data_off;
+    gvar[20 + usize::from(n_glyphs) * 4..24 + usize::from(n_glyphs) * 4]
+        .copy_from_slice(&(end as u32).to_be_bytes());
+
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let bytes = sfnt(&tables);
+    let font1 = Font::new(&bytes, 0).unwrap();
+    let copy_bytes = bytes.clone();
+    let font2 = Font::new(&copy_bytes, 0).unwrap();
+
+    let mut loc_500 = Location::new(
+        &font1,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 500.0,
+        }],
+    );
+    loc_500.prepare(&font1);
+    let mut loc_800 = Location::new(
+        &font1,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 800.0,
+        }],
+    );
+    loc_800.prepare(&font1);
+
+    let o_def = Outlines::new(font1.default_instance());
+    let o_500 = Outlines::new(font1.instance(&loc_500));
+    let o_800 = Outlines::new(font1.instance(&loc_800));
+    let loc_f2 = Location::new(
+        &font2,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let o_f2 = Outlines::new(font2.instance(&loc_f2));
+
+    let mut reused = Scratch::default();
+    for (outlines, scale) in [
+        (&o_500, Scale::Unscaled),
+        (&o_500, Scale::pixels(&font1, 48, 48)),
+        (&o_800, Scale::pixels(&font1, 48, 48)),
+        (&o_def, Scale::Unscaled),
+        (&o_f2, Scale::Unscaled),
+    ] {
+        // Two full passes on reused `Scratch` across all composite glyphs (including ring wrap & collisions).
+        for _ in 0..2 {
+            for gid in u32::from(comp_start)..u32::from(n_glyphs) {
+                let mut fresh = Scratch::default();
+                let mut cmds_reused = Vec::new();
+                let mut cmds_fresh = Vec::new();
+                let info_r = outlines
+                    .draw(
+                        GlyphId(gid),
+                        scale,
+                        &mut reused,
+                        &mut FnPen(|c| cmds_reused.push(c)),
+                    )
+                    .unwrap();
+                let info_f = outlines
+                    .draw(
+                        GlyphId(gid),
+                        scale,
+                        &mut fresh,
+                        &mut FnPen(|c| cmds_fresh.push(c)),
+                    )
+                    .unwrap();
+                assert_eq!(info_r, info_f, "draw info gid={gid} scale={scale:?}");
+                assert_eq!(
+                    cmds_reused, cmds_fresh,
+                    "draw cmds gid={gid} scale={scale:?}"
+                );
+
+                let load_r = outlines.load(GlyphId(gid), scale, &mut reused).unwrap();
+                let load_f = outlines.load(GlyphId(gid), scale, &mut fresh).unwrap();
+                assert_eq!(load_r, load_f, "load info gid={gid} scale={scale:?}");
+                assert_eq!(reused.points(), fresh.points(), "points gid={gid}");
+                assert_eq!(reused.point_tags(), fresh.point_tags(), "tags gid={gid}");
+                assert_eq!(
+                    reused.contour_ends(),
+                    fresh.contour_ends(),
+                    "ends gid={gid}"
+                );
+            }
+        }
+    }
+
+    // Real variable fonts parity check (Unscaled and 48px at wght=500).
+    let root = std::env::var_os("SOFEL_TESTDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"));
+    for rel in [
+        "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
+        "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
+    ] {
+        let path = root.join(rel);
+        let Ok(data) = std::fs::read(&path) else {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "missing {}",
+                path.display()
+            );
+            continue;
+        };
+        let font = Font::new(&data, 0).unwrap();
+        let mut loc = Location::new(
+            &font,
+            None,
+            &[Variation {
+                tag: Tag::new(b"wght"),
+                value: 500.0,
+            }],
+        );
+        loc.prepare(&font);
+        let outlines = Outlines::new(font.instance(&loc));
+        let mut reused = Scratch::default();
+        for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48)] {
+            for gid in 0..font.num_glyphs() {
+                let mut fresh = Scratch::default();
+                let mut cmds_r = Vec::new();
+                let mut cmds_f = Vec::new();
+                let r1 = outlines.draw(
+                    GlyphId(gid),
+                    scale,
+                    &mut reused,
+                    &mut FnPen(|c| cmds_r.push(c)),
+                );
+                let r2 = outlines.draw(
+                    GlyphId(gid),
+                    scale,
+                    &mut fresh,
+                    &mut FnPen(|c| cmds_f.push(c)),
+                );
+                assert_eq!(r1, r2, "{rel} gid={gid} scale={scale:?}");
+                assert_eq!(cmds_r, cmds_f, "{rel} cmds gid={gid} scale={scale:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn adr0450_i2_composite_child_cache_limits_and_errors() {
+    use sofel_font::read::Tag;
+    use sofel_font::var::Location;
+    use sofel_outline::Outlines;
+
+    let big_rect = {
+        let pts: Vec<_> = (0..1200)
+            .map(|i| Pt::On((i % 100) as i16, (i / 100) as i16))
+            .collect();
+        simple_glyph(&[&pts], false, &[])
+    };
+    // Composite referencing big_rect 55 times -> 55 * 1200 = 66,000 > MAX_POINTS (65,535).
+    let mut overflow_comp = Buf::new().i16(-1).i16(0).i16(0).i16(100).i16(100);
+    for i in 0..55 {
+        let more = if i + 1 < 55 { 0x0020 } else { 0 };
+        overflow_comp = overflow_comp.u16(0x0002 | more).u16(1).u8(0).u8(0);
+    }
+    // Deep composite chain (> 100 depth) hitting simple child 1 at depth 101.
+    let mut glyphs = vec![Vec::new(), big_rect, overflow_comp.done()];
+    for d in 0..105u16 {
+        let target = if d == 0 { 1 } else { 2 + d };
+        glyphs.push(
+            Buf::new()
+                .i16(-1)
+                .i16(0)
+                .i16(0)
+                .i16(100)
+                .i16(100)
+                .u16(0x0002)
+                .u16(target)
+                .u8(0)
+                .u8(0)
+                .done(),
+        );
+    }
+    // Composite with only 2 refs to warm cache for gid 1, then hit overflow_comp (gid 2).
+    let warm_comp = glyphs.len() as u32;
+    glyphs.push(
+        Buf::new()
+            .i16(-1)
+            .i16(0)
+            .i16(0)
+            .i16(100)
+            .i16(100)
+            .u16(0x0002)
+            .u16(1)
+            .u8(0)
+            .u8(0)
+            .done(),
+    );
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(400 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let bytes = glyph_font_with(&glyphs, false, false, vec![(b"fvar", fvar)]);
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+
+    let mut reused = Scratch::default();
+    let mut fresh = Scratch::default();
+    // Warm gid 1 into cache via warm_comp.
+    outlines
+        .draw(
+            GlyphId(warm_comp),
+            Scale::Unscaled,
+            &mut reused,
+            &mut FnPen(|_| {}),
+        )
+        .unwrap();
+
+    // Point-limit overflow must match fresh error.
+    let err_r = outlines.draw(GlyphId(2), Scale::Unscaled, &mut reused, &mut FnPen(|_| {}));
+    let err_f = outlines.draw(GlyphId(2), Scale::Unscaled, &mut fresh, &mut FnPen(|_| {}));
+    assert_eq!(err_r, Err(OutlineError::InvalidOutline));
+    assert_eq!(err_r, err_f);
+
+    // Recursion depth limit must match fresh error even when gid 1 is cached.
+    let deep_gid = warm_comp - 1;
+    let err_deep_r = outlines.draw(
+        GlyphId(deep_gid),
+        Scale::Unscaled,
+        &mut reused,
+        &mut FnPen(|_| {}),
+    );
+    let err_deep_f = outlines.draw(
+        GlyphId(deep_gid),
+        Scale::Unscaled,
+        &mut fresh,
+        &mut FnPen(|_| {}),
+    );
+    assert_eq!(err_deep_r, Err(OutlineError::InvalidComposite));
+    assert_eq!(err_deep_r, err_deep_f);
+
+    // Location with ft_error must bypass cache and return InvalidOutline even if cached at default.
+    let err_loc = Location::named_instance(&font, 99);
+    assert!(err_loc.ft_error().is_some());
+    let outlines_err = Outlines::new(font.instance(&err_loc));
+    let res_err = outlines_err.draw(
+        GlyphId(warm_comp),
+        Scale::Unscaled,
+        &mut reused,
+        &mut FnPen(|_| {}),
+    );
+    let res_err_fresh = outlines_err.draw(
+        GlyphId(warm_comp),
+        Scale::Unscaled,
+        &mut fresh,
+        &mut FnPen(|_| {}),
+    );
+    assert_eq!(res_err, res_err_fresh);
+    let _ = Tag::new(b"glyf");
+}

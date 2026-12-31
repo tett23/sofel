@@ -1,6 +1,6 @@
 //! HarfBuzz's gvar phantom-point path for glyf metrics (ADR 0027).
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec, vec::Vec};
 use sofel_geom::float::{hb_clamp_to_i32, hb_roundf32, i32_to_f32};
 use sofel_read::{GlyphId, glyf};
 use sofel_simd::point_bounds;
@@ -13,6 +13,200 @@ use crate::{Font, GlyphExtents, var::Instance};
 
 const MAX_DEPTH: usize = 64;
 const USE_MY_METRICS: u16 = glyf::USE_MY_METRICS;
+
+const HB_CHILD_BUCKETS: usize = 512;
+const HB_CHILD_WAYS: usize = 2;
+const HB_CHILD_PT_ARENA_CAP: usize = 16_384;
+
+#[derive(Clone, Copy, Debug)]
+struct HbChildSlot {
+    pt_offset: u64,
+    glyph: u32,
+    budget_cost: u32,
+    pp1_x: f32,
+    n_points: u16,
+    has_pp1: bool,
+}
+
+impl HbChildSlot {
+    const EMPTY: Self = Self {
+        pt_offset: u64::MAX,
+        glyph: 0,
+        budget_cost: 0,
+        pp1_x: 0.0,
+        n_points: 0,
+        has_pp1: false,
+    };
+}
+
+#[derive(Clone, Debug)]
+struct HbChildCache {
+    font_serial: u64,
+    coords_inline: [i32; 16],
+    coords_len: u8,
+    coords_extra: Vec<i32>,
+    pt_head: u64,
+    slots: Box<[[HbChildSlot; HB_CHILD_WAYS]]>,
+    points: Box<[[f32; 2]]>,
+}
+
+struct HbChildHit<'a> {
+    points: &'a [[f32; 2]],
+    pp1_x: Option<f32>,
+    budget_cost: u32,
+}
+
+impl HbChildCache {
+    #[cold]
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            font_serial: 0,
+            coords_inline: [0; 16],
+            coords_len: 0,
+            coords_extra: Vec::new(),
+            pt_head: 0,
+            slots: vec![[HbChildSlot::EMPTY; HB_CHILD_WAYS]; HB_CHILD_BUCKETS].into_boxed_slice(),
+            points: vec![[0.0; 2]; HB_CHILD_PT_ARENA_CAP].into_boxed_slice(),
+        })
+    }
+
+    #[inline]
+    fn bucket(glyph: u32) -> usize {
+        let mixed = (glyph.wrapping_mul(0x9E37_79B1) >> 23) & 0x1ff;
+        usize::try_from(mixed).unwrap_or(0)
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        if self.pt_head > u64::MAX / 2 {
+            self.slots.fill([HbChildSlot::EMPTY; HB_CHILD_WAYS]);
+            self.pt_head = 0;
+        } else {
+            self.pt_head = self.pt_head.wrapping_add(
+                u64::try_from(HB_CHILD_PT_ARENA_CAP)
+                    .unwrap_or(0)
+                    .wrapping_add(1),
+            );
+        }
+    }
+
+    #[inline]
+    fn coords_match(&self, coords: &[i32]) -> bool {
+        if self.coords_len <= 16 {
+            self.coords_inline.get(..usize::from(self.coords_len)) == Some(coords)
+        } else {
+            self.coords_extra.as_slice() == coords
+        }
+    }
+
+    fn prepare_context(&mut self, font_serial: u64, coords: &[i32]) {
+        if self.font_serial == font_serial && self.coords_match(coords) {
+            return;
+        }
+        self.font_serial = font_serial;
+        if let Ok(len) = u8::try_from(coords.len())
+            && len <= 16
+        {
+            self.coords_len = len;
+            if let Some(dst) = self.coords_inline.get_mut(..usize::from(len)) {
+                dst.copy_from_slice(coords);
+            }
+            self.coords_extra.clear();
+        } else {
+            self.coords_len = u8::MAX;
+            self.coords_extra.clear();
+            self.coords_extra.extend_from_slice(coords);
+        }
+        self.invalidate();
+    }
+
+    #[inline]
+    fn is_valid_offset(&self, offset: u64) -> bool {
+        self.pt_head
+            .checked_sub(offset)
+            .is_some_and(|age| age <= u64::try_from(HB_CHILD_PT_ARENA_CAP).unwrap_or(0))
+    }
+
+    #[inline]
+    fn lookup(&self, glyph: u32, need_metrics: bool) -> Option<HbChildHit<'_>> {
+        let bucket = self.slots.get(Self::bucket(glyph))?;
+        for slot in bucket {
+            if slot.glyph == glyph
+                && self.is_valid_offset(slot.pt_offset)
+                && (!need_metrics || slot.has_pp1)
+            {
+                let mask = u64::try_from(HB_CHILD_PT_ARENA_CAP).ok()?.saturating_sub(1);
+                let start = usize::try_from(slot.pt_offset & mask).ok()?;
+                let end = start.checked_add(usize::from(slot.n_points))?;
+                let points = self.points.get(start..end)?;
+                return Some(HbChildHit {
+                    points,
+                    pp1_x: slot.has_pp1.then_some(slot.pp1_x),
+                    budget_cost: slot.budget_cost,
+                });
+            }
+        }
+        None
+    }
+
+    fn insert(&mut self, glyph: u32, pts: &[[f32; 2]], pp1_x: Option<f32>, budget_cost: u32) {
+        let n = pts.len();
+        let Ok(n_points) = u16::try_from(n) else {
+            return;
+        };
+        if n > HB_CHILD_PT_ARENA_CAP {
+            return;
+        }
+        if self.pt_head > u64::MAX / 2 {
+            self.slots.fill([HbChildSlot::EMPTY; HB_CHILD_WAYS]);
+            self.pt_head = 0;
+        }
+        let cap_u64 = u64::try_from(HB_CHILD_PT_ARENA_CAP).unwrap_or(0);
+        let mask = cap_u64.saturating_sub(1);
+        let mut ring_pos = usize::try_from(self.pt_head & mask).unwrap_or(0);
+        if ring_pos.saturating_add(n) > HB_CHILD_PT_ARENA_CAP {
+            let skip = u64::try_from(HB_CHILD_PT_ARENA_CAP.saturating_sub(ring_pos)).unwrap_or(0);
+            self.pt_head = self.pt_head.wrapping_add(skip);
+            ring_pos = 0;
+        }
+        let Some(dst) = self.points.get_mut(ring_pos..ring_pos.saturating_add(n)) else {
+            return;
+        };
+        dst.copy_from_slice(pts);
+        let entry_offset = self.pt_head;
+        self.pt_head = self.pt_head.wrapping_add(u64::try_from(n).unwrap_or(0));
+
+        let head_now = self.pt_head;
+        let Some(bucket) = self.slots.get_mut(Self::bucket(glyph)) else {
+            return;
+        };
+        let is_valid = |offset: u64| {
+            head_now
+                .checked_sub(offset)
+                .is_some_and(|age| age <= cap_u64)
+        };
+        let [s0, s1] = bucket;
+        let target = if s0.glyph == glyph && s0.pt_offset != u64::MAX {
+            s0
+        } else if s1.glyph == glyph && s1.pt_offset != u64::MAX {
+            s1
+        } else if !is_valid(s0.pt_offset) {
+            s0
+        } else if !is_valid(s1.pt_offset) || s1.pt_offset <= s0.pt_offset {
+            s1
+        } else {
+            s0
+        };
+        *target = HbChildSlot {
+            pt_offset: entry_offset,
+            glyph,
+            budget_cost,
+            pp1_x: pp1_x.unwrap_or(0.0),
+            n_points,
+            has_pp1: pp1_x.is_some(),
+        };
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HbScratchCache {
@@ -33,6 +227,7 @@ pub struct GlyphScratch {
     positions: Vec<[f32; 2]>,
     gvar: HbScratch,
     pub(crate) cache: HbScratchCache,
+    child_cache: Option<Box<HbChildCache>>,
     stack: Vec<u32>,
 }
 
@@ -46,6 +241,9 @@ impl GlyphScratch {
         self.cache.hvar.key.active = false;
         self.cache.vvar.key.active = false;
         self.cache.gvar.key.active = false;
+        if let Some(cache) = self.child_cache.as_deref_mut() {
+            cache.invalidate();
+        }
     }
 }
 
@@ -85,6 +283,12 @@ pub(crate) fn control_box(
 ) -> Option<sofel_geom::Rect> {
     if !instance.location().hb_nonzero() {
         return simple_control_box(instance.font(), glyph, scratch);
+    }
+    if let Some(cache) = scratch.child_cache.as_deref_mut() {
+        cache.prepare_context(
+            instance.font().serial(),
+            instance.location().coords_normalized(),
+        );
     }
     let mut budget = 1 << 24;
     scratch.outline.clear();
@@ -183,6 +387,7 @@ fn outline_at(
     if glyph.0 >= glyf.num_glyphs() {
         return None;
     }
+    let budget_before = *budget;
     *budget = budget.saturating_sub(16);
     let data = glyf.glyph(glyph);
     // `outline_at` only feeds `control_box`, which reads `pp1.x` (`design[0][0]`)
@@ -218,8 +423,19 @@ fn outline_at(
             )
             .ok()?;
         }
-        let phantoms = scratch.outline.get(end..)?.try_into().ok()?;
+        let phantoms: [[f32; 2]; 4] = scratch.outline.get(end..)?.try_into().ok()?;
         scratch.outline.truncate(end);
+        if !scratch.stack.is_empty()
+            && let Some(pts) = scratch.outline.get(start..end)
+            && let Ok(cost) = u32::try_from(budget_before.saturating_sub(*budget))
+        {
+            let cache = scratch.child_cache.get_or_insert_with(|| {
+                let mut cache = HbChildCache::new();
+                cache.prepare_context(font.serial(), instance.location().coords_normalized());
+                cache
+            });
+            cache.insert(glyph.0, pts, need_metrics.then_some(phantoms[0][0]), cost);
+        }
         return Some(phantoms);
     }
     scratch.stack.push(glyph.0);
@@ -284,16 +500,31 @@ fn pushed_composite_at(
         }
         let child_at = scratch.outline.len();
         let child_need_metrics = component.flags & USE_MY_METRICS != 0;
-        let child_phantoms = outline_at(
-            instance,
-            component.glyph,
-            gvar,
-            scratch,
-            budget,
-            child_need_metrics,
-        )?;
-        if child_need_metrics {
-            phantoms = child_phantoms;
+        let mut hit = false;
+        if scratch.stack.len() <= MAX_DEPTH
+            && let Some(cache) = scratch.child_cache.as_deref()
+            && let Some(child_hit) = cache.lookup(component.glyph.0, child_need_metrics)
+            && *budget >= i64::from(child_hit.budget_cost)
+        {
+            *budget = budget.saturating_sub(i64::from(child_hit.budget_cost));
+            scratch.outline.extend_from_slice(child_hit.points);
+            if let Some(pp1_x) = child_hit.pp1_x {
+                phantoms[0][0] = pp1_x;
+            }
+            hit = true;
+        }
+        if !hit {
+            let child_phantoms = outline_at(
+                instance,
+                component.glyph,
+                gvar,
+                scratch,
+                budget,
+                child_need_metrics,
+            )?;
+            if child_need_metrics {
+                phantoms = child_phantoms;
+            }
         }
         let (parents, child) = scratch
             .outline
@@ -574,5 +805,62 @@ mod tests {
         assert_eq!(scratch.outline.capacity(), 0);
         assert_eq!(scratch.components.capacity(), 0);
         assert_eq!(scratch.positions.capacity(), 0);
+        assert!(scratch.child_cache.is_none());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+    fn adr0450_i4_hb_child_cache_warm_zero_alloc_and_budget() {
+        assert_eq!(core::mem::size_of::<HbChildSlot>(), 24);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(core::mem::size_of::<HbChildCache>(), 144);
+        assert!(core::mem::size_of::<HbChildCache>() <= 144);
+        assert_eq!(HB_CHILD_BUCKETS, 512);
+        assert_eq!(HB_CHILD_WAYS, 2);
+        assert_eq!(HB_CHILD_PT_ARENA_CAP, 16_384);
+
+        let mut cache = HbChildCache::new();
+        cache.prepare_context(1, &[0x2000]);
+        let slots_ptr = cache.slots.as_ptr();
+        let pts_ptr = cache.points.as_ptr();
+
+        // Populate 3 distinct glyphs into the same bucket (2-way eviction) and wrap the 16,384 arena.
+        let pts_a = [[1.0f32, 2.0f32]; 6000];
+        let pts_b = [[3.0f32, 4.0f32]; 6000];
+        let pts_c = [[5.0f32, 6.0f32]; 6002];
+        cache.insert(1, &pts_a, None, 16);
+        // Find two other glyph ids that map to the same bucket as glyph 1.
+        let b1 = HbChildCache::bucket(1);
+        let mut same_bucket = Vec::new();
+        for g in 2..10_000u32 {
+            if HbChildCache::bucket(g) == b1 {
+                same_bucket.push(g);
+                if same_bucket.len() == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(same_bucket.len(), 2);
+        let g_b = *same_bucket.first().unwrap();
+        let g_c = *same_bucket.get(1).unwrap();
+        cache.insert(g_b, &pts_b, Some(42.0), 32);
+        // Both glyph 1 and g_b fit in 2 ways.
+        assert!(cache.lookup(1, false).is_some());
+        assert!(cache.lookup(1, true).is_none());
+        assert_eq!(cache.lookup(g_b, true).unwrap().pp1_x, Some(42.0));
+
+        // 3rd entry evicts oldest (glyph 1) and wraps arena (6000 + 6000 + 6002 > 16384).
+        cache.insert(g_c, &pts_c, Some(7.5), 48);
+        assert!(cache.lookup(1, false).is_none());
+        assert!(cache.lookup(g_b, true).is_none());
+        let hit_c = cache.lookup(g_c, true).unwrap();
+        assert_eq!(hit_c.pp1_x, Some(7.5));
+        assert_eq!(hit_c.budget_cost, 48);
+
+        // Context switch (location or font) invalidates in O(1) without reallocating backing buffers.
+        cache.prepare_context(1, &[0x4000]);
+        assert!(cache.lookup(g_c, false).is_none());
+        assert_eq!(cache.slots.as_ptr(), slots_ptr);
+        assert_eq!(cache.points.as_ptr(), pts_ptr);
     }
 }

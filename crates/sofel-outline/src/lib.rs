@@ -109,7 +109,7 @@ pub use sofel_geom::FloatCommand as HbOutlineCommand;
 pub use stroke::{StrokeBorder, StrokeError, StrokeJoin, StrokeStyle};
 pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 use core::fmt;
 use tricky_cache::TrickyCache;
 use tt_prepared::{
@@ -304,6 +304,334 @@ pub struct Scratch {
     /// the charstring's width (16.16), the subfont's matrix and the
     /// scale (sofel ADR 0103).
     cff_slot: Option<(i32, sofel_font::CffMatrix, (i64, i64))>,
+    /// Bounded cache of unhinted simple child glyphs decoded during composites (root ADR 0450).
+    composite_cache: Option<Box<CompositeChildCache>>,
+}
+
+const COMPOSITE_CACHE_BUCKETS: usize = 512;
+const COMPOSITE_CACHE_WAYS: usize = 2;
+const COMPOSITE_PT_ARENA_CAP: usize = 16_384;
+const COMPOSITE_END_ARENA_CAP: usize = 4_096;
+
+#[derive(Clone, Copy, Debug)]
+struct CompositeChildSlot {
+    pt_offset: u64,
+    end_offset: u64,
+    glyph: u32,
+    pp1_x: i32,
+    n_points: u16,
+    n_contours: u16,
+    has_pp1: bool,
+    overlap: bool,
+}
+
+impl CompositeChildSlot {
+    const EMPTY: Self = Self {
+        pt_offset: u64::MAX,
+        end_offset: u64::MAX,
+        glyph: 0,
+        pp1_x: 0,
+        n_points: 0,
+        n_contours: 0,
+        has_pp1: false,
+        overlap: false,
+    };
+}
+
+#[derive(Clone, Debug)]
+struct CompositeChildCache {
+    font_serial: u64,
+    extended: bool,
+    has_hvar: bool,
+    is_raw: bool,
+    is_default: bool,
+    scale: Scale,
+    coords_inline: [i32; 16],
+    coords_len: u8,
+    coords_extra: Vec<i32>,
+    pt_head: u64,
+    end_head: u64,
+    slots: Box<[[CompositeChildSlot; COMPOSITE_CACHE_WAYS]]>,
+    points: Box<[Point]>,
+    tags: Box<[u8]>,
+    ends: Box<[u16]>,
+}
+
+impl CompositeChildCache {
+    #[cold]
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            font_serial: 0,
+            extended: false,
+            has_hvar: false,
+            is_raw: false,
+            is_default: true,
+            scale: Scale::Unscaled,
+            coords_inline: [0; 16],
+            coords_len: 0,
+            coords_extra: Vec::new(),
+            pt_head: 0,
+            end_head: 0,
+            slots: vec![[CompositeChildSlot::EMPTY; COMPOSITE_CACHE_WAYS]; COMPOSITE_CACHE_BUCKETS]
+                .into_boxed_slice(),
+            points: vec![Point::default(); COMPOSITE_PT_ARENA_CAP].into_boxed_slice(),
+            tags: vec![0; COMPOSITE_PT_ARENA_CAP].into_boxed_slice(),
+            ends: vec![0; COMPOSITE_END_ARENA_CAP].into_boxed_slice(),
+        })
+    }
+
+    #[inline]
+    fn bucket(glyph: u32) -> usize {
+        let mixed = (glyph.wrapping_mul(0x9E37_79B1) >> 23) & 0x1ff;
+        usize::try_from(mixed).unwrap_or(0)
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        if self.pt_head > u64::MAX / 2 || self.end_head > u64::MAX / 2 {
+            self.slots
+                .fill([CompositeChildSlot::EMPTY; COMPOSITE_CACHE_WAYS]);
+            self.pt_head = 0;
+            self.end_head = 0;
+        } else {
+            self.pt_head = self.pt_head.wrapping_add(
+                u64::try_from(COMPOSITE_PT_ARENA_CAP)
+                    .unwrap_or(0)
+                    .wrapping_add(1),
+            );
+            self.end_head = self.end_head.wrapping_add(
+                u64::try_from(COMPOSITE_END_ARENA_CAP)
+                    .unwrap_or(0)
+                    .wrapping_add(1),
+            );
+        }
+    }
+
+    #[inline]
+    fn coords_match(&self, ctx: &Context<'_, '_, '_>) -> bool {
+        if let Some(raw) = ctx.raw_coords {
+            if self.coords_len <= 16 {
+                self.coords_inline.get(..usize::from(self.coords_len)) == Some(raw)
+            } else {
+                self.coords_extra.as_slice() == raw
+            }
+        } else {
+            let ft = ctx.location.ft_coords();
+            let stored = if self.coords_len <= 16 {
+                self.coords_inline.get(..usize::from(self.coords_len))
+            } else {
+                Some(self.coords_extra.as_slice())
+            };
+            stored.is_some_and(|s| s.len() == ft.len() && s.iter().zip(ft).all(|(&a, &b)| a == b.0))
+        }
+    }
+
+    fn prepare_context(&mut self, ctx: &Context<'_, '_, '_>) {
+        let font_serial = ctx.font.serial();
+        let is_raw = ctx.raw_coords.is_some();
+        let is_default = ctx.is_default();
+        if self.font_serial == font_serial
+            && self.extended == ctx.extended
+            && self.has_hvar == ctx.has_hvar
+            && self.is_raw == is_raw
+            && self.is_default == is_default
+            && self.scale == ctx.scale
+            && (is_default || self.coords_match(ctx))
+        {
+            return;
+        }
+        self.font_serial = font_serial;
+        self.extended = ctx.extended;
+        self.has_hvar = ctx.has_hvar;
+        self.is_raw = is_raw;
+        self.is_default = is_default;
+        self.scale = ctx.scale;
+        if !is_default {
+            if let Some(raw) = ctx.raw_coords {
+                if let Ok(len) = u8::try_from(raw.len())
+                    && len <= 16
+                {
+                    self.coords_len = len;
+                    if let Some(dst) = self.coords_inline.get_mut(..usize::from(len)) {
+                        dst.copy_from_slice(raw);
+                    }
+                    self.coords_extra.clear();
+                } else {
+                    self.coords_len = u8::MAX;
+                    self.coords_extra.clear();
+                    self.coords_extra.extend_from_slice(raw);
+                }
+            } else {
+                let ft = ctx.location.ft_coords();
+                if let Ok(len) = u8::try_from(ft.len())
+                    && len <= 16
+                {
+                    self.coords_len = len;
+                    if let Some(dst) = self.coords_inline.get_mut(..usize::from(len)) {
+                        for (d, &c) in dst.iter_mut().zip(ft) {
+                            *d = c.0;
+                        }
+                    }
+                    self.coords_extra.clear();
+                } else {
+                    self.coords_len = u8::MAX;
+                    self.coords_extra.clear();
+                    self.coords_extra.extend(ft.iter().map(|c| c.0));
+                }
+            }
+        } else {
+            self.coords_len = 0;
+            self.coords_extra.clear();
+        }
+        self.invalidate();
+    }
+
+    #[inline]
+    fn is_valid_slot(&self, slot: &CompositeChildSlot) -> bool {
+        let pt_ok = self
+            .pt_head
+            .checked_sub(slot.pt_offset)
+            .is_some_and(|age| age <= u64::try_from(COMPOSITE_PT_ARENA_CAP).unwrap_or(0));
+        let end_ok = self
+            .end_head
+            .checked_sub(slot.end_offset)
+            .is_some_and(|age| age <= u64::try_from(COMPOSITE_END_ARENA_CAP).unwrap_or(0));
+        pt_ok && end_ok
+    }
+
+    #[inline]
+    fn lookup(&self, glyph: u32, need_metrics: bool) -> Option<CompositeChildSlot> {
+        let bucket = self.slots.get(Self::bucket(glyph))?;
+        bucket
+            .iter()
+            .find(|&&slot| {
+                slot.glyph == glyph && self.is_valid_slot(&slot) && (!need_metrics || slot.has_pp1)
+            })
+            .copied()
+    }
+
+    #[inline]
+    fn slices(&self, slot: CompositeChildSlot) -> Option<(&[Point], &[u8], &[u16])> {
+        let pt_mask = u64::try_from(COMPOSITE_PT_ARENA_CAP)
+            .ok()?
+            .saturating_sub(1);
+        let end_mask = u64::try_from(COMPOSITE_END_ARENA_CAP)
+            .ok()?
+            .saturating_sub(1);
+        let pt_start = usize::try_from(slot.pt_offset & pt_mask).ok()?;
+        let pt_end = pt_start.checked_add(usize::from(slot.n_points))?;
+        let end_start = usize::try_from(slot.end_offset & end_mask).ok()?;
+        let end_end = end_start.checked_add(usize::from(slot.n_contours))?;
+        let pts = self.points.get(pt_start..pt_end)?;
+        let tgs = self.tags.get(pt_start..pt_end)?;
+        let ends = self.ends.get(end_start..end_end)?;
+        Some((pts, tgs, ends))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert(
+        &mut self,
+        glyph: u32,
+        base: usize,
+        pts: &[Point],
+        tgs: &[u8],
+        ends: &[usize],
+        overlap: bool,
+        need_metrics: bool,
+        pp1_x: i32,
+    ) {
+        let n_pts = pts.len();
+        let n_ends = ends.len();
+        if n_pts != tgs.len() || n_pts > COMPOSITE_PT_ARENA_CAP || n_ends > COMPOSITE_END_ARENA_CAP
+        {
+            return;
+        }
+        let (Ok(n_points), Ok(n_contours)) = (u16::try_from(n_pts), u16::try_from(n_ends)) else {
+            return;
+        };
+        if self.pt_head > u64::MAX / 2 || self.end_head > u64::MAX / 2 {
+            self.slots
+                .fill([CompositeChildSlot::EMPTY; COMPOSITE_CACHE_WAYS]);
+            self.pt_head = 0;
+            self.end_head = 0;
+        }
+        let pt_cap_u64 = u64::try_from(COMPOSITE_PT_ARENA_CAP).unwrap_or(0);
+        let pt_mask = pt_cap_u64.saturating_sub(1);
+        let mut ring_pt = usize::try_from(self.pt_head & pt_mask).unwrap_or(0);
+        if ring_pt.saturating_add(n_pts) > COMPOSITE_PT_ARENA_CAP {
+            let skip = u64::try_from(COMPOSITE_PT_ARENA_CAP.saturating_sub(ring_pt)).unwrap_or(0);
+            self.pt_head = self.pt_head.wrapping_add(skip);
+            ring_pt = 0;
+        }
+        let end_cap_u64 = u64::try_from(COMPOSITE_END_ARENA_CAP).unwrap_or(0);
+        let end_mask = end_cap_u64.saturating_sub(1);
+        let mut ring_end = usize::try_from(self.end_head & end_mask).unwrap_or(0);
+        if ring_end.saturating_add(n_ends) > COMPOSITE_END_ARENA_CAP {
+            let skip = u64::try_from(COMPOSITE_END_ARENA_CAP.saturating_sub(ring_end)).unwrap_or(0);
+            self.end_head = self.end_head.wrapping_add(skip);
+            ring_end = 0;
+        }
+        let Some(pt_dst) = self.points.get_mut(ring_pt..ring_pt.saturating_add(n_pts)) else {
+            return;
+        };
+        let Some(tg_dst) = self.tags.get_mut(ring_pt..ring_pt.saturating_add(n_pts)) else {
+            return;
+        };
+        let Some(end_dst) = self.ends.get_mut(ring_end..ring_end.saturating_add(n_ends)) else {
+            return;
+        };
+        pt_dst.copy_from_slice(pts);
+        tg_dst.copy_from_slice(tgs);
+        for (dst, &end) in end_dst.iter_mut().zip(ends) {
+            let Ok(rel) = u16::try_from(end.saturating_sub(base)) else {
+                return;
+            };
+            *dst = rel;
+        }
+
+        let pt_offset = self.pt_head;
+        let end_offset = self.end_head;
+        self.pt_head = self.pt_head.wrapping_add(u64::try_from(n_pts).unwrap_or(0));
+        self.end_head = self
+            .end_head
+            .wrapping_add(u64::try_from(n_ends).unwrap_or(0));
+
+        let pt_head_now = self.pt_head;
+        let end_head_now = self.end_head;
+        let Some(bucket) = self.slots.get_mut(Self::bucket(glyph)) else {
+            return;
+        };
+        let valid_slot = |slot: &CompositeChildSlot| {
+            pt_head_now
+                .checked_sub(slot.pt_offset)
+                .is_some_and(|age| age <= pt_cap_u64)
+                && end_head_now
+                    .checked_sub(slot.end_offset)
+                    .is_some_and(|age| age <= end_cap_u64)
+        };
+        let [s0, s1] = bucket;
+        let target = if s0.glyph == glyph && s0.pt_offset != u64::MAX {
+            s0
+        } else if s1.glyph == glyph && s1.pt_offset != u64::MAX {
+            s1
+        } else if !valid_slot(s0) {
+            s0
+        } else if !valid_slot(s1) || s1.pt_offset <= s0.pt_offset {
+            s1
+        } else {
+            s0
+        };
+        *target = CompositeChildSlot {
+            pt_offset,
+            end_offset,
+            glyph,
+            pp1_x,
+            n_points,
+            n_contours,
+            has_pp1: need_metrics,
+            overlap,
+        };
+    }
 }
 
 const TAG_ON: u8 = 1;
@@ -1850,6 +2178,9 @@ impl Scratch {
         self.phantoms = [Point::default(); 4];
         self.tt_hint.clear();
         self.cff_slot = None;
+        if let Some(cache) = self.composite_cache.as_deref_mut() {
+            cache.invalidate();
+        }
     }
 
     fn restore_native_slot(
@@ -2266,12 +2597,39 @@ fn load_simple(
         )?;
         *pp1_x = s.phantoms[0].x;
     }
-    if s.simple
+    let simple_overlap = s
+        .simple
         .flags()
         .first()
-        .is_some_and(|f| f & glyf::OVERLAP_SIMPLE != 0)
-    {
+        .is_some_and(|f| f & glyf::OVERLAP_SIMPLE != 0);
+    if simple_overlap {
         *overlap = true;
+    }
+    if !s.stack.is_empty()
+        && ctx.hint.is_none()
+        && !ctx.native_metrics
+        && (ctx.raw_coords.is_some() || ctx.location.ft_error().is_none())
+        && let (Some(pts), Some(tgs), Some(ends)) = (
+            s.points.get(base..),
+            s.tags.get(base..),
+            s.ends.get(contour_base..),
+        )
+    {
+        let cache = s.composite_cache.get_or_insert_with(|| {
+            let mut cache = CompositeChildCache::new();
+            cache.prepare_context(ctx);
+            cache
+        });
+        cache.insert(
+            glyph,
+            base,
+            pts,
+            tgs,
+            ends,
+            simple_overlap,
+            need_metrics,
+            *pp1_x,
+        );
     }
     Ok(())
 }
@@ -2364,6 +2722,15 @@ fn load_composite(
             }
         }
     }
+    let use_cache = ctx.hint.is_none()
+        && !ctx.native_metrics
+        && (ctx.raw_coords.is_some() || ctx.location.ft_error().is_none());
+    if depth == 0
+        && use_cache
+        && let Some(cache) = s.composite_cache.as_deref_mut()
+    {
+        cache.prepare_context(ctx);
+    }
     s.stack.push(glyph);
     let start_point = s.points.len();
     let start_contour = s.ends.len();
@@ -2381,30 +2748,77 @@ fn load_composite(
         let saved_pp1 = *pp1_x;
         let saved = s.phantoms;
         let child_metrics = c.flags & USE_MY_METRICS != 0;
-        load_glyph(
-            ctx,
-            s,
-            c.glyph.0,
-            depth.saturating_add(1),
-            vertical,
-            overlap,
-            pp1_x,
-            child_metrics,
-        )?;
-        // The component's phantom points stay only with USE_MY_METRICS;
-        // its offset and transform do not move them.
-        if !child_metrics {
-            if need_metrics || ctx.native_metrics {
-                if ctx.is_default() {
-                    s.phantoms = saved;
-                    *pp1_x = saved_pp1;
-                } else {
-                    s.phantoms = saved;
-                    *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
-                }
+        let mut cache_hit = false;
+        if use_cache
+            && depth < MAX_RECURSION
+            && !s.stack.contains(&c.glyph.0)
+            && let Some(slot) = s
+                .composite_cache
+                .as_deref()
+                .and_then(|cache| cache.lookup(c.glyph.0, child_metrics))
+        {
+            if let Err(limit) = outline_limits::check(
+                s.points.len(),
+                s.ends.len(),
+                0,
+                usize::from(slot.n_contours),
+            ) {
+                return Err(s.stop(limit, OutlineError::InvalidOutline));
             }
-        } else {
-            metrics_component = true;
+            if let Err(limit) = outline_limits::check(
+                s.points.len(),
+                s.ends.len(),
+                usize::from(slot.n_points).saturating_add(4),
+                0,
+            ) {
+                return Err(s.stop(limit, OutlineError::InvalidOutline));
+            }
+            if let Some((pts, tgs, ends)) = s
+                .composite_cache
+                .as_deref()
+                .and_then(|cache| cache.slices(slot))
+            {
+                s.points.extend_from_slice(pts);
+                s.tags.extend_from_slice(tgs);
+                s.ends
+                    .extend(ends.iter().map(|&e| base.saturating_add(usize::from(e))));
+                if slot.overlap {
+                    *overlap = true;
+                }
+                if child_metrics {
+                    *pp1_x = slot.pp1_x;
+                    s.phantoms[0].x = slot.pp1_x;
+                    metrics_component = true;
+                }
+                cache_hit = true;
+            }
+        }
+        if !cache_hit {
+            load_glyph(
+                ctx,
+                s,
+                c.glyph.0,
+                depth.saturating_add(1),
+                vertical,
+                overlap,
+                pp1_x,
+                child_metrics,
+            )?;
+            // The component's phantom points stay only with USE_MY_METRICS;
+            // its offset and transform do not move them.
+            if !child_metrics {
+                if need_metrics || ctx.native_metrics {
+                    if ctx.is_default() {
+                        s.phantoms = saved;
+                        *pp1_x = saved_pp1;
+                    } else {
+                        s.phantoms = saved;
+                        *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
+                    }
+                }
+            } else {
+                metrics_component = true;
+            }
         }
         if s.points.len() == base {
             continue;
@@ -3363,4 +3777,12 @@ fn adr0442_i5_source_han_sans_hit_rate_and_retention() {
             "target={target:?} hits={hits}/{total} < 98%"
         );
     }
+}
+
+#[test]
+fn adr0450_i3_composite_child_cache_layout_size() {
+    assert_eq!(core::mem::size_of::<CompositeChildSlot>(), 32);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(core::mem::size_of::<CompositeChildCache>(), 200);
+    assert!(core::mem::size_of::<CompositeChildCache>() <= 200);
 }
