@@ -107,13 +107,45 @@ impl<'a> ColorIndex<'a> {
             {
                 return Some(crate::clip_extents(&b, outlines, colr, scale));
             }
-            if matches!(
-                entry.format,
-                Some(ColorFormat::ColrV0 | ColorFormat::ColrV1)
-            ) && let Some(e) =
-                crate::painted_extents_known(tables, outlines, glyph, scale, scratch)
-            {
-                return Some(e);
+            match entry.format {
+                Some(ColorFormat::ColrV1) => {
+                    if let Some(e) =
+                        crate::painted_extents_with(tables, outlines, scale, scratch, |ps, sink| {
+                            if self.v1_fits
+                                && crate::v1::paint(
+                                    outlines.instance(),
+                                    colr,
+                                    glyph,
+                                    None,
+                                    ps.v1,
+                                    false,
+                                    sink,
+                                )
+                            {
+                                return true;
+                            }
+                            crate::paint::paint_colr_v0(colr, glyph, None, sink)
+                        })
+                    {
+                        return Some(e);
+                    }
+                }
+                Some(ColorFormat::ColrV0) => {
+                    if let Some(e) =
+                        crate::painted_extents_with(tables, outlines, scale, scratch, |_, sink| {
+                            if self.layers.len() <= usize::from(u16::MAX) {
+                                for (g, _) in self.layers(glyph) {
+                                    sink.fill_glyph(g, &Default::default());
+                                }
+                                return true;
+                            }
+                            crate::paint::paint_colr_v0(colr, glyph, None, sink)
+                        })
+                    {
+                        return Some(e);
+                    }
+                }
+                _ => {}
             }
         }
         outlines
@@ -142,7 +174,15 @@ impl<'a> ColorIndex<'a> {
         {
             let colors = crate::palette::Colors::from_cpal(tables.cpal, options);
             let sink = &mut crate::paint::direct(painter);
-            if crate::v1::paint(instance, colr, glyph, Some(&colors), scratch, true, sink) {
+            if crate::v1::paint(
+                instance,
+                colr,
+                glyph,
+                Some(&colors),
+                &mut scratch.v1,
+                true,
+                sink,
+            ) {
                 return Painted::ColrV1;
             }
         }

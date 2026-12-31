@@ -846,3 +846,132 @@ fn adr0430_i4_colr_extents_and_index_paint_parity() {
         })
     );
 }
+
+fn adr0434_mixed_font(v1_valid: bool) -> Vec<u8> {
+    let comp_glyph = composite_glyph(
+        &[comp(1, Args::Xy(15, 25)), comp(2, Args::Xy(-5, 10))],
+        [-35, -30, 125, 245],
+        false,
+    );
+    let glyphs = vec![
+        Vec::new(),
+        square(10, 20, 110, 220),
+        square(-30, -40, 50, 60),
+        comp_glyph,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    ];
+    let v0_layers = [(1u16, 0u16), (3, u16::MAX)];
+    let paint0 = if v1_valid {
+        with_child(paint_glyph(3), solid(0, 0x4000))
+    } else {
+        // Truncated PaintLinearGradient -> v1_fits() is false.
+        vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    };
+    let paint1 = if v1_valid {
+        with_child(paint_glyph(1), solid(0, 0x2000))
+    } else {
+        vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    };
+    let clip_box = Buf::new().u8(1).i16(-10).i16(-20).i16(150).i16(250).done();
+    let colr = colr_v1(
+        &[(4, 0, 2), (5, 0, 2)],
+        &v0_layers,
+        &[paint0, paint1],
+        &[(5, 0), (6, 1)],
+        &[],
+        &[(6, 6, clip_box)],
+    );
+    let cpal = cpal(1, &[0], &[RED], None);
+    glyph_font_with(
+        &glyphs,
+        false,
+        false,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
+    )
+}
+
+#[test]
+fn adr0434_i1_colr_extents_parity_with_reused_scratch() {
+    let mut scratch = Scratch::default();
+    for valid in [true, false] {
+        let bytes = adr0434_mixed_font(valid);
+        let font = Font::new(&bytes, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let tables = sofel_color::ColorTables::new(&font);
+        let index = sofel_color::ColorIndex::new(&tables);
+        let scale = sofel_outline::font::HbScale::unscaled(&font);
+
+        for _pass in 0..3 {
+            for g in 0..8 {
+                let expected = sofel_color::scaled_glyph_extents(
+                    &outlines,
+                    g,
+                    &scale,
+                    &mut Scratch::default(),
+                );
+                let from_tables = tables.scaled_glyph_extents(&outlines, g, &scale, &mut scratch);
+                let from_index =
+                    index.scaled_glyph_extents(&tables, &outlines, g, &scale, &mut scratch);
+                assert_eq!(from_tables, expected, "valid={valid} glyph={g}");
+                assert_eq!(from_index, expected, "valid={valid} glyph={g}");
+            }
+        }
+    }
+}
+
+#[test]
+fn adr0434_i2_paint_colr_v0_v1_parity_across_reused_scratch() {
+    let mut scratch = Scratch::default();
+    let options = PaintOptions::default();
+    for valid in [true, false] {
+        let bytes = adr0434_mixed_font(valid);
+        let font = Font::new(&bytes, 0).unwrap();
+        let tables = sofel_color::ColorTables::new(&font);
+        let index = sofel_color::ColorIndex::new(&tables);
+
+        for _pass in 0..3 {
+            for g in 0..8 {
+                let mut rec_direct = Recording::new();
+                let mut rec_tables = Recording::new();
+                let mut rec_index = Recording::new();
+                let p_direct = sofel_color::paint_recording(
+                    &font,
+                    g,
+                    &options,
+                    &mut Scratch::default(),
+                    &mut rec_direct,
+                );
+                let p_tables = tables.paint_recording_at(
+                    font.default_instance(),
+                    g,
+                    &options,
+                    &mut scratch,
+                    &mut rec_tables,
+                );
+                let p_index = index.paint(
+                    &tables,
+                    font.default_instance(),
+                    g,
+                    &options,
+                    &mut scratch,
+                    &mut rec_index,
+                );
+                assert_eq!(p_tables, p_direct, "valid={valid} glyph={g}");
+                assert_eq!(p_index, p_direct, "valid={valid} glyph={g}");
+                assert_eq!(
+                    rec_tables.commands(),
+                    rec_direct.commands(),
+                    "valid={valid} glyph={g}"
+                );
+                assert_eq!(
+                    rec_index.commands(),
+                    rec_direct.commands(),
+                    "valid={valid} glyph={g}"
+                );
+            }
+        }
+    }
+}

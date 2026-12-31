@@ -15,7 +15,6 @@ use sofel_outline::font::read::delta_set_index_map::DeltaSetIndexMap;
 use sofel_outline::font::read::{F2Dot14, Fixed};
 use sofel_outline::font::var::{HbF32, Instance, StoreKind};
 
-use crate::Scratch;
 use crate::paint::{Sink, direct};
 use crate::palette::Colors;
 
@@ -1394,13 +1393,12 @@ pub(crate) fn paint<'a>(
     colr: &Colr<'a>,
     glyph: u32,
     colors: Option<&Colors<'a>>,
-    scratch: &mut Scratch,
+    s: &mut V1Stacks,
     spend: bool,
     sink: &mut impl Sink<'a>,
 ) -> bool {
     let colr_ptr = colr.data().as_ptr().addr();
     let colr_len = colr.data().len();
-    let s = &mut scratch.v1;
     let slot = if let Some(hit) = s.tape.find(colr_ptr, colr_len, glyph) {
         hit
     } else {
@@ -1964,7 +1962,7 @@ mod tests {
         let colr = Colr::new(font.table(colr::TAG).unwrap()).unwrap();
         let options = crate::PaintOptions::default();
         let colors = Colors::new(&font, &options);
-        let mut scratch = Scratch::default();
+        let mut scratch = V1Stacks::default();
 
         // Test both default location and varied location (wght = 900 -> scalar 1.0)
         let loc_varied = sofel_outline::font::var::Location::new(
@@ -2166,7 +2164,7 @@ mod tests {
         let colr = Colr::new(font.table(colr::TAG).unwrap()).unwrap();
         let options = crate::PaintOptions::default();
         let colors = Colors::new(&font, &options);
-        let mut scratch = Scratch::default();
+        let mut scratch = V1Stacks::default();
 
         let loc_varied = sofel_outline::font::var::Location::new(
             &font,

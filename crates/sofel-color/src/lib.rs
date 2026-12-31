@@ -60,7 +60,7 @@ use sofel_outline::font::geom::{GlyphExtents, Image, Painter, Transform};
 use sofel_outline::font::read::colr::FOREGROUND;
 use sofel_outline::font::{Font, HbScale};
 
-use crate::extents::{Extents, ExtentsPainter, ExtentsStacks};
+use crate::extents::{Extents, ExtentsPainter, ExtentsStacks, GlyphBox};
 use crate::paint::{
     Direct, colr, direct, paint_any, paint_any_tables, paint_colr_only, svg, svg_doc_of,
     svg_document_of,
@@ -171,6 +171,13 @@ pub struct Scratch {
     pub(crate) outline: sofel_outline::Scratch,
     pub(crate) glyph: sofel_outline::font::GlyphScratch,
     pub(crate) colr_fits: ColrFitsCache,
+}
+
+/// Disjoint borrow of [`Scratch`] for COLR paint execution while
+/// [`ExtentsPainter`] holds `extents`, `outline`, and `glyph`.
+pub(crate) struct PaintScratch<'s> {
+    pub(crate) v1: &'s mut v1::V1Stacks,
+    pub(crate) colr_fits: &'s mut ColrFitsCache,
 }
 
 impl Scratch {
@@ -667,13 +674,99 @@ fn painted_extents(
             .v1
             .has_tape(c.data().as_ptr().addr(), c.data().len(), glyph)
             || c.base_glyph_paint(glyph).is_some());
-    let has_v0 = !has_v1
-        && c.find_base_glyph(glyph)
-            .is_some_and(|r| u32::from(r.glyph) == glyph);
-    if !has_v1 && !has_v0 {
+    if has_v1 {
+        return painted_extents_known(tables, outlines, glyph, scale, scratch);
+    }
+    let record = c.find_base_glyph(glyph)?;
+    if u32::from(record.glyph) != glyph {
         return None;
     }
-    painted_extents_known(tables, outlines, glyph, scale, scratch)
+    painted_extents_with(tables, outlines, scale, scratch, |_, sink| {
+        crate::paint::paint_colr_v0_record(&c, record, None, sink);
+        true
+    })
+}
+
+pub(crate) struct OutlinesBox<'o, 'data, 'loc, 'source, 's> {
+    outlines: &'o Outlines<'data, 'loc, 'source>,
+    has_varc: bool,
+    outline: &'s mut sofel_outline::Scratch,
+    glyph: &'s mut sofel_outline::font::GlyphScratch,
+}
+
+impl GlyphBox for OutlinesBox<'_, '_, '_, '_, '_> {
+    fn glyph_box(&mut self, g: u32) -> Option<Extents> {
+        let instance = self.outlines.instance();
+        if let Some(r) = instance.glyf_control_box(
+            sofel_outline::font::read::GlyphId(g),
+            self.has_varc,
+            self.glyph,
+        ) {
+            return Some(Extents {
+                x_min: r.x_min,
+                y_min: r.y_min,
+                x_max: r.x_max,
+                y_max: r.y_max,
+            });
+        }
+        let c = self
+            .outlines
+            .load(
+                sofel_outline::font::read::GlyphId(g),
+                sofel_outline::Scale::Unscaled,
+                self.outline,
+            )
+            .ok()?
+            .cbox;
+        Some(Extents::from_glyph(&GlyphExtents {
+            x_bearing: c.x_min,
+            y_bearing: c.y_max,
+            width: c.x_max.saturating_sub(c.x_min),
+            height: c.y_min.saturating_sub(c.y_max),
+        }))
+    }
+}
+
+pub(crate) fn painted_extents_with<'o, 'data, 'loc, 'source>(
+    tables: &ColorTables<'_>,
+    outlines: &'o Outlines<'data, 'loc, 'source>,
+    scale: &HbScale,
+    scratch: &mut Scratch,
+    paint: impl FnOnce(
+        PaintScratch<'_>,
+        &mut ExtentsPainter<'_, OutlinesBox<'o, 'data, 'loc, 'source, '_>>,
+    ) -> bool,
+) -> Option<GlyphExtents> {
+    let upem = to_f32(i32::from(tables.hb_upem));
+    let root = Transform::scale(
+        to_f32(scale.x_scale()) / upem,
+        to_f32(scale.y_scale()) / upem,
+    );
+    let Scratch {
+        v1,
+        extents,
+        outline,
+        glyph: glyph_scratch,
+        colr_fits,
+    } = scratch;
+    let glyph_box = OutlinesBox {
+        outlines,
+        has_varc: outlines.has_varc(),
+        outline,
+        glyph: glyph_scratch,
+    };
+    let mut painter = ExtentsPainter::new(extents, glyph_box);
+    painter.push_transform(root);
+    let painted = paint(PaintScratch { v1, colr_fits }, &mut painter);
+    let e = painter.extents();
+    if !painted {
+        return None;
+    }
+    Some(if e.is_void() {
+        GlyphExtents::default()
+    } else {
+        Extents::to_glyph(e)
+    })
 }
 
 pub(crate) fn painted_extents_known(
@@ -683,64 +776,91 @@ pub(crate) fn painted_extents_known(
     scale: &HbScale,
     scratch: &mut Scratch,
 ) -> Option<GlyphExtents> {
-    let upem = to_f32(i32::from(tables.hb_upem));
-    let root = Transform::scale(
-        to_f32(scale.x_scale()) / upem,
-        to_f32(scale.y_scale()) / upem,
-    );
-    let mut stacks = core::mem::take(&mut scratch.extents);
-    let mut outline = core::mem::take(&mut scratch.outline);
-    let mut glyph_scratch = core::mem::take(&mut scratch.glyph);
-    let has_varc = outlines.has_varc();
-    let instance = outlines.instance();
-    let (painted, e) = {
-        // HarfBuzz draws the layer's outline and takes every point, as
-        // the control box of the loaded outline does.
-        let mut painter = ExtentsPainter::new(&mut stacks, |g| {
-            if let Some(r) = instance.glyf_control_box(
-                sofel_outline::font::read::GlyphId(g),
-                has_varc,
-                &mut glyph_scratch,
-            ) {
-                return Some(extents::Extents {
-                    x_min: r.x_min,
-                    y_min: r.y_min,
-                    x_max: r.x_max,
-                    y_max: r.y_max,
-                });
-            }
-            let c = outlines
-                .load(
-                    sofel_outline::font::read::GlyphId(g),
-                    sofel_outline::Scale::Unscaled,
-                    &mut outline,
-                )
-                .ok()?
-                .cbox;
-            Some(extents::Extents::from_glyph(&GlyphExtents {
-                x_bearing: c.x_min,
-                y_bearing: c.y_max,
-                width: c.x_max.saturating_sub(c.x_min),
-                height: c.y_min.saturating_sub(c.y_max),
-            }))
-        });
-        painter.push_transform(root);
-        let painted = paint_colr_only(
-            tables,
-            outlines.instance(),
-            glyph,
-            scratch,
-            &mut direct(&mut painter),
-        );
-        (painted, painter.extents())
-    };
-    scratch.extents = stacks;
-    scratch.outline = outline;
-    scratch.glyph = glyph_scratch;
-    painted?;
-    Some(if e.is_void() {
-        GlyphExtents::default()
-    } else {
-        Extents::to_glyph(e)
+    painted_extents_with(tables, outlines, scale, scratch, |ps, sink| {
+        paint_colr_only(tables, outlines.instance(), glyph, ps, sink).is_some()
     })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0434_i1_extents_preserve_scratch_capacity() {
+        let mut scratch = Scratch::default();
+        scratch.extents.reserve_for_test(64);
+        let t_ptr = scratch.extents.transforms_ptr();
+        let c_ptr = scratch.extents.clips_ptr();
+        let g_ptr = scratch.extents.groups_ptr();
+        let t_cap = scratch.extents.transforms_cap();
+        let c_cap = scratch.extents.clips_cap();
+        let g_cap = scratch.extents.groups_cap();
+
+        let mut sfnt = alloc::vec![0, 1, 0, 0, 0, 4, 0, 64, 0, 2, 0, 0];
+        let mut head = alloc::vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = alloc::vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[35] = 1;
+        let maxp = alloc::vec![0, 0, 0x50, 0, 0, 1];
+        let hmtx = alloc::vec![0u8; 4];
+
+        let tables_data: [(&[u8; 4], &[u8]); 4] = [
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut off = 12usize + tables_data.len() * 16;
+        for (tag, data) in &tables_data {
+            sfnt.extend_from_slice(*tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(off).unwrap().to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            off += data.len();
+        }
+        for (_, data) in &tables_data {
+            sfnt.extend_from_slice(data);
+        }
+
+        let font = Font::new(&sfnt, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let tables = ColorTables::new(&font);
+        let scale = tables.unscaled_scale();
+
+        let ext = painted_extents_with(&tables, &outlines, &scale, &mut scratch, |ps, sink| {
+            let _ = ps.colr_fits;
+            let _ = ps.v1;
+            sink.push_clip_rectangle(sofel_outline::font::geom::Rect {
+                x_min: 10.0,
+                y_min: 20.0,
+                x_max: 50.0,
+                y_max: 80.0,
+            });
+            sink.fill(&sofel_outline::font::geom::Brush::Solid(Default::default()));
+            sink.pop_clip();
+            true
+        });
+        assert_eq!(
+            ext,
+            Some(GlyphExtents {
+                x_bearing: 10,
+                y_bearing: 80,
+                width: 40,
+                height: -60,
+            })
+        );
+        assert_eq!(scratch.extents.transforms_ptr(), t_ptr);
+        assert_eq!(scratch.extents.clips_ptr(), c_ptr);
+        assert_eq!(scratch.extents.groups_ptr(), g_ptr);
+        assert!(scratch.extents.transforms_cap() >= t_cap);
+        assert!(scratch.extents.clips_cap() >= c_cap);
+        assert!(scratch.extents.groups_cap() >= g_cap);
+    }
 }
