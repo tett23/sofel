@@ -205,6 +205,18 @@ fn subtable_would_apply(c: &mut WouldApply<'_, '_>, s: &SubstSubtable<'_>) -> bo
             if !c.charge_ops(set.len()) {
                 return false;
             }
+            if c.glyphs.len() == 2 {
+                let second = c.glyphs.get(1).copied().unwrap_or(0);
+                for i in 0..set.len() {
+                    if let Ok(Some(l)) = set.get(i)
+                        && l.components.len() == 1
+                        && l.components.get(0) == Some(second)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
             (0..set.len())
                 .filter_map(|i| set.get(i).ok().flatten())
                 .any(|l| {
@@ -246,7 +258,7 @@ pub(crate) fn lookup_would_substitute(
         return accel
             .subtables
             .iter()
-            .any(|s| subtable_would_apply(c, &s.table));
+            .any(|s| s.digest.may_have(first) && subtable_would_apply(c, &s.table));
     }
     if let Some(buf) = c.buffer.as_deref_mut()
         && (buf.lazy_cache.is_some()
@@ -272,15 +284,18 @@ pub(crate) fn lookup_would_substitute(
         let raw_bytes = gsub.raw_bytes;
         let mut raw_lookup_cache = None;
         for pos in 0..sub_len {
-            let Some((raw_off, raw_len, effective_type)) = c
+            let Some((sc_digest, raw_off, raw_len, effective_type)) = c
                 .buffer
                 .as_deref()
                 .and_then(|b| b.lazy_cache.as_deref())
                 .and_then(|lc| lc.subtables.get(sub_start.wrapping_add(pos)))
-                .map(|sc| (sc.raw_off, sc.raw_len, sc.effective_type))
+                .map(|sc| (sc.digest, sc.raw_off, sc.raw_len, sc.effective_type))
             else {
                 break;
             };
+            if !sc_digest.may_have(first) {
+                continue;
+            }
             let table = if raw_len != 0
                 && let Some(base) = raw_bytes
                 && let Some(slice) =

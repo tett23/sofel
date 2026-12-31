@@ -15,6 +15,17 @@ pub(crate) trait Utf {
     /// The character at the end of `text` and the number of units it
     /// takes (at least 1); `None` for empty text.
     fn prev(text: &[Self::Unit], replacement: u32) -> Option<(u32, usize)>;
+    /// Writes a leading ASCII prefix into `cps`/`clusters`, returning how
+    /// many units/characters were consumed.
+    #[inline(always)]
+    fn add_ascii(
+        _text: &[Self::Unit],
+        _cps: &mut [u32],
+        _clusters: &mut [u32],
+        _base_cluster: usize,
+    ) -> usize {
+        0
+    }
 }
 
 /// UTF-8 (`hb_utf8_t`).
@@ -37,6 +48,25 @@ fn cont(t: Option<&u8>) -> Option<u32> {
 
 impl Utf for Utf8 {
     type Unit = u8;
+    #[inline]
+    fn add_ascii(text: &[u8], cps: &mut [u32], clusters: &mut [u32], base_cluster: usize) -> usize {
+        let n = text.len().min(cps.len()).min(clusters.len());
+        let (Some(bytes), Some(dst_cp), Some(dst_cl)) =
+            (text.get(..n), cps.get_mut(..n), clusters.get_mut(..n))
+        else {
+            return 0;
+        };
+        let mut i = 0usize;
+        for ((&b, cp), cl) in bytes.iter().zip(dst_cp).zip(dst_cl) {
+            if b >= 0x80 {
+                break;
+            }
+            *cp = u32::from(b);
+            *cl = u32::try_from(base_cluster.wrapping_add(i)).unwrap_or(u32::MAX);
+            i = i.wrapping_add(1);
+        }
+        i
+    }
     #[inline]
     fn next(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
         let c = u32::from(*text.first()?);

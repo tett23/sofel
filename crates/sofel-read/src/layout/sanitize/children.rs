@@ -17,7 +17,7 @@ impl Budget {
     }
 }
 
-const MEMO_SLOTS: usize = 256;
+const MEMO_SLOTS: usize = 512;
 const MEMO_MASK: usize = MEMO_SLOTS - 1;
 const CLASS_KEY_BIT: u32 = 0x8000_0000;
 
@@ -59,7 +59,7 @@ impl TableMemo {
 
     #[inline(always)]
     fn slot_index(rel: usize) -> usize {
-        ((rel >> 1) ^ (rel >> 9)) & MEMO_MASK
+        ((rel >> 1) ^ (rel >> 10)) & MEMO_MASK
     }
 
     #[inline(always)]

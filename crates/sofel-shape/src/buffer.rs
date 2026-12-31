@@ -483,7 +483,19 @@ const SHORT_ROTATION: (usize, usize) = (16, 2);
 /// `<[T]>::rotate_right`, fast for a short slice.
 #[inline]
 fn rotate_right<T: Copy>(s: &mut [T], k: usize) {
-    if s.len() > SHORT_ROTATION.0 || k > SHORT_ROTATION.1 {
+    let len = s.len();
+    if len <= 1 || k == 0 {
+        return;
+    }
+    if k == 1 {
+        let Some(&last) = s.last() else { return };
+        s.copy_within(..len.wrapping_sub(1), 1);
+        if let Some(first) = s.first_mut() {
+            *first = last;
+        }
+        return;
+    }
+    if len > SHORT_ROTATION.0 || k > SHORT_ROTATION.1 {
         s.rotate_right(k);
         return;
     }
@@ -2484,12 +2496,32 @@ impl Buffer {
                 break;
             };
             let mut n_added = 0usize;
-            for (cp, cluster) in cps.iter_mut().zip(clusters) {
+            let avail = cps.len().min(clusters.len());
+            while n_added < avail && next < end {
+                let ascii = if let (Some(t), Some(d_cp), Some(d_cl)) = (
+                    text.get(next..end),
+                    cps.get_mut(n_added..avail),
+                    clusters.get_mut(n_added..avail),
+                ) {
+                    U::add_ascii(t, d_cp, d_cl, next)
+                } else {
+                    0
+                };
+                if ascii > 0 {
+                    n_added = n_added.wrapping_add(ascii);
+                    next = next.wrapping_add(ascii);
+                    if n_added >= avail || next >= end {
+                        break;
+                    }
+                }
                 let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
                     break;
                 };
-                *cp = u;
-                *cluster = u32::try_from(next).unwrap_or(u32::MAX);
+                if let (Some(cp), Some(cluster)) = (cps.get_mut(n_added), clusters.get_mut(n_added))
+                {
+                    *cp = u;
+                    *cluster = u32::try_from(next).unwrap_or(u32::MAX);
+                }
                 n_added = n_added.wrapping_add(1);
                 next = next.wrapping_add(n);
             }
@@ -2565,6 +2597,9 @@ impl Buffer {
             self.out_soa.grow(self.room);
             let out_len = self.out_len;
             self.out_soa.copy_from(&self.soa, 0, 0, out_len);
+            if let Some(lc) = self.lazy_cache.as_deref_mut() {
+                lc.column_word = usize::MAX;
+            }
         }
         true
     }
@@ -2591,6 +2626,9 @@ impl Buffer {
         self.len = end;
         self.idx = idx.wrapping_add(count);
         self.skip_links.forget_all_fore();
+        if let Some(lc) = self.lazy_cache.as_deref_mut() {
+            lc.column_word = usize::MAX;
+        }
         true
     }
 
@@ -2718,6 +2756,11 @@ impl Buffer {
     pub(crate) fn replace_glyphs(&mut self, num_in: usize, num_out: usize, glyphs: &[u32]) -> bool {
         if !self.make_room_for(num_in, num_out) {
             return false;
+        }
+        if (num_in != num_out || self.have_separate_output)
+            && let Some(lc) = self.lazy_cache.as_deref_mut()
+        {
+            lc.column_word = usize::MAX;
         }
         self.merge_clusters(self.idx, self.idx.wrapping_add(num_in));
         let orig = if self.idx < self.len {
@@ -3149,6 +3192,9 @@ impl Buffer {
             } else if self.idx.wrapping_add(1) < self.len {
                 self.merge_clusters(self.idx, self.idx.wrapping_add(2));
             }
+        }
+        if let Some(lc) = self.lazy_cache.as_deref_mut() {
+            lc.column_word = usize::MAX;
         }
         self.skip_glyph();
     }

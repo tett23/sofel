@@ -341,7 +341,7 @@ fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
         }
         Err(_) => return slow(c),
     };
-    if digest_second != Digest::full() && !digest_second.may_have(second) {
+    if !digest_second.is_full() && !digest_second.may_have(second) {
         if TRACK_UNSAFE {
             c.buffer.unsafe_to_concat(idx, unsafe_to);
         }

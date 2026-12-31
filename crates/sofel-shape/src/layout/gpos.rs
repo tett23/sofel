@@ -310,7 +310,7 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
             return Some(false);
         };
         let second = GlyphId(c.buffer.soa.codepoint_at(pos));
-        if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+        if !digest_second.is_full() && !digest_second.may_have(second.0) {
             let k1 = c
                 .buffer
                 .lazy_cache
@@ -387,7 +387,7 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
             return Some(false);
         };
         let second = GlyphId(c.buffer.soa.codepoint_at(pos));
-        if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+        if !digest_second.is_full() && !digest_second.may_have(second.0) {
             if TRACK_UNSAFE {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
             }
@@ -688,7 +688,7 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
                 return false;
             };
             let second = GlyphId(c.buffer.soa.codepoint_at(pos));
-            if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+            if !digest_second.is_full() && !digest_second.may_have(second.0) {
                 if TRACK_UNSAFE {
                     c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
                 }
@@ -749,7 +749,7 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
                 return false;
             };
             let second = GlyphId(c.buffer.soa.codepoint_at(pos));
-            if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+            if !digest_second.is_full() && !digest_second.may_have(second.0) {
                 let k1 = if let Some(p) = index {
                     p.classes(class_def1, class_def2, glyph, second).0
                 } else if let Some(pi) = lazy_pair_idx

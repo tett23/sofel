@@ -637,7 +637,7 @@ pub(crate) fn compute_subst_digest_second(s: &SubstSubtable<'_>) -> Digest {
                         return Digest::full();
                     };
                     d.add(second);
-                    if d == Digest::full() {
+                    if d.is_full() {
                         return d;
                     }
                 }
@@ -665,7 +665,7 @@ fn compute_context_digest_second(ctx: &SequenceContext<'_>) -> Digest {
                         return Digest::full();
                     };
                     d.add(second);
-                    if d == Digest::full() {
+                    if d.is_full() {
                         return d;
                     }
                 }
@@ -734,7 +734,7 @@ fn compute_chain_context_digest_second(ctx: &ChainedSequenceContext<'_>) -> Dige
                         return Digest::full();
                     };
                     d.add(second);
-                    if d == Digest::full() {
+                    if d.is_full() {
                         return d;
                     }
                 }
@@ -852,7 +852,7 @@ pub(crate) fn compute_pos_digest_second(s: &PosSubtable<'_>) -> Digest {
                         return Digest::full();
                     };
                     d.add(second.0);
-                    if d == Digest::full() {
+                    if d.is_full() {
                         return d;
                     }
                 }
