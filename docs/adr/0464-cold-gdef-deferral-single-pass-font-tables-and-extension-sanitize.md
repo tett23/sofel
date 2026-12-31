@@ -1,6 +1,6 @@
 # ADR 0464: 冷経路 `LazyLayoutCache` 確保と GDEF 展開の遅延、単一走査 `FontTables`、および単一走査 `EXTENSION` 検証
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
