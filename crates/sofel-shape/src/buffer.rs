@@ -640,6 +640,25 @@ impl SoaColumns {
         copy_at(&mut self.cold, dst, src);
     }
 
+    #[inline]
+    pub(crate) fn copy_item_from(&mut self, src: &SoaColumns, dst: usize, src_idx: usize) {
+        #[inline]
+        fn copy_at<T: Copy>(dst_v: &mut [T], src_v: &[T], dst: usize, src_idx: usize) {
+            if let Some(&val) = src_v.get(src_idx)
+                && let Some(slot) = dst_v.get_mut(dst)
+            {
+                *slot = val;
+            }
+        }
+        copy_at(&mut self.codepoints, &src.codepoints, dst, src_idx);
+        copy_at(&mut self.masks, &src.masks, dst, src_idx);
+        copy_at(&mut self.glyph_props, &src.glyph_props, dst, src_idx);
+        copy_at(&mut self.unicode_props, &src.unicode_props, dst, src_idx);
+        copy_at(&mut self.syllables, &src.syllables, dst, src_idx);
+        copy_at(&mut self.clusters, &src.clusters, dst, src_idx);
+        copy_at(&mut self.cold, &src.cold, dst, src_idx);
+    }
+
     pub(crate) fn copy_within(&mut self, src_start: usize, src_end: usize, dst: usize) {
         let len = self.codepoints.len();
         let end = src_end.min(len);
@@ -667,6 +686,10 @@ impl SoaColumns {
         let d_end = dst_start.saturating_add(avail).min(self.len());
         let k = d_end.saturating_sub(dst_start);
         if k == 0 {
+            return;
+        }
+        if k == 1 {
+            self.copy_item_from(src, dst_start, src_start);
             return;
         }
         fn copy_slice<T: Copy>(dst: &mut [T], d0: usize, src: &[T], s0: usize, k: usize) {
@@ -2447,7 +2470,7 @@ impl Buffer {
                 let src = self.idx;
                 let dst = self.out_len;
                 if self.have_separate_output {
-                    self.out_soa.copy_from(&self.soa, src, dst, 1);
+                    self.out_soa.copy_item_from(&self.soa, dst, src);
                 } else {
                     self.soa.copy_item(dst, src);
                 }
@@ -2519,12 +2542,47 @@ impl Buffer {
     }
 
     /// `replace_glyph`.
+    #[inline]
     pub(crate) fn replace_glyph(&mut self, glyph: u32) -> bool {
+        if !self.have_separate_output
+            && self.out_len == self.idx
+            && self.idx < self.len
+            && self.out_len < self.room
+            && self.out_len < self.max_len
+        {
+            if let Some(slot) = self.soa.codepoints.get_mut(self.out_len) {
+                *slot = glyph;
+            }
+            self.idx = self.idx.wrapping_add(1);
+            self.out_len = self.out_len.wrapping_add(1);
+            return true;
+        }
         self.replace_glyphs(1, 1, &[glyph])
     }
 
     /// `output_glyph`.
+    #[inline]
     pub(crate) fn output_glyph(&mut self, glyph: u32) -> bool {
+        if self.idx < self.len {
+            if !self.make_room_for(0, 1) {
+                return false;
+            }
+            let at = self.out_len;
+            let src = self.idx;
+            if self.have_separate_output {
+                self.out_soa.copy_item_from(&self.soa, at, src);
+                if let Some(cp) = self.out_soa.codepoints.get_mut(at) {
+                    *cp = glyph;
+                }
+            } else {
+                self.soa.copy_item(at, src);
+                if let Some(cp) = self.soa.codepoints.get_mut(at) {
+                    *cp = glyph;
+                }
+            }
+            self.out_len = at.wrapping_add(1);
+            return true;
+        }
         self.replace_glyphs(0, 1, &[glyph])
     }
 

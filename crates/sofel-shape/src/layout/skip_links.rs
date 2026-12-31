@@ -9,51 +9,92 @@
 
 use alloc::vec::Vec;
 
-const SLOTS: usize = 4;
-/// No link known.
-const UNKNOWN: u32 = 0;
-/// The walk left the buffer.
-const NONE: u32 = 1;
+const SLOTS: usize = 8;
+/// Generation tag shift (upper 8 bits hold `1..=255`; `0` is stale/unknown).
+const GEN_SHIFT: u32 = 24;
+/// Low 24 bits hold the encoded target (`0` = none, `t + 1` = `Some(t)`).
+const VALUE_MASK: u32 = (1 << GEN_SHIFT) - 1;
 
 #[inline]
-fn encode(target: Option<usize>) -> u32 {
+fn encode(epoch: u8, target: Option<usize>) -> u32 {
+    let tag = u32::from(epoch) << GEN_SHIFT;
     match target {
-        None => NONE,
+        None => tag,
         Some(t) => u32::try_from(t)
             .ok()
-            .and_then(|t| t.checked_add(2))
-            .unwrap_or(UNKNOWN),
+            .filter(|&v| v < VALUE_MASK)
+            .map_or(0, |v| tag | v.wrapping_add(1)),
     }
 }
 
 #[inline]
-fn decode(link: u32) -> Option<Option<usize>> {
-    match link {
-        UNKNOWN => None,
-        NONE => Some(None),
-        t => Some(Some(t.wrapping_sub(2) as usize)),
+fn decode(epoch: u8, word: u32) -> Option<Option<usize>> {
+    if (word >> GEN_SHIFT) != u32::from(epoch) {
+        return None;
     }
+    let v = word & VALUE_MASK;
+    Some(v.checked_sub(1).map(|t| t as usize))
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Slot {
     props: u32,
-    /// Links of `0..back_end` hold values; the rest is stale.
+    /// Valid entries in `0..back_end` have generation `back_gen`; entries outside `0..back_end` never match `back_gen`.
     back_end: usize,
+    back_gen: u8,
     back: Vec<u32>,
-    /// Links from `fore_start` on hold values; the rest is stale.
+    /// Valid entries from `fore_start` on have generation `fore_gen`; entries before `fore_start` never match `fore_gen`.
     fore_start: usize,
+    fore_gen: u8,
     fore: Vec<u32>,
 }
 
-impl Slot {
-    fn reset(&mut self) {
-        self.back_end = 0;
-        self.fore_start = usize::MAX;
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            props: 0,
+            back_end: 0,
+            back_gen: 1,
+            back: Vec::new(),
+            fore_start: usize::MAX,
+            fore_gen: 1,
+            fore: Vec::new(),
+        }
     }
 }
 
-/// The links of up to four lookup props.
+impl Slot {
+    #[inline]
+    fn bump_back_gen(&mut self) {
+        if self.back_end > 0 {
+            self.back_end = 0;
+            self.back_gen = self.back_gen.wrapping_add(1);
+            if self.back_gen == 0 {
+                self.back.fill(0);
+                self.back_gen = 1;
+            }
+        }
+    }
+
+    #[inline]
+    fn bump_fore_gen(&mut self) {
+        if self.fore_start != usize::MAX {
+            self.fore_start = usize::MAX;
+            self.fore_gen = self.fore_gen.wrapping_add(1);
+            if self.fore_gen == 0 {
+                self.fore.fill(0);
+                self.fore_gen = 1;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.bump_back_gen();
+        self.bump_fore_gen();
+    }
+}
+
+/// The links of up to eight lookup props.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SkipLinks {
     slots: [Slot; SLOTS],
@@ -105,10 +146,11 @@ impl SkipLinks {
             return Some(from);
         }
         let slot = self.slot(props)?;
+        let epoch = slot.back_gen;
         let mut at = from;
         let target = loop {
             if at < slot.back_end
-                && let Some(t) = slot.back.get(at).copied().and_then(decode)
+                && let Some(t) = slot.back.get(at).copied().and_then(|w| decode(epoch, w))
             {
                 break t;
             }
@@ -122,16 +164,13 @@ impl SkipLinks {
         };
         if slot.back.len() <= from {
             slot.back
-                .resize(from.saturating_add(from >> 1).saturating_add(32), UNKNOWN);
+                .resize(from.saturating_add(from >> 1).saturating_add(32), 0);
         }
         if slot.back_end <= from {
-            if let Some(stale) = slot.back.get_mut(slot.back_end..from) {
-                stale.fill(UNKNOWN);
-            }
             slot.back_end = from.wrapping_add(1);
         }
         if let Some(link) = slot.back.get_mut(from) {
-            *link = encode(target);
+            *link = encode(epoch, target);
         }
         target
     }
@@ -150,10 +189,11 @@ impl SkipLinks {
             return Some(from);
         }
         let slot = self.slot(props)?;
+        let epoch = slot.fore_gen;
         let mut at = from;
         let target = loop {
             if at >= slot.fore_start
-                && let Some(t) = slot.fore.get(at).copied().and_then(decode)
+                && let Some(t) = slot.fore.get(at).copied().and_then(|w| decode(epoch, w))
             {
                 break t;
             }
@@ -166,17 +206,13 @@ impl SkipLinks {
             }
         };
         if slot.fore.len() < len {
-            slot.fore.resize(len, UNKNOWN);
+            slot.fore.resize(len, 0);
         }
         if slot.fore_start > from {
-            let end = slot.fore_start.min(slot.fore.len());
-            if let Some(stale) = slot.fore.get_mut(from..end) {
-                stale.fill(UNKNOWN);
-            }
             slot.fore_start = from;
         }
         if let Some(link) = slot.fore.get_mut(from) {
-            *link = encode(target);
+            *link = encode(epoch, target);
         }
         target
     }
@@ -186,7 +222,16 @@ impl SkipLinks {
     pub(crate) fn forget_back(&mut self, start: usize) {
         if self.used {
             for s in &mut self.slots {
-                s.back_end = s.back_end.min(start);
+                if start < s.back_end {
+                    if start == 0 {
+                        s.bump_back_gen();
+                    } else {
+                        if let Some(stale) = s.back.get_mut(start..s.back_end) {
+                            stale.fill(0);
+                        }
+                        s.back_end = start;
+                    }
+                }
             }
         }
     }
@@ -197,10 +242,12 @@ impl SkipLinks {
         if self.used {
             for s in &mut self.slots {
                 let end = end.min(s.fore.len());
-                if end > s.fore_start
-                    && let Some(stale) = s.fore.get_mut(start.max(s.fore_start)..end)
-                {
-                    stale.fill(UNKNOWN);
+                if end > s.fore_start {
+                    if start <= s.fore_start && end >= s.fore.len() {
+                        s.bump_fore_gen();
+                    } else if let Some(stale) = s.fore.get_mut(start.max(s.fore_start)..end) {
+                        stale.fill(0);
+                    }
                 }
             }
         }
@@ -211,7 +258,7 @@ impl SkipLinks {
     pub(crate) fn forget_all_fore(&mut self) {
         if self.used {
             for s in &mut self.slots {
-                s.fore_start = usize::MAX;
+                s.bump_fore_gen();
             }
         }
     }
@@ -262,6 +309,70 @@ mod tests {
                 2 => links.reset(),
                 _ => {}
             }
+        }
+    }
+
+    #[test]
+    fn adr0435_i2_generation_wraparound_eviction_and_forget_parity() {
+        let mut keep = [false; 64];
+        for (i, slot) in keep.iter_mut().enumerate() {
+            *slot = i % 5 == 0 || i % 11 == 3;
+        }
+        let mut links = SkipLinks::default();
+        // Force > 8 props evictions and > 255 generation wraparounds.
+        for cycle in 0..300u32 {
+            let props_a = (cycle % 12).wrapping_add(1);
+            let props_b = ((cycle + 5) % 12).wrapping_add(1);
+            let k_a =
+                |at: usize| keep.get(at).copied().unwrap_or(false) ^ (at % 7 == props_a as usize);
+            let k_b =
+                |at: usize| keep.get(at).copied().unwrap_or(false) ^ (at % 7 == props_b as usize);
+            for &pos in &[0usize, 7, 31, 63] {
+                assert_eq!(
+                    links.back(props_a, pos, k_a),
+                    (0..=pos).rev().find(|&at| k_a(at)),
+                    "cycle {cycle} back a {pos}"
+                );
+                assert_eq!(
+                    links.fore(props_a, pos, 64, k_a),
+                    (pos..64).find(|&at| k_a(at)),
+                    "cycle {cycle} fore a {pos}"
+                );
+                assert_eq!(
+                    links.back(props_b, pos, k_b),
+                    (0..=pos).rev().find(|&at| k_b(at)),
+                    "cycle {cycle} back b {pos}"
+                );
+            }
+            if cycle % 3 == 0 {
+                if let Some(v) = keep.get_mut(20) {
+                    *v = !*v;
+                }
+                links.forget_back(20);
+                links.forget_fore(20, 21);
+                let k_a = |at: usize| {
+                    keep.get(at).copied().unwrap_or(false) ^ (at % 7 == props_a as usize)
+                };
+                for &pos in &[19usize, 20, 21, 50] {
+                    assert_eq!(
+                        links.back(props_a, pos, k_a),
+                        (0..=pos).rev().find(|&at| k_a(at)),
+                        "cycle {cycle} post-forget back {pos}"
+                    );
+                    assert_eq!(
+                        links.fore(props_a, pos, 64, k_a),
+                        (pos..64).find(|&at| k_a(at)),
+                        "cycle {cycle} post-forget fore {pos}"
+                    );
+                }
+            } else if cycle % 3 == 1 {
+                if let Some(v) = keep.get_mut(5) {
+                    *v = !*v;
+                }
+                links.forget_back(0);
+                links.forget_all_fore();
+            }
+            links.reset();
         }
     }
 }

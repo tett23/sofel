@@ -1983,6 +1983,17 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
 
     /// Vertical advance at a HarfBuzz scale, including the font-extents fallback.
     pub fn scaled_v_advance(&self, scale: &HbScale, glyph: GlyphId) -> i32 {
+        if !self.location.hb_nonzero {
+            if !self.font.vmetrics.has_data() {
+                let extents = self.scaled_h_extents(scale);
+                return extents.descender.wrapping_sub(extents.ascender);
+            }
+            let base = self
+                .font
+                .vmetrics
+                .advance(glyph, self.font.hb_units_per_em());
+            return scale.em_scale_y(0i32.wrapping_sub(i32::from(base)));
+        }
         self.scaled_v_advance_with_scratch(scale, glyph, &mut crate::GlyphScratch::default())
     }
 
@@ -2019,7 +2030,10 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         glyph: GlyphId,
         extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
-        if !self.location.hb_nonzero && self.font.vorg.is_none() {
+        if !self.location.hb_nonzero {
+            if self.font.vorg.is_some() || self.font.vmetrics.has_data() {
+                return scale.v_origin_scaled(self.font, glyph, extents);
+            }
             #[allow(clippy::cast_possible_wrap)]
             let x = scale.em_scale_x(self.base_advance(glyph) as i32) / 2;
             return (x, self.default_v_origin_y(scale, glyph, extents));
