@@ -1,6 +1,6 @@
 # ADR 0487: シェーパースライスマスク設定、温 Indic 位置配列省略、および候補選別
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
