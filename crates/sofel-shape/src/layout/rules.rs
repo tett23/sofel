@@ -88,6 +88,8 @@ pub(crate) struct List {
     pub(crate) contextual: bool,
     /// Whether it has more units than a word has bits.
     pub(crate) long: bool,
+    /// Whether any unit is a class-based `ChainRulePacked` (`width == 2`).
+    pub(crate) has_packed_classes: bool,
     /// Bitmask of `SIDE_*` sides any unit in this list may inspect.
     pub(crate) side_mask: u8,
 }
@@ -244,15 +246,30 @@ impl Rules {
             self.refused = self.refused.saturating_add(1);
             return None;
         }
+        let mut has_packed_classes = false;
         for (subtable, index, s) in subtables.clone() {
             let sub_u16 = u16::try_from(subtable).ok()?;
             let before = self.units.len();
-            if push_rules(&mut self.units, table, glyph, sub_u16, index, &s).is_none() {
+            let mut sub_packed_classes = false;
+            if push_rules(
+                &mut self.units,
+                table,
+                glyph,
+                sub_u16,
+                index,
+                &s,
+                &mut sub_packed_classes,
+            )
+            .is_none()
+            {
                 self.units.truncate(before);
                 self.units.push(whole(sub_u16, &s));
+            } else {
+                has_packed_classes |= sub_packed_classes;
             }
         }
         if self.units.len().wrapping_sub(start) > MAX_LIST {
+            has_packed_classes = false;
             self.units.truncate(start);
             for (subtable, _, s) in subtables {
                 let sub_u16 = u16::try_from(subtable).ok()?;
@@ -349,6 +366,7 @@ impl Rules {
             len: u32::try_from(len).ok()?,
             contextual,
             long: len > 64,
+            has_packed_classes,
             side_mask,
         };
         self.lists.put(key, list, MAX_LISTS);
@@ -478,6 +496,7 @@ fn push_rules(
     subtable: u16,
     index: u32,
     s: &Subtable<'_>,
+    has_packed_classes: &mut bool,
 ) -> Option<()> {
     let mut push = |set: &[u8], offset: u32, kind: UnitKind| -> Option<()> {
         let at = offset_in(table, set)?.checked_add(offset as usize)?;
@@ -523,15 +542,15 @@ fn push_rules(
             };
             for i in 0..set.len().min(MAX_LIST) {
                 if set.get(i).ok()?.is_some() {
-                    let kind = UnitKind::Rule(u8::try_from(width).ok()?);
-                    push(set.data(), set.offset(i)?, kind)?;
+                    let w = u8::try_from(width).ok()?;
+                    push(set.data(), set.offset(i)?, UnitKind::Rule(w))?;
                 }
             }
         }
         Subtable::Chain(s) => {
-            let (sets, set, width) = match s {
+            let (sets, set, width, is_classes) = match s {
                 ChainedSequenceContext::Glyphs { rule_sets, .. } => {
-                    (rule_sets, index, rule_sets.value_width())
+                    (rule_sets, index, rule_sets.value_width(), false)
                 }
                 ChainedSequenceContext::Classes {
                     input_class_def,
@@ -541,6 +560,7 @@ fn push_rules(
                     rule_sets,
                     input_class_def.get(glyph),
                     rule_sets.value_width(),
+                    true,
                 ),
                 ChainedSequenceContext::Coverages {
                     backtrack,
@@ -627,13 +647,18 @@ fn push_rules(
                         u8::try_from(rule.lookahead.len()),
                         u8::try_from(rule.lookups.len()),
                     ) {
-                        (Ok(bt), Ok(inp), Ok(la), Ok(rec)) => UnitKind::ChainRulePacked {
-                            width: w,
-                            bt,
-                            inp,
-                            la,
-                            rec,
-                        },
+                        (Ok(bt), Ok(inp), Ok(la), Ok(rec)) => {
+                            if is_classes && w == 2 {
+                                *has_packed_classes = true;
+                            }
+                            UnitKind::ChainRulePacked {
+                                width: w,
+                                bt,
+                                inp,
+                                la,
+                                rec,
+                            }
+                        }
                         _ => UnitKind::ChainRule(w),
                     };
                     push(set.data(), set.offset(i)?, kind)?;
