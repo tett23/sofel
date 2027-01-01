@@ -350,6 +350,15 @@ impl MarkSetPages {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn needs_prepare(&self, set: u32) -> bool {
+        let Ok(set_u16) = u16::try_from(set) else {
+            return false;
+        };
+        let idx = usize::from(set_u16);
+        self.budget_left > 0 && matches!(self.sets.get(idx), Some(MarkSetState::Unbuilt))
+    }
+
     #[inline]
     pub(crate) fn ensure_prepared(&mut self, mark_sets: Option<MarkGlyphSets<'_>>, set: u32) {
         let Ok(set_u16) = u16::try_from(set) else {
@@ -1844,6 +1853,39 @@ mod adr0122_tests {
         }
         assert!(!pages.covers(Some(marks), u32::MAX, 0));
         assert!(pages.budget_left() <= super::MARK_SET_PAGE_BUDGET);
+    }
+
+    #[test]
+    fn adr0469_i1_mark_set_pages_needs_prepare_and_ensure_prepared_boundaries() {
+        let data = sets(&[Some(glyphs(&[5, 512], false)), Some(vec![0, 9, 0, 0])]);
+        let marks = MarkGlyphSets::new(&data).unwrap();
+        let mut pages = super::MarkSetPages::new(marks.len());
+
+        // Set 0 transitions from Unbuilt (needs_prepare = true) to Ready (needs_prepare = false).
+        assert!(pages.needs_prepare(0));
+        assert!(pages.covers_prepared(0, 5).is_none());
+        pages.ensure_prepared(Some(marks), 0);
+        assert!(!pages.needs_prepare(0));
+        assert_eq!(pages.covers_prepared(0, 5), Some(true));
+        assert_eq!(pages.covers_prepared(0, 6), Some(false));
+        assert_eq!(pages.covers_prepared(0, 512), Some(true));
+
+        // Invalid coverage set transitions to Fallback (needs_prepare = false).
+        assert!(pages.needs_prepare(1));
+        pages.ensure_prepared(Some(marks), 1);
+        assert!(!pages.needs_prepare(1));
+        assert!(pages.covers_prepared(1, 5).is_none());
+
+        // Out-of-range set and None mark_sets leave state unchanged without panicking.
+        assert!(!pages.needs_prepare(u32::MAX));
+        assert!(!pages.needs_prepare(2));
+        pages.ensure_prepared(Some(marks), u32::MAX);
+        pages.ensure_prepared(None, 2);
+
+        // Once page budget is exhausted, needs_prepare becomes false.
+        pages.budget_left = 0;
+        assert!(!pages.needs_prepare(0));
+        assert!(!pages.needs_prepare(2));
     }
 }
 
