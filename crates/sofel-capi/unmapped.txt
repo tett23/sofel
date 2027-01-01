@@ -412,3 +412,16 @@ sofel_font::var::Instance::ft_gvar_deltas_points Internal FreeType gvar delta su
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
 sofel_font::var::Instance::advances Batch horizontal advance helper for sofel-shape; C queries advances through sofel_font_h_advance or shaping (root ADR 0408).
 sofel_shape::shape_with_extents_mut Rust FnMut callback variant of shape_with_extents for caller-owned lazy glyph box initialization; C shapes through sofel_shape (root ADR 0488).
+sofel_shape::shape_soa Rust zero-copy SoA shaping entrypoint returning ShapedBuffer; C shapes through sofel_shape (root ADR 0489).
+sofel_shape::shape_with_extents_mut_soa Rust zero-copy SoA shaping entrypoint with FnMut glyph box callback returning ShapedBuffer; C shapes through sofel_shape (root ADR 0489).
+sofel_shape::ShapedBuffer::len Owned SoA glyph count getter for Rust callers; C reads buffer length via sofel_buffer_length (root ADR 0489).
+sofel_shape::ShapedBuffer::is_empty Owned SoA emptiness check for Rust callers; C checks sofel_buffer_length (root ADR 0489).
+sofel_shape::ShapedBuffer::direction Owned SoA shaped direction getter for Rust callers; C uses sofel_buffer_direction (root ADR 0489).
+sofel_shape::ShapedBuffer::glyph_ids Owned SoA glyph id slice getter for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::clusters Owned SoA cluster slice getter for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::glyph_flags Owned SoA per-glyph flags accessor for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::flags_iter Owned SoA glyph flags iterator for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::position Owned SoA per-glyph position accessor for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::positions_iter Owned SoA glyph position iterator for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::glyph_info Owned SoA GlyphInfo accessor for Rust callers; C uses sofel_buffer_glyphs (root ADR 0489).
+sofel_shape::ShapedBuffer::into_unicode Zero-copy SoA buffer reuse conversion to UnicodeBuffer for Rust callers; C uses sofel_buffer_clear (root ADR 0489).

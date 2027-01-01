@@ -4336,6 +4336,159 @@ fn stable_sort(infos: &mut [GlyphInfo], pos: &mut [GlyphPosition]) {
     }
 }
 
+/// The zero-copy SoA result of shaping: glyphs with their cluster values,
+/// flags and positions, in visual order, backed directly by the working
+/// buffer (`hb_buffer_t` holding glyphs).
+#[derive(Clone, Debug)]
+pub struct ShapedBuffer {
+    pub(crate) buf: Box<Buffer>,
+    pub(crate) direction: Direction,
+    pub(crate) flag_mask: u32,
+}
+
+impl ShapedBuffer {
+    /// Wraps a finished working buffer without copying its SoA columns.
+    #[inline]
+    pub(crate) fn from_buffer(
+        mut buf: Box<Buffer>,
+        direction: Direction,
+        flag_mask: u32,
+    ) -> ShapedBuffer {
+        if buf.len > 0 && !buf.have_positions {
+            if buf.pos.v.len() < buf.len {
+                buf.pos.v.resize(buf.len, Pos::default());
+            }
+            buf.clear_positions();
+        }
+        debug_assert!(buf.soa.codepoints.len() >= buf.len);
+        debug_assert!(buf.soa.clusters.len() >= buf.len);
+        debug_assert!(buf.soa.masks.len() >= buf.len);
+        debug_assert!(buf.pos.v.len() >= buf.len);
+        ShapedBuffer {
+            buf,
+            direction,
+            flag_mask,
+        }
+    }
+
+    /// The number of glyphs.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.buf.len
+    }
+
+    /// Whether there are no glyphs.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.buf.len == 0
+    }
+
+    /// The direction the glyphs were shaped in.
+    #[inline]
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// The shaped glyph ids in visual order.
+    #[inline]
+    pub fn glyph_ids(&self) -> &[u32] {
+        self.buf
+            .soa
+            .codepoints
+            .get(..self.buf.len)
+            .unwrap_or_default()
+    }
+
+    /// The cluster values in visual order.
+    #[inline]
+    pub fn clusters(&self) -> &[u32] {
+        self.buf
+            .soa
+            .clusters
+            .get(..self.buf.len)
+            .unwrap_or_default()
+    }
+
+    /// The flags of the glyph at `index`.
+    #[inline]
+    pub fn glyph_flags(&self, index: usize) -> Option<GlyphFlags> {
+        if index >= self.buf.len {
+            return None;
+        }
+        let mask = self.flag_mask;
+        self.buf.soa.masks.get(index).map(|&m| GlyphFlags(m & mask))
+    }
+
+    /// Iterates over the glyph flags in visual order.
+    #[inline]
+    pub fn flags_iter(&self) -> impl ExactSizeIterator<Item = GlyphFlags> + '_ {
+        let mask = self.flag_mask;
+        self.buf
+            .soa
+            .masks
+            .get(..self.buf.len)
+            .unwrap_or_default()
+            .iter()
+            .map(move |&m| GlyphFlags(m & mask))
+    }
+
+    /// The position of the glyph at `index`.
+    #[inline]
+    pub fn position(&self, index: usize) -> Option<GlyphPosition> {
+        if index >= self.buf.len {
+            return None;
+        }
+        self.buf.pos.v.get(index).map(|p| GlyphPosition {
+            x_advance: p.x_advance,
+            y_advance: p.y_advance,
+            x_offset: p.x_offset,
+            y_offset: p.y_offset,
+        })
+    }
+
+    /// Iterates over the glyph positions in visual order.
+    #[inline]
+    pub fn positions_iter(&self) -> impl ExactSizeIterator<Item = GlyphPosition> + '_ {
+        self.buf
+            .pos
+            .v
+            .get(..self.buf.len)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| GlyphPosition {
+                x_advance: p.x_advance,
+                y_advance: p.y_advance,
+                x_offset: p.x_offset,
+                y_offset: p.y_offset,
+            })
+    }
+
+    /// The glyph id, cluster, and flags of the glyph at `index`.
+    #[inline]
+    pub fn glyph_info(&self, index: usize) -> Option<GlyphInfo> {
+        if index >= self.buf.len {
+            return None;
+        }
+        let glyph = *self.buf.soa.codepoints.get(index)?;
+        let cluster = *self.buf.soa.clusters.get(index)?;
+        let mask = *self.buf.soa.masks.get(index)?;
+        Some(GlyphInfo {
+            glyph,
+            cluster,
+            flags: GlyphFlags(mask & self.flag_mask),
+        })
+    }
+
+    /// An empty [`UnicodeBuffer`] with the settings of the buffer that
+    /// was shaped and the memory of this one (`hb_buffer_clear_contents`
+    /// on the same `hb_buffer_t`).
+    #[inline]
+    pub fn into_unicode(mut self) -> UnicodeBuffer {
+        self.buf.clear();
+        UnicodeBuffer { buf: self.buf }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Info, Pos, Vec, rotate_left, rotate_right};
