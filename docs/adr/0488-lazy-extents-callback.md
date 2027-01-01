@@ -1,6 +1,6 @@
 # ADR 0488: `shape_with_extents_mut` による `HbExtents` の遅延初期化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
