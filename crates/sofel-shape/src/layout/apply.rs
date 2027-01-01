@@ -8073,32 +8073,6 @@ impl<'a> RuleMatch<'a> {
             }
         }
     }
-    #[inline]
-    fn chain_value(
-        &self,
-        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-        cp: u32,
-        v: u32,
-        is_input: bool,
-    ) -> bool {
-        match *self {
-            RuleMatch::Glyphs => cp == v,
-            RuleMatch::Classes {
-                input,
-                lookahead,
-                in_cd_idx,
-                la_cd_idx,
-                ..
-            } => {
-                let (class, cd_idx) = if is_input {
-                    (input, in_cd_idx)
-                } else {
-                    (lookahead, la_cd_idx)
-                };
-                c.chain_class_with_idx(cd_idx, class, GlyphId(cp)) == v
-            }
-        }
-    }
 }
 
 /// `context_apply_lookup_win`.
@@ -9380,7 +9354,10 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
 
     // 2. Buffer-owned LazyLayoutCache `ChainRuleTrie` compilation for sets > 4 rules.
     if let Some(subtable) = subtable
-        && c.buffer.lazy_cache.is_some()
+        && c.buffer
+            .lazy_cache
+            .as_deref()
+            .is_some_and(|lc| lc.warm || c.buffer.len >= WARM_RUN)
         && let Some(res) = try_chain_lazy_set::<TRACK_UNSAFE>(c, sets, index, subtable, m, has_di)
     {
         return res;
@@ -10193,35 +10170,63 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
         }
         return ret;
     };
+    let mut first_in_val: Option<u32> = None;
+    let mut first_la_val: Option<u32> = None;
+    let mut second_in_val: Option<u32> = None;
+    let mut second_la_val: Option<u32> = None;
     let mut unsafe_to: Option<usize> = None;
     let mut next = rules.next();
     while let Some(item) = next {
         let r = item.borrow();
         let len_p1 = r.input.len().wrapping_add(1);
         let first_ok = if len_p1 > 1 {
-            r.input
-                .get(0)
-                .is_some_and(|v| m.chain_value(c, first_cp, v, true))
+            let want = *first_in_val.get_or_insert_with(|| match m {
+                RuleMatch::Glyphs => first_cp,
+                RuleMatch::Classes {
+                    input, in_cd_idx, ..
+                } => c.chain_class_with_idx(in_cd_idx, input, GlyphId(first_cp)),
+            });
+            r.input.get(0) == Some(want)
+        } else if r.lookahead.is_empty() {
+            true
         } else {
-            r.lookahead.is_empty()
-                || r.lookahead
-                    .get(0)
-                    .is_some_and(|v| m.chain_value(c, first_cp, v, false))
+            let want = *first_la_val.get_or_insert_with(|| match m {
+                RuleMatch::Glyphs => first_cp,
+                RuleMatch::Classes {
+                    lookahead,
+                    la_cd_idx,
+                    ..
+                } => c.chain_class_with_idx(la_cd_idx, lookahead, GlyphId(first_cp)),
+            });
+            r.lookahead.get(0) == Some(want)
         };
         if first_ok {
             let second_ok = match second {
                 None => true,
                 Some(s_cp) => {
                     if len_p1 > 2 {
-                        r.input
-                            .get(1)
-                            .is_some_and(|v| m.chain_value(c, s_cp, v, true))
+                        let want = *second_in_val.get_or_insert_with(|| match m {
+                            RuleMatch::Glyphs => s_cp,
+                            RuleMatch::Classes {
+                                input, in_cd_idx, ..
+                            } => c.chain_class_with_idx(in_cd_idx, input, GlyphId(s_cp)),
+                        });
+                        r.input.get(1) == Some(want)
                     } else {
                         let k = 2usize.wrapping_sub(len_p1);
-                        r.lookahead.len() <= k
-                            || r.lookahead
-                                .get(k)
-                                .is_some_and(|v| m.chain_value(c, s_cp, v, false))
+                        if r.lookahead.len() <= k {
+                            true
+                        } else {
+                            let want = *second_la_val.get_or_insert_with(|| match m {
+                                RuleMatch::Glyphs => s_cp,
+                                RuleMatch::Classes {
+                                    lookahead,
+                                    la_cd_idx,
+                                    ..
+                                } => c.chain_class_with_idx(la_cd_idx, lookahead, GlyphId(s_cp)),
+                            });
+                            r.lookahead.get(k) == Some(want)
+                        }
                     }
                 }
             };
@@ -12600,15 +12605,35 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
                 apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
             } else {
                 let mut ok = false;
+                let mut local_win: Option<NeighborWindow> = None;
+                let may_share = scratch.inline_len > 1;
                 for entry in scratch.iter() {
                     if hit_mask_valid && (at >= N || entry.hit_mask.and(M::bit(at)).is_zero()) {
                         continue;
                     }
                     c.subtable_index = Some(entry.pos);
-                    let matched = if hit_mask_valid {
-                        super::gsub::apply_cold_win::<TRACK_UNSAFE>(c, &entry.table, None)
+                    let win = if may_share
+                        && matches!(
+                            entry.table,
+                            SubstSubtable::Context(_)
+                                | SubstSubtable::ChainContext(_)
+                                | SubstSubtable::ReverseChainSingle { .. }
+                        ) {
+                        Some(local_win.get_or_insert_with(NeighborWindow::new))
                     } else {
-                        super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None)
+                        None
+                    };
+                    let matched = if hit_mask_valid {
+                        super::gsub::apply_cold_win::<TRACK_UNSAFE>(c, &entry.table, win)
+                    } else {
+                        super::gsub::apply_covered_win::<TRACK_UNSAFE>(
+                            c,
+                            &entry.table,
+                            Digest::full(),
+                            None,
+                            None,
+                            win,
+                        )
                     };
                     if matched {
                         ok = true;
@@ -13081,20 +13106,25 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
 ) {
     let is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
     if !is_warm && buffer.len > COLD_SMALL_LIMIT && buffer.len < WARM_RUN {
-        apply_map_fallback_cold::<TRACK_UNSAFE, u128, 128>(table, plan, font, buffer, use_lazy);
+        apply_map_fallback_cold::<TRACK_UNSAFE, u128, 128>(
+            table, plan, font, buffer, use_lazy, 0, 0,
+        );
     } else {
-        apply_map_fallback_cold::<TRACK_UNSAFE, u32, 32>(table, plan, font, buffer, use_lazy);
+        apply_map_fallback_cold::<TRACK_UNSAFE, u32, 32>(table, plan, font, buffer, use_lazy, 0, 0);
     }
 }
 
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     table: usize,
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
     use_lazy: bool,
+    start_stage: usize,
+    start_lookup: usize,
 ) {
     let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
@@ -13103,13 +13133,15 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
     let mut cold_scratch: ColdTableScratch<'_, M> = ColdTableScratch::Uninit;
     let mut parsed_cache = use_lazy.then(LazyParsedCache::default);
     let mut cold_unique: Option<ColdBufferUnique<M, N>> = None;
-    let is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
-    let mut i = 0usize;
-    for stage in stages {
+    let mut is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
+    let mut i = start_lookup;
+    let mut handoff: Option<(usize, usize)> = None;
+    'stages: for (stage_idx, stage) in stages.iter().enumerate().skip(start_stage) {
         {
             let mut c = ApplyContext::new(table, plan, font, buffer);
             c.parsed_cache = parsed_cache.as_mut();
             while i < stage.last_lookup {
+                let lookup_pos = i;
                 let Some(lookup) = lookups.get(i) else { break };
                 i = i.wrapping_add(1);
                 let index = usize::from(lookup.index);
@@ -13173,7 +13205,19 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                         u.invalidate();
                                     }
                                     continue;
-                                } else if !c
+                                }
+                                if N == 32 && len <= 128 {
+                                    handoff = Some((stage_idx, lookup_pos));
+                                    break 'stages;
+                                }
+                                if len >= WARM_RUN
+                                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                                {
+                                    lc.warm = true;
+                                    lc.make_room_seq = c.buffer.shape_count;
+                                    is_warm = true;
+                                }
+                                if !c
                                     .buffer
                                     .soa
                                     .masks
@@ -13232,6 +13276,10 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         continue;
                     } else {
                         let len = c.buffer.len;
+                        if N == 32 && !is_warm && len <= 128 {
+                            handoff = Some((stage_idx, lookup_pos));
+                            break 'stages;
+                        }
                         if !c
                             .buffer
                             .soa
@@ -13426,6 +13474,17 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                 u.invalidate();
             }
         }
+    }
+    if let Some((next_stage, next_lookup)) = handoff {
+        apply_map_fallback_cold::<TRACK_UNSAFE, u128, 128>(
+            table,
+            plan,
+            font,
+            buffer,
+            use_lazy,
+            next_stage,
+            next_lookup,
+        );
     }
 }
 
