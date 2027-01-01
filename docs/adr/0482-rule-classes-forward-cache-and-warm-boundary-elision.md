@@ -1,6 +1,6 @@
 # ADR 0482: `SequenceContext::Classes` 前方クラスキャッシュ直評価と温境界固定費の削減
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
