@@ -485,14 +485,20 @@ fn consonant_position_from_face(
 /// `setup_masks_indic`: the category and position of each character.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
     let mut trigger = false;
-    for i in 0..buffer.len {
-        let [category, position] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
-        buffer.soa.set_shaper_category_at(i, category);
-        buffer.soa.set_shaper_position_at(i, position);
-        trigger |= matches!(
-            category,
-            cat::H | cat::REPHA | cat::CM | cat::CS | cat::ZWJ | cat::ZWNJ
-        ) || position == pos::PRE_M;
+    let len = buffer.len;
+    if let (Some(cps), Some(colds)) = (
+        buffer.soa.codepoints.get(..len),
+        buffer.soa.cold.get_mut(..len),
+    ) {
+        for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            let [category, position] = indic_categories(cp).to_le_bytes();
+            cold.shaper_category = category;
+            cold.shaper_position = position;
+            trigger |= matches!(
+                category,
+                cat::H | cat::REPHA | cat::CM | cat::CS | cat::ZWJ | cat::ZWNJ
+            ) || position == pos::PRE_M;
+        }
     }
     if trigger {
         buffer.scratch_flags |= scratch::SHAPER0;
@@ -528,6 +534,59 @@ fn setup_syllables(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mu
     false
 }
 
+/// Resolves a base consonant's position via `lazy_cache.indic_pos` or
+/// `consonant_position_from_face`.
+#[inline(always)]
+fn resolve_consonant_pos(
+    plan: &ShapePlan<'_>,
+    ip: &IndicPlan,
+    buffer: &mut Buffer,
+    consonant: u32,
+    virama: u32,
+    has_cache: bool,
+    has_indic_pos: &mut bool,
+) -> u8 {
+    let sig = ip.pos_sig;
+    let idx = ((consonant ^ virama) as usize) & 63;
+    let cached = if *has_indic_pos {
+        buffer.lazy_cache.as_deref().and_then(|lc| {
+            let entry = lc.indic_pos.as_deref()?.get(idx)?;
+            (entry.plan_sig == sig && entry.virama == virama && entry.consonant == consonant)
+                .then_some((entry.pos, entry.ops_cost))
+        })
+    } else {
+        None
+    };
+    if let Some((pos, ops_cost)) = cached
+        && buffer.max_ops >= ops_cost
+    {
+        buffer.max_ops = buffer.max_ops.saturating_sub(ops_cost);
+        return pos;
+    }
+    let before_ops = buffer.max_ops;
+    let p = consonant_position_from_face(ip, &plan.layout, consonant, virama, buffer);
+    let ops_cost = before_ops.saturating_sub(buffer.max_ops);
+    if buffer.successful
+        && has_cache
+        && let Some(lc) = buffer.lazy_cache.as_deref_mut()
+    {
+        let table = lc.indic_pos.get_or_insert_with(|| {
+            *has_indic_pos = true;
+            Box::new([IndicPosEntry::default(); 64])
+        });
+        if let Some(entry) = table.get_mut(idx) {
+            *entry = IndicPosEntry {
+                plan_sig: sig,
+                virama,
+                consonant,
+                pos: p,
+                ops_cost,
+            };
+        }
+    }
+    p
+}
+
 /// `update_consonant_positions_indic` over `start..end`.
 #[inline(never)]
 fn update_consonant_positions_range(
@@ -542,7 +601,6 @@ fn update_consonant_positions_range(
         return;
     }
     let font_serial = plan.layout.font_serial;
-    let sig = ip.pos_sig;
     let has_cache = buffer
         .lazy_cache
         .as_deref()
@@ -552,6 +610,25 @@ fn update_consonant_positions_range(
             .lazy_cache
             .as_deref()
             .is_some_and(|lc| lc.indic_pos.is_some());
+    // Short warm syllables already have `indic_pos`, so skip the 256-byte `known` array.
+    if has_indic_pos && end.wrapping_sub(start) <= 8 {
+        for i in start..end {
+            if buffer.soa.shaper_position_at(i) == pos::BASE_C {
+                let consonant = buffer.soa.codepoint_at(i);
+                let p = resolve_consonant_pos(
+                    plan,
+                    ip,
+                    buffer,
+                    consonant,
+                    virama,
+                    has_cache,
+                    &mut has_indic_pos,
+                );
+                buffer.soa.set_shaper_position_at(i, p);
+            }
+        }
+        return;
+    }
     // The answers for the consonants met last, by glyph.
     let mut known = [None::<(u32, u8)>; 32];
     for i in start..end {
@@ -560,59 +637,15 @@ fn update_consonant_positions_range(
             let p = match known.get_mut((consonant & 31) as usize) {
                 Some(Some((glyph, p))) if *glyph == consonant => *p,
                 slot => {
-                    let cached = if has_indic_pos {
-                        buffer.lazy_cache.as_deref().and_then(|lc| {
-                            let table = lc.indic_pos.as_deref()?;
-                            let idx = ((consonant ^ virama) as usize) & 63;
-                            let entry = table.get(idx)?;
-                            if entry.plan_sig == sig
-                                && entry.virama == virama
-                                && entry.consonant == consonant
-                            {
-                                Some((entry.pos, entry.ops_cost))
-                            } else {
-                                None
-                            }
-                        })
-                    } else {
-                        None
-                    };
-                    let p = if let Some((pos, ops_cost)) = cached
-                        && buffer.max_ops >= ops_cost
-                    {
-                        buffer.max_ops = buffer.max_ops.saturating_sub(ops_cost);
-                        pos
-                    } else {
-                        let before_ops = buffer.max_ops;
-                        let p = consonant_position_from_face(
-                            ip,
-                            &plan.layout,
-                            consonant,
-                            virama,
-                            buffer,
-                        );
-                        let ops_cost = before_ops.saturating_sub(buffer.max_ops);
-                        if buffer.successful
-                            && has_cache
-                            && let Some(lc) = buffer.lazy_cache.as_deref_mut()
-                        {
-                            let table = lc.indic_pos.get_or_insert_with(|| {
-                                has_indic_pos = true;
-                                Box::new([IndicPosEntry::default(); 64])
-                            });
-                            let idx = ((consonant ^ virama) as usize) & 63;
-                            if let Some(entry) = table.get_mut(idx) {
-                                *entry = IndicPosEntry {
-                                    plan_sig: sig,
-                                    virama,
-                                    consonant,
-                                    pos: p,
-                                    ops_cost,
-                                };
-                            }
-                        }
-                        p
-                    };
+                    let p = resolve_consonant_pos(
+                        plan,
+                        ip,
+                        buffer,
+                        consonant,
+                        virama,
+                        has_cache,
+                        &mut has_indic_pos,
+                    );
                     if let Some(slot) = slot {
                         *slot = Some((consonant, p));
                     }
@@ -1033,14 +1066,11 @@ fn initial_reordering_consonant_syllable(
     // Apply the ZWJ and ZWNJ effects: a ZWNJ disables `half`.
     if has_trigger {
         for i in start.wrapping_add(1)..end {
-            if is_joiner(&buffer.soa, i) {
-                let non_joiner = category(buffer, i) == cat::ZWNJ;
+            if category(buffer, i) == cat::ZWNJ {
                 let mut j = i;
                 loop {
                     j = j.wrapping_sub(1);
-                    if non_joiner {
-                        buffer.soa.and_mask_at(j, !ip.mask(HALF));
-                    }
+                    buffer.soa.and_mask_at(j, !ip.mask(HALF));
                     if !(j > start && !is_consonant(&buffer.soa, j)) {
                         break;
                     }
