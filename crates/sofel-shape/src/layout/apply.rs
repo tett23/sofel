@@ -605,6 +605,33 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         self.iter_context_synced = false;
     }
 
+    #[cold]
+    #[inline(never)]
+    fn ensure_mark_set_prepared(&mut self) {
+        if !self.plan.layout.gdef.has_eager_mark_index()
+            && let Some(lc) = self.buffer.lazy_cache.as_deref_mut()
+            && lc.warm
+        {
+            lc.mark_pages
+                .ensure_prepared(self.plan.layout.gdef.mark_sets(), self.lookup_props >> 16);
+        }
+    }
+
+    #[inline(always)]
+    fn prepare_mark_set_if_needed(&mut self) {
+        let props = self.lookup_props;
+        if props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0
+            && !self.plan.layout.gdef.has_eager_mark_index()
+            && self
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .is_some_and(|lc| lc.warm && lc.mark_pages.needs_prepare(props >> 16))
+        {
+            self.ensure_mark_set_prepared();
+        }
+    }
+
     #[inline]
     pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'p> {
         match which {
@@ -2373,6 +2400,7 @@ fn apply_by_rules<'a>(
     }
     let mut masks = [rules::Mask::ALL; 4];
     if list.side_mask != 0 {
+        c.prepare_mark_set_if_needed();
         // The second glyphs are worth a look when there are many rules.
         let sides = around(c, list.side_mask, list.len > 16);
         let lc = c.buffer.lazy_cache.as_deref_mut()?;
@@ -9395,6 +9423,7 @@ fn apply_marks(
     digest: Digest,
     kind: Kept,
 ) -> bool {
+    c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
     while c.buffer.successful && advance_to_next_match(c, index, digest) {
