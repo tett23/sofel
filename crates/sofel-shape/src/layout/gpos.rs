@@ -892,6 +892,55 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
     }
 }
 
+#[inline]
+pub(super) fn prev_cursive_pos<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    idx: usize,
+) -> Option<usize> {
+    let props_no_rtl = c.lookup_props & !u32::from(lookup_flag::RIGHT_TO_LEFT);
+    let has_di = (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
+    if (props_no_rtl & !IGNORE_FLAGS) == 0
+        && !c.per_syllable
+        && !has_di
+        && !c.buffer.have_separate_output
+    {
+        let ignore = u16::try_from(props_no_rtl).unwrap_or(0);
+        if let Some(gps) = c.buffer.soa.glyph_props.get(..idx) {
+            for (rev_off, &gp) in gps.iter().rev().enumerate() {
+                if gp & ignore == 0 {
+                    let at = idx.wrapping_sub(1).wrapping_sub(rev_off);
+                    if (c.buffer.soa.mask_at(at) & c.lookup_mask) != 0 {
+                        return Some(at);
+                    }
+                    if TRACK_UNSAFE {
+                        c.buffer.unsafe_to_concat_from_outbuffer(
+                            at.saturating_sub(1),
+                            idx.wrapping_add(1),
+                        );
+                    }
+                    return None;
+                }
+            }
+        }
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(0, idx.wrapping_add(1));
+        }
+        return None;
+    }
+    c.iter_reset_fast(Which::Input, idx);
+    match c.iter_prev(Which::Input) {
+        Ok(()) => Some(c.iter_input.idx),
+        Err(unsafe_from) => {
+            if TRACK_UNSAFE {
+                c.buffer
+                    .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+            }
+            None
+        }
+    }
+}
+
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
@@ -913,16 +962,8 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
                 return false;
             };
             let idx = c.buffer.idx;
-            c.iter_reset_fast(Which::Input, idx);
-            let i = match c.iter_prev(Which::Input) {
-                Ok(()) => c.iter_input.idx,
-                Err(unsafe_from) => {
-                    if TRACK_UNSAFE {
-                        c.buffer
-                            .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
-                    }
-                    return false;
-                }
+            let Some(i) = prev_cursive_pos::<TRACK_UNSAFE>(c, idx) else {
+                return false;
             };
             let prev_glyph = GlyphId(c.buffer.soa.codepoint_at(i));
             let Some(exit) = coverage
@@ -1392,17 +1433,16 @@ fn reverse_cursive_minor_offset(
     }
 }
 
-/// `apply_cursive_attachment`.
-fn apply_cursive(
+/// Applies a horizontal cursive attachment from cached or newly resolved anchor deltas.
+pub(super) fn finish_cursive_horiz(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-    exit: AnchorRef<'_>,
-    entry: AnchorRef<'_>,
     i: usize,
+    exit_x: i32,
+    entry_x: i32,
+    mut y_offset: i32,
 ) {
     let j = c.buffer.idx;
     c.buffer.unsafe_to_break(i, j.wrapping_add(1));
-    let (exit_x, exit_y) = get_anchor(c, Some(exit));
-    let (entry_x, entry_y) = get_anchor(c, Some(entry));
     let direction = c.direction;
     let rtl_flag = c.lookup_props & u32::from(lookup_flag::RIGHT_TO_LEFT) != 0;
     let len = c.buffer.len;
@@ -1413,17 +1453,83 @@ fn apply_cursive(
     );
     match direction {
         Direction::Ltr => {
-            pi.x_advance = round_to_i32(exit_x).saturating_add(pi.x_offset);
-            let d = round_to_i32(entry_x).saturating_add(pj.x_offset);
+            pi.x_advance = exit_x.saturating_add(pi.x_offset);
+            let d = entry_x.saturating_add(pj.x_offset);
             pj.x_advance = pj.x_advance.saturating_sub(d);
             pj.x_offset = pj.x_offset.saturating_sub(d);
         }
         Direction::Rtl => {
-            let d = round_to_i32(exit_x).saturating_add(pi.x_offset);
+            let d = exit_x.saturating_add(pi.x_offset);
             pi.x_advance = pi.x_advance.saturating_sub(d);
             pi.x_offset = pi.x_offset.saturating_sub(d);
-            pj.x_advance = round_to_i32(entry_x).saturating_add(pj.x_offset);
+            pj.x_advance = entry_x.saturating_add(pj.x_offset);
         }
+        Direction::Ttb | Direction::Btt => return,
+    }
+    if let Some(p) = pos.get_mut(i) {
+        *p = pi;
+    }
+    if let Some(p) = pos.get_mut(j) {
+        *p = pj;
+    }
+
+    let (mut child, mut parent) = (i, j);
+    if !rtl_flag {
+        core::mem::swap(&mut child, &mut parent);
+        y_offset = y_offset.checked_neg().unwrap_or(i32::MAX);
+    }
+    reverse_cursive_minor_offset(pos, child, direction, parent, 0);
+    let chain = i64::try_from(parent)
+        .unwrap_or(0)
+        .wrapping_sub(i64::try_from(child).unwrap_or(0));
+    if let Ok(ch) = i16::try_from(chain) {
+        if let Some(p) = pos.get_mut(child) {
+            p.attach_chain = ch;
+            p.attach_type = ATTACH_TYPE_CURSIVE;
+            p.y_offset = y_offset;
+        }
+        let parent_chain = pos.get(parent).map_or(0, |p| p.attach_chain);
+        if i32::from(parent_chain) == i32::from(ch).wrapping_neg()
+            && let Some(p) = pos.get_mut(parent)
+        {
+            p.attach_chain = 0;
+            p.y_offset = 0;
+        }
+        c.buffer.scratch_flags |= scratch::HAS_GPOS_ATTACHMENT;
+    } else if let Some(p) = pos.get_mut(child) {
+        p.attach_chain = 0;
+    }
+    c.buffer.idx = j.wrapping_add(1);
+}
+
+/// `apply_cursive_attachment`.
+fn apply_cursive(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    exit: AnchorRef<'_>,
+    entry: AnchorRef<'_>,
+    i: usize,
+) {
+    let (exit_x, exit_y) = get_anchor(c, Some(exit));
+    let (entry_x, entry_y) = get_anchor(c, Some(entry));
+    let direction = c.direction;
+    if direction.is_horizontal() {
+        let exit_x_px = round_to_i32(exit_x);
+        let entry_x_px = round_to_i32(entry_x);
+        let y_off_px = round_to_i32(entry_y - exit_y);
+        c.cursive_attach = Some((exit_x_px, entry_x_px, y_off_px));
+        finish_cursive_horiz(c, i, exit_x_px, entry_x_px, y_off_px);
+        return;
+    }
+    let j = c.buffer.idx;
+    c.buffer.unsafe_to_break(i, j.wrapping_add(1));
+    let rtl_flag = c.lookup_props & u32::from(lookup_flag::RIGHT_TO_LEFT) != 0;
+    let len = c.buffer.len;
+    let pos = c.buffer.pos.range_mut(0, len);
+    let (mut pi, mut pj) = (
+        pos.get(i).copied().unwrap_or_default(),
+        pos.get(j).copied().unwrap_or_default(),
+    );
+    match direction {
         Direction::Ttb => {
             pi.y_advance = round_to_i32(exit_y).saturating_add(pi.y_offset);
             let d = round_to_i32(entry_y).saturating_add(pj.y_offset);
@@ -1436,6 +1542,7 @@ fn apply_cursive(
             pi.y_offset = pi.y_offset.saturating_sub(d);
             pj.y_advance = round_to_i32(entry_y);
         }
+        Direction::Ltr | Direction::Rtl => return,
     }
     if let Some(p) = pos.get_mut(i) {
         *p = pi;
@@ -1446,11 +1553,9 @@ fn apply_cursive(
 
     let (mut child, mut parent) = (i, j);
     let mut x_offset = round_to_i32(entry_x - exit_x);
-    let mut y_offset = round_to_i32(entry_y - exit_y);
     if !rtl_flag {
         core::mem::swap(&mut child, &mut parent);
         x_offset = x_offset.checked_neg().unwrap_or(i32::MAX);
-        y_offset = y_offset.checked_neg().unwrap_or(i32::MAX);
     }
     reverse_cursive_minor_offset(pos, child, direction, parent, 0);
     let chain = i64::try_from(parent)
@@ -1460,22 +1565,14 @@ fn apply_cursive(
         if let Some(p) = pos.get_mut(child) {
             p.attach_chain = ch;
             p.attach_type = ATTACH_TYPE_CURSIVE;
-            if direction.is_horizontal() {
-                p.y_offset = y_offset;
-            } else {
-                p.x_offset = x_offset;
-            }
+            p.x_offset = x_offset;
         }
         let parent_chain = pos.get(parent).map_or(0, |p| p.attach_chain);
         if i32::from(parent_chain) == i32::from(ch).wrapping_neg()
             && let Some(p) = pos.get_mut(parent)
         {
             p.attach_chain = 0;
-            if direction.is_horizontal() {
-                p.y_offset = 0;
-            } else {
-                p.x_offset = 0;
-            }
+            p.x_offset = 0;
         }
         c.buffer.scratch_flags |= scratch::HAS_GPOS_ATTACHMENT;
     } else if let Some(p) = pos.get_mut(child) {
