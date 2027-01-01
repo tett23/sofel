@@ -1,6 +1,6 @@
 # ADR 0478: インド系・クメール・ミャンマー・汎用シェーパのトリガー分岐省略と位置決定ダーティフラグ制御
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
