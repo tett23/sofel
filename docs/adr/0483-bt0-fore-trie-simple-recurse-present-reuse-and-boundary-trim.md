@@ -1,6 +1,6 @@
 # ADR 0483: 前方深達 `ChainRuleTrie` 分岐、単一/複数置換直適用、`present` 再利用、および温境界軽量化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
