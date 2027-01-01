@@ -262,6 +262,32 @@ impl WouldSubstituteFeature {
         }
     }
 
+    /// Whether any lookup in `self` may match at least one glyph currently in `buffer.digest`.
+    pub(crate) fn may_intersect(
+        &self,
+        layout: &crate::layout::Layout<'_>,
+        buffer: &Buffer,
+    ) -> bool {
+        if self.lookups.is_empty() || !buffer.successful {
+            return false;
+        }
+        let lc = buffer
+            .lazy_cache
+            .as_deref()
+            .filter(|lc| lc.layout_serial() == layout.font_serial);
+        self.lookups.iter().any(|&l| {
+            let idx = usize::from(l);
+            if let Some(accel) = layout.gsub.lookup(idx) {
+                accel.digest.may_intersect(&buffer.digest)
+            } else if let Some(entry) = lc.and_then(|lc| lc.gsub.get(idx).and_then(Option::as_ref))
+            {
+                entry.digest.may_intersect(&buffer.digest)
+            } else {
+                true
+            }
+        })
+    }
+
     /// `would_substitute`, the work charged to `buffer`.
     pub(crate) fn would_substitute(
         &self,
@@ -320,6 +346,14 @@ fn hash_would_feat(mut h: u64, f: &WouldSubstituteFeature) -> u64 {
 impl IndicPlan {
     fn mask(&self, i: usize) -> Mask {
         self.mask_array.get(i).copied().unwrap_or(0)
+    }
+
+    fn has_consonant_positions(&self) -> bool {
+        self.virama_glyph != 0
+            && (!self.blwf.lookups.is_empty()
+                || !self.vatu.lookups.is_empty()
+                || !self.pstf.lookups.is_empty()
+                || !self.pref.lookups.is_empty())
     }
 }
 
@@ -494,8 +528,15 @@ fn setup_syllables(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mu
     false
 }
 
-/// `update_consonant_positions_indic`.
-fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut Buffer) {
+/// `update_consonant_positions_indic` over `start..end`.
+#[inline(never)]
+fn update_consonant_positions_range(
+    plan: &ShapePlan<'_>,
+    ip: &IndicPlan,
+    buffer: &mut Buffer,
+    start: usize,
+    end: usize,
+) {
     let virama = ip.virama_glyph;
     if virama == 0 {
         return;
@@ -513,7 +554,7 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
             .is_some_and(|lc| lc.indic_pos.is_some());
     // The answers for the consonants met last, by glyph.
     let mut known = [None::<(u32, u8)>; 32];
-    for i in 0..buffer.len {
+    for i in start..end {
         if buffer.soa.shaper_position_at(i) == pos::BASE_C {
             let consonant = buffer.soa.codepoint_at(i);
             let p = match known.get_mut((consonant & 31) as usize) {
@@ -686,6 +727,25 @@ fn initial_reordering_consonant_syllable(
         }
         base = start;
         has_reph = true;
+    }
+
+    if ip.has_consonant_positions() {
+        let mut cons = 0usize;
+        let mut has_halant_zwj = false;
+        for i in limit..end {
+            if is_consonant(&buffer.soa, i) {
+                cons = cons.wrapping_add(1);
+            } else if has_reph
+                && start < i
+                && buffer.soa.shaper_category_at(i) == cat::ZWJ
+                && category(buffer, i.wrapping_sub(1)) == cat::H
+            {
+                has_halant_zwj = true;
+            }
+        }
+        if cons >= 2 || (has_reph && cons == 1 && has_halant_zwj) {
+            update_consonant_positions_range(plan, ip, buffer, limit, end);
+        }
     }
 
     {
@@ -950,7 +1010,11 @@ fn initial_reordering_consonant_syllable(
 
     // Find a halant, Ra sequence and mark it for pre-base reordering.
     let pref_len = 2usize;
-    if has_trigger && ip.mask(PREF) != 0 && base.wrapping_add(pref_len) < end {
+    if has_trigger
+        && ip.mask(PREF) != 0
+        && base.wrapping_add(pref_len) < end
+        && ip.pref.may_intersect(layout, buffer)
+    {
         let mut i = base.wrapping_add(1);
         while i.wrapping_add(pref_len).wrapping_sub(1) < end {
             let glyphs = [
@@ -1011,7 +1075,6 @@ fn initial_reordering(
     let Some(ip) = indic_plan(plan) else {
         return false;
     };
-    update_consonant_positions(plan, ip, buffer);
     let ret = insert_dotted_circles(
         font,
         buffer,

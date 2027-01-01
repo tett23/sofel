@@ -44,6 +44,7 @@ pub(crate) fn insert_dotted_circles(
     let Some(glyph) = font.nominal_glyph(DOTTED_CIRCLE) else {
         return false;
     };
+    buffer.digest.add(glyph);
     insert_dotted_circle_glyphs(
         buffer,
         glyph,

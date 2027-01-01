@@ -1284,19 +1284,6 @@ impl<'a, S, I> Table<'a, S, I> {
         map
     }
 
-    /// `hb_ot_layout_language_find_feature`.
-    pub(crate) fn language_find_feature(
-        &self,
-        script: Option<usize>,
-        language: Option<usize>,
-        tag: Tag,
-    ) -> Option<u16> {
-        let l = self.lang_sys(script, language)?;
-        (0..l.num_features())
-            .filter_map(|i| l.feature_index(i))
-            .find(|&f| self.feature_tag(f) == Some(tag))
-    }
-
     /// `hb_ot_layout_table_find_feature`.
     pub(crate) fn find_feature(&self, tag: Tag) -> Option<u16> {
         let f = self.features?;

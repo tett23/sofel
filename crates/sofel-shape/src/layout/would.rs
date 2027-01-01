@@ -269,6 +269,11 @@ pub(crate) fn lookup_would_substitute(
             .lazy_cache
             .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
         lc.sync_gsub_only(c.layout_serial, gsub.lookup_count());
+        if let Some(Some(entry)) = lc.gsub.get(index)
+            && !entry.digest.may_have(first)
+        {
+            return false;
+        }
         let glyph_len = c.glyphs.len();
         let can_cache = glyph_len <= 3 && (lc.warm || buf.shape_count > 0);
         let (g0, g1, g2, cache_slot) = if can_cache {
@@ -642,5 +647,51 @@ mod tests {
             layout_serial: 2,
         };
         assert!(lookup_would_substitute(&table2, 1, &mut c_new_hit));
+    }
+
+    #[test]
+    fn adr0470_i1_lookup_would_substitute_digest_pre_prune_skips_memo_and_ops() {
+        let t = gsub();
+        let table = Table::for_planning(Some(t.as_slice())).0;
+        let mut b = Buffer::new();
+        b.shape_count = 1;
+        b.max_ops = 100;
+
+        // Populate `lc.gsub[1]` without touching `lc.would_subst` for glyph 99.
+        let mut c_init = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(lookup_would_substitute(&table, 1, &mut c_init));
+        assert!(
+            b.lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.gsub.get(1).and_then(Option::as_ref))
+                .is_some()
+        );
+        // Clear `would_subst` to observe whether the pre-prune returns before inserting.
+        if let Some(lc) = b.lazy_cache.as_deref_mut() {
+            lc.would_subst = None;
+        }
+        let ops_before = b.max_ops;
+
+        for zero_context in [false, true] {
+            let mut c_miss = WouldApply {
+                glyphs: &[99, 6],
+                zero_context,
+                buffer: Some(&mut b),
+                layout_serial: 1,
+            };
+            assert!(!lookup_would_substitute(&table, 1, &mut c_miss));
+            assert_eq!(b.max_ops, ops_before);
+            assert!(
+                b.lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.would_subst.as_ref())
+                    .is_none()
+            );
+        }
     }
 }
