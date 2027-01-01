@@ -1,6 +1,6 @@
 # ADR 0490: `apply_known_pairs` の `IGNORE_MARKS` 特殊化とシェーパ共通呼び出し削減
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance, gpos, shaper
 
