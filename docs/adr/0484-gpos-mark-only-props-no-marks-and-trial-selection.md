@@ -1,6 +1,6 @@
 # ADR 0484: マーク不在時 `GPOS` のマーク専用 `lookup_props` 除去と候補選別
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
