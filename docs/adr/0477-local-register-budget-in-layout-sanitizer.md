@@ -1,6 +1,6 @@
 # ADR 0477: レイアウト検証の局所レジスタ `rem` 貫通および計画遅延候補の選別
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
