@@ -1,6 +1,6 @@
 # ADR 0474: `anchor_fmt3` 温化と `marks_fmt1` 予算局所化、ルール隣接走査融合、および浮動小数スケールと `advance` 分岐遅延
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
