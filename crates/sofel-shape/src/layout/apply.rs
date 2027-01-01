@@ -25,7 +25,7 @@ use super::chain_rules::{CompiledSetView, FlatChainRule};
 use super::context_index::ContextSubtableId;
 use super::glyph_lookups::{Candidate, CandidateKind, position};
 use super::gpos::MarkTarget;
-use super::pair_cache::{self, Kept, MarkResult, PairResult};
+use super::pair_cache::{self, CursiveResult, Kept, MarkResult, PairResult};
 use super::pair_index::{CoverageMap, PairIndex};
 use super::rules::{self, Side, Subtable, UnitKind};
 use super::skip_links::SkipLinks;
@@ -501,6 +501,8 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) last_base_until: usize,
     /// The offset of the last mark attached, before that of a cursive run.
     pub(crate) mark_offset: Option<(i32, i32)>,
+    /// The horizontal cursive attachment parameters of the last cursive lookup match.
+    pub(crate) cursive_attach: Option<(i32, i32, i32)>,
     /// The subtable whose rules were tried last, and how they name glyphs.
     rule_match: Option<(usize, RuleMatch<'a>)>,
     parsed_cache: Option<&'b mut LazyParsedCache<'a>>,
@@ -536,6 +538,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             last_base: None,
             last_base_until: 0,
             mark_offset: None,
+            cursive_attach: None,
             rule_match: None,
             parsed_cache: None,
             iter_input: Iter::empty(),
@@ -9390,6 +9393,7 @@ fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept 
         let ty = subs.first().map_or(0, |s| s.effective_type);
         kept = match ty {
             gpos_view::PAIR => Kept::Pairs,
+            gpos_view::CURSIVE => Kept::Cursive,
             gpos_view::MARK_BASE => Kept::MarkBase,
             gpos_view::MARK_LIG => Kept::MarkLig,
             gpos_view::MARK_MARK => Kept::MarkMark,
@@ -9412,8 +9416,68 @@ fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept 
         if !c.direction.is_horizontal() || c.font.x_scale().unsigned_abs() > limit {
             return Kept::Nothing;
         }
+    } else if kept == Kept::Cursive && !c.direction.is_horizontal() {
+        return Kept::Nothing;
     }
     kept
+}
+
+/// `apply_forward` of a cursive lookup whose anchor deltas the pair cache keeps.
+#[inline(never)]
+fn apply_cursives(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+) -> bool {
+    c.prepare_mark_set_if_needed();
+    let plan = c.plan;
+    let mut ret = false;
+    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+        let idx = c.buffer.idx;
+        let Some(prev_pos) = super::gpos::prev_cursive_pos::<false>(c, idx) else {
+            c.buffer.idx = idx.wrapping_add(1);
+            continue;
+        };
+        let prev_glyph = c.buffer.soa.codepoint_at(prev_pos);
+        let cur_glyph = c.buffer.soa.codepoint_at(idx);
+        let key = pair_cache::key(index, prev_glyph, cur_glyph);
+        if let Some(k) = key
+            && let Some(r) = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.pairs.cursive(k))
+        {
+            match r.attach() {
+                Some((exit_x, entry_x, y_offset)) => {
+                    super::gpos::finish_cursive_horiz(c, prev_pos, exit_x, entry_x, y_offset);
+                    ret = true;
+                }
+                None => c.buffer.idx = idx.wrapping_add(1),
+            }
+            continue;
+        }
+        let Some((sub_start, sub_len, use_rules)) =
+            ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
+        else {
+            break;
+        };
+        c.cursive_attach = None;
+        let applied =
+            apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, use_rules, cur_glyph);
+        if !applied {
+            c.buffer.idx = idx.wrapping_add(1);
+        }
+        ret |= applied;
+        if let Some(k) = key
+            && applied == c.cursive_attach.is_some()
+            && let Some(res) = CursiveResult::new(c.cursive_attach)
+            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+        {
+            lc.pairs.put_cursive(k, res);
+        }
+    }
+    ret
 }
 
 /// `apply_forward` of a lookup of marks whose offsets the pair cache keeps.
@@ -9760,6 +9824,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
         match kept(c, index) {
             Kept::Unknown | Kept::Nothing => {}
             Kept::Pairs => return apply_pairs(c, index, digest),
+            Kept::Cursive => return apply_cursives(c, index, digest),
             marks => return apply_marks(c, index, digest, marks),
         }
     }

@@ -3,6 +3,7 @@
 //! first glyph and nothing else, and marks attached to a base, a ligature
 //! or another mark.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::slots::Slots;
@@ -61,6 +62,55 @@ pub(crate) struct MarkResult {
     pub(crate) offset: Option<(i32, i32)>,
 }
 
+/// The changes a [`CursiveResult`] can hold are less than this in size.
+pub(crate) const CURSIVE_LIMIT: u32 = 1 << 20;
+const CURSIVE_BIAS: i32 = 1 << 20;
+const CURSIVE_MASK21: u64 = (1 << 21) - 1;
+
+/// How a cursive pair attaches in horizontal direction, packed into 64 bits:
+/// bit 0 is `1` when a subtable attaches the pair (`0` when none does),
+/// bits 1..22 hold biased `exit_x`, bits 22..43 hold biased `entry_x`, and
+/// bits 43..64 hold biased `y_offset`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CursiveResult(u64);
+
+impl CursiveResult {
+    /// Packs `attach` into a single `u64`; returns `None` if any value is too large to keep.
+    pub(crate) fn new(attach: Option<(i32, i32, i32)>) -> Option<CursiveResult> {
+        let Some((exit_x, entry_x, y_offset)) = attach else {
+            return Some(CursiveResult(0));
+        };
+        if exit_x.unsigned_abs() >= CURSIVE_LIMIT
+            || entry_x.unsigned_abs() >= CURSIVE_LIMIT
+            || y_offset.unsigned_abs() >= CURSIVE_LIMIT
+        {
+            return None;
+        }
+        let ex = u64::from(u32::try_from(exit_x.wrapping_add(CURSIVE_BIAS)).ok()?);
+        let en = u64::from(u32::try_from(entry_x.wrapping_add(CURSIVE_BIAS)).ok()?);
+        let yo = u64::from(u32::try_from(y_offset.wrapping_add(CURSIVE_BIAS)).ok()?);
+        Some(CursiveResult(1 | (ex << 1) | (en << 22) | (yo << 43)))
+    }
+
+    #[inline(always)]
+    pub(crate) fn attach(self) -> Option<(i32, i32, i32)> {
+        if self.0 & 1 == 0 {
+            return None;
+        }
+        let v = self.0;
+        let ex = i32::try_from((v >> 1) & CURSIVE_MASK21)
+            .unwrap_or(0)
+            .wrapping_sub(CURSIVE_BIAS);
+        let en = i32::try_from((v >> 22) & CURSIVE_MASK21)
+            .unwrap_or(0)
+            .wrapping_sub(CURSIVE_BIAS);
+        let yo = i32::try_from((v >> 43) & CURSIVE_MASK21)
+            .unwrap_or(0)
+            .wrapping_sub(CURSIVE_BIAS);
+        Some((ex, en, yo))
+    }
+}
+
 /// What of a lookup is kept.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kept {
@@ -68,6 +118,7 @@ pub(crate) enum Kept {
     Unknown,
     Nothing,
     Pairs,
+    Cursive,
     MarkBase,
     MarkLig,
     MarkMark,
@@ -79,6 +130,7 @@ pub(crate) struct PairCache {
     font_serial: u64,
     slots: Slots<PairResult>,
     marks: Slots<MarkResult>,
+    cursives: Option<Box<Slots<CursiveResult>>>,
     kinds: Vec<Kept>,
     scale: [i32; 2],
     ppem: [u32; 2],
@@ -114,6 +166,9 @@ impl PairCache {
         self.font_serial = 0;
         self.slots.clear();
         self.marks.clear();
+        if let Some(c) = self.cursives.as_deref_mut() {
+            c.clear();
+        }
         self.kinds.clear();
     }
 
@@ -142,6 +197,9 @@ impl PairCache {
             self.coords.extend_from_slice(coords);
             self.slots.clear();
             self.marks.clear();
+            if let Some(c) = self.cursives.as_deref_mut() {
+                c.clear();
+            }
         }
     }
 
@@ -165,6 +223,17 @@ impl PairCache {
 
     pub(crate) fn put_mark(&mut self, key: u64, result: MarkResult) {
         self.marks.put(key, result, SLOTS);
+    }
+
+    #[inline(always)]
+    pub(crate) fn cursive(&self, key: u64) -> Option<CursiveResult> {
+        self.cursives.as_deref()?.get(key)
+    }
+
+    pub(crate) fn put_cursive(&mut self, key: u64, result: CursiveResult) {
+        self.cursives
+            .get_or_insert_with(Default::default)
+            .put(key, result, SLOTS);
     }
 
     #[inline(always)]
@@ -222,5 +291,64 @@ mod tests {
         assert_eq!(c.mark(m), Some(r));
         c.bind(2, [1000, 1], [0; 2], &[6]);
         assert_eq!(c.mark(m), None);
+    }
+
+    #[test]
+    fn adr0471_i2_cursive_result_packing_and_cache_invalidation() {
+        let max_v = i32::try_from(CURSIVE_LIMIT - 1).unwrap();
+        let min_v = -max_v;
+        for &(ex, en, yo) in &[
+            (0, 0, 0),
+            (120, -45, 33),
+            (-300, 250, -175),
+            (max_v, min_v, max_v),
+            (min_v, max_v, min_v),
+        ] {
+            let r = CursiveResult::new(Some((ex, en, yo))).unwrap();
+            assert_eq!(r.attach(), Some((ex, en, yo)));
+        }
+        let none_res = CursiveResult::new(None).unwrap();
+        assert_eq!(none_res.attach(), None);
+        let over = i32::try_from(CURSIVE_LIMIT).unwrap();
+        assert_eq!(CursiveResult::new(Some((over, 0, 0))), None);
+        assert_eq!(CursiveResult::new(Some((0, -over, 0))), None);
+        assert_eq!(CursiveResult::new(Some((0, 0, over))), None);
+
+        let mut c = PairCache::default();
+        c.bind(1, [1000, 1000], [12, 12], &[5]);
+        let k = key(2, 10, 11).unwrap();
+        assert_eq!(c.cursive(k), None);
+        let r = CursiveResult::new(Some((120, -45, 33))).unwrap();
+        c.put_cursive(k, r);
+        c.put_cursive(key(2, 10, 12).unwrap(), none_res);
+        assert_eq!(c.cursive(k), Some(r));
+        assert_eq!(
+            c.cursive(key(2, 10, 12).unwrap())
+                .map(CursiveResult::attach),
+            Some(None)
+        );
+
+        // Same bind parameters keep entries.
+        c.bind(1, [1000, 1000], [12, 12], &[5]);
+        assert_eq!(c.cursive(k), Some(r));
+
+        // ppem change invalidates.
+        c.bind(1, [1000, 1000], [14, 14], &[5]);
+        assert_eq!(c.cursive(k), None);
+
+        // scale change invalidates.
+        c.put_cursive(k, r);
+        c.bind(1, [2000, 2000], [14, 14], &[5]);
+        assert_eq!(c.cursive(k), None);
+
+        // coords change invalidates.
+        c.put_cursive(k, r);
+        c.bind(1, [2000, 2000], [14, 14], &[6]);
+        assert_eq!(c.cursive(k), None);
+
+        // font serial change invalidates.
+        c.put_cursive(k, r);
+        c.bind(2, [2000, 2000], [14, 14], &[6]);
+        assert_eq!(c.cursive(k), None);
     }
 }
