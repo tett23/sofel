@@ -1,6 +1,6 @@
 # ADR 0489: 所有権付きゼロコピー SoA 出力 `ShapedBuffer` の追加
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
