@@ -180,10 +180,14 @@ fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, 
     if let Some(ap) = use_plan(plan).and_then(|up| up.arabic_plan.as_ref()) {
         setup_masks_plan(ap, buffer);
     }
+    let mut trigger = false;
     for i in 0..buffer.len {
-        buffer
-            .soa
-            .set_shaper_category_at(i, use_category(buffer.soa.codepoint_at(i)));
+        let cat = use_category(buffer.soa.codepoint_at(i));
+        buffer.soa.set_shaper_category_at(i, cat);
+        trigger |= matches!(cat, cat::R | cat::VPRE | cat::VMPRE);
+    }
+    if trigger {
+        buffer.scratch_flags |= scratch::SHAPER0;
     }
 }
 
@@ -397,6 +401,7 @@ fn record_rphf(plan: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut
             .find(|&i| b.soa.substituted_at(i))
         {
             b.soa.set_shaper_category_at(i, cat::R);
+            b.scratch_flags |= scratch::SHAPER0;
         }
     });
     false
@@ -408,6 +413,7 @@ fn record_pref(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Bu
     for_each_syllable(buffer, |b, start, end| {
         if let Some(i) = (start..end).find(|&i| b.soa.substituted_at(i)) {
             b.soa.set_shaper_category_at(i, cat::VPRE);
+            b.scratch_flags |= scratch::SHAPER0;
         }
     });
     false
@@ -500,6 +506,9 @@ fn reorder_syllable(buffer: &mut Buffer, start: usize, end: usize) {
 /// `reorder_use`: the dotted circles of broken clusters, then the
 /// reordering of each syllable.
 fn reorder(_: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) -> bool {
+    if buffer.scratch_flags & (scratch::SHAPER0 | scratch::HAS_BROKEN_SYLLABLE) == 0 {
+        return false;
+    }
     let ret = insert_dotted_circles(font, buffer, syllable::BROKEN, cat::B, Some(cat::R), None);
     for_each_syllable(buffer, reorder_syllable);
     ret

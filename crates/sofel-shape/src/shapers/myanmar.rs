@@ -83,9 +83,14 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
 
 /// `setup_masks_myanmar`: the category of each character, no masks.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
+    let mut trigger = false;
     for i in 0..buffer.len {
         let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
         buffer.soa.set_shaper_category_at(i, category);
+        trigger |= matches!(category, cat::H | cat::MR | cat::VPRE | cat::VBLW);
+    }
+    if trigger {
+        buffer.scratch_flags |= scratch::SHAPER0;
     }
 }
 
@@ -205,6 +210,9 @@ fn initial_reordering_consonant_syllable(buffer: &mut Buffer, start: usize, end:
 /// `reorder_myanmar`: the dotted circles, then each consonant syllable
 /// and broken cluster reordered.
 fn reorder(_: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) -> bool {
+    if buffer.scratch_flags & (scratch::SHAPER0 | scratch::HAS_BROKEN_SYLLABLE) == 0 {
+        return false;
+    }
     let ret = insert_dotted_circles(
         font,
         buffer,

@@ -121,9 +121,14 @@ fn khmer_plan<'p>(plan: &'p ShapePlan<'_>) -> Option<&'p KhmerPlan> {
 /// `setup_masks_khmer`: the category of each character; the masks are
 /// set when reordering.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
+    let mut trigger = false;
     for i in 0..buffer.len {
         let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
         buffer.soa.set_shaper_category_at(i, category);
+        trigger |= matches!(category, cat::H | cat::VPRE);
+    }
+    if trigger {
+        buffer.scratch_flags |= scratch::SHAPER0;
     }
 }
 
@@ -206,6 +211,28 @@ fn reorder_consonant_syllable(kp: &KhmerPlan, buffer: &mut Buffer, start: usize,
 /// `reorder_khmer`: the dotted circles, then each consonant syllable
 /// and broken cluster reordered.
 fn reorder(plan: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) -> bool {
+    if buffer.scratch_flags & (scratch::SHAPER0 | scratch::HAS_BROKEN_SYLLABLE) == 0 {
+        if let Some(kp) = khmer_plan(plan) {
+            let post = kp.mask(BLWF) | kp.mask(ABVF) | kp.mask(PSTF);
+            if post != 0 {
+                for_each_syllable(buffer, |b, start, end| {
+                    if b.soa.syllable_at(start) & 0x0F == syllable::CONSONANT
+                        && end.wrapping_sub(start) > 1
+                    {
+                        for m in b
+                            .soa
+                            .masks
+                            .get_mut(start.wrapping_add(1)..end)
+                            .unwrap_or_default()
+                        {
+                            *m |= post;
+                        }
+                    }
+                });
+            }
+        }
+        return false;
+    }
     let ret = insert_dotted_circles(
         font,
         buffer,
