@@ -1923,198 +1923,75 @@ fn kept_glyph(
     Some((!has_di || !is_default_ignorable_soa(up, gp)).then_some(GlyphId(cp)))
 }
 
-/// The next and the previous glyphs that the lookup does not ignore, and with
-/// `deep` the ones past them when `side_mask` asks for them; `None` for one
-/// that is far, or past a default ignorable, which a rule may match or skip.
+/// A small scan up to `FAR` glyphs to find one kept neighbor on either side.
 #[inline(always)]
-fn around(
-    c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-    side_mask: u8,
-    deep: bool,
-) -> [Option<Side>; 4] {
-    let mut sides = [None; 4];
-    let b = &*c.buffer;
-    let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-    let Some(lc) = b.lazy_cache.as_deref() else {
-        return sides;
-    };
-    let props = c.lookup_props;
-    if side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1) != 0 {
-        let from = b.idx.wrapping_add(1);
-        let [n0, n1] = if deep && (side_mask & rules::SIDE_NEXT1 != 0) {
-            scan_next_side::<true>(c.plan, lc, props, has_di, &b.soa, from, b.len)
-        } else {
-            scan_next_side::<false>(c.plan, lc, props, has_di, &b.soa, from, b.len)
-        };
-        sides[0] = n0;
-        sides[2] = n1;
-    }
-    if side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1) != 0 {
-        let (soa, end) = if !b.have_output {
-            (&b.soa, b.idx)
-        } else if b.have_separate_output {
-            (&b.out_soa, b.out_len)
-        } else {
-            (&b.soa, b.out_len)
-        };
-        let [p0, p1] = if deep && (side_mask & rules::SIDE_PREV1 != 0) {
-            scan_prev_side::<true>(c.plan, lc, props, has_di, soa, end)
-        } else {
-            scan_prev_side::<false>(c.plan, lc, props, has_di, soa, end)
-        };
-        sides[1] = p0;
-        sides[3] = p1;
-    }
-    sides
-}
-
-#[inline(always)]
-fn scan_next_one(
+#[allow(clippy::too_many_arguments)]
+fn scan_next_step(
     plan: &ShapePlan<'_>,
     lc: &LazyLayoutCache,
     props: u32,
     has_di: bool,
     soa: &SoaColumns,
     from: usize,
-    len: usize,
-) -> Option<Side> {
-    if props == 0 && !has_di {
-        return Some(if from < len {
-            Side::Next(
-                0,
-                Some(GlyphId(soa.codepoints.get(from).copied().unwrap_or(0))),
-            )
-        } else {
-            Side::Next(0, None)
-        });
-    }
-    const FAR: usize = 8;
-    let limit = len.min(from.saturating_add(FAR));
+    limit: usize,
+    all: bool,
+    depth: u8,
+) -> (Option<Side>, Option<usize>) {
     for i in from..limit {
         match kept_glyph(plan, lc, props, has_di, soa, i) {
             None => continue,
-            Some(None) => return None,
-            Some(Some(g)) => return Some(Side::Next(0, Some(g))),
-        }
-    }
-    (len.saturating_sub(from) <= FAR).then_some(Side::Next(0, None))
-}
-
-#[inline(always)]
-fn scan_prev_one(
-    plan: &ShapePlan<'_>,
-    lc: &LazyLayoutCache,
-    props: u32,
-    has_di: bool,
-    soa: &SoaColumns,
-    end: usize,
-) -> Option<Side> {
-    if props == 0 && !has_di {
-        let p0 = end
-            .checked_sub(1)
-            .map(|i| GlyphId(soa.codepoints.get(i).copied().unwrap_or(0)));
-        return Some(Side::Prev(0, p0));
-    }
-    const FAR: usize = 8;
-    let start = end.saturating_sub(FAR);
-    for i in (start..end).rev() {
-        match kept_glyph(plan, lc, props, has_di, soa, i) {
-            None => continue,
-            Some(None) => return None,
-            Some(Some(g)) => return Some(Side::Prev(0, Some(g))),
-        }
-    }
-    (end <= FAR).then_some(Side::Prev(0, None))
-}
-
-#[inline(always)]
-fn scan_next_side<const DEEP: bool>(
-    plan: &ShapePlan<'_>,
-    lc: &LazyLayoutCache,
-    props: u32,
-    has_di: bool,
-    soa: &SoaColumns,
-    from: usize,
-    len: usize,
-) -> [Option<Side>; 2] {
-    if !DEEP {
-        return [scan_next_one(plan, lc, props, has_di, soa, from, len), None];
-    }
-    const FAR: usize = 8;
-    let limit = len.min(from.saturating_add(FAR));
-    let all = len.saturating_sub(from) <= FAR;
-    let mut first = None;
-    for i in from..limit {
-        match kept_glyph(plan, lc, props, has_di, soa, i) {
-            None => continue,
-            Some(None) => return [first, None],
-            Some(Some(g)) => {
-                if first.is_none() {
-                    first = Some(Side::Next(0, Some(g)));
-                    if !DEEP {
-                        return [first, None];
-                    }
-                } else {
-                    return [first, Some(Side::Next(1, Some(g)))];
-                }
-            }
+            Some(None) => return (None, None),
+            Some(Some(g)) => return (Some(Side::Next(depth, Some(g))), Some(i.wrapping_add(1))),
         }
     }
     if all {
-        match first {
-            None => [
-                Some(Side::Next(0, None)),
-                DEEP.then_some(Side::Next(1, None)),
-            ],
-            Some(_) => [first, DEEP.then_some(Side::Next(1, None))],
-        }
+        (Some(Side::Next(depth, None)), Some(limit))
     } else {
-        [first, None]
+        (None, None)
     }
 }
 
 #[inline(always)]
-fn scan_prev_side<const DEEP: bool>(
+#[allow(clippy::too_many_arguments)]
+fn scan_prev_step(
     plan: &ShapePlan<'_>,
     lc: &LazyLayoutCache,
     props: u32,
     has_di: bool,
     soa: &SoaColumns,
+    start: usize,
     end: usize,
-) -> [Option<Side>; 2] {
-    if !DEEP {
-        return [scan_prev_one(plan, lc, props, has_di, soa, end), None];
-    }
-    const FAR: usize = 8;
-    let start = end.saturating_sub(FAR);
-    let all = end <= FAR;
-    let mut first = None;
+    all: bool,
+    depth: u8,
+) -> (Option<Side>, Option<usize>) {
     for i in (start..end).rev() {
         match kept_glyph(plan, lc, props, has_di, soa, i) {
             None => continue,
-            Some(None) => return [first, None],
-            Some(Some(g)) => {
-                if first.is_none() {
-                    first = Some(Side::Prev(0, Some(g)));
-                    if !DEEP {
-                        return [first, None];
-                    }
-                } else {
-                    return [first, Some(Side::Prev(1, Some(g)))];
-                }
-            }
+            Some(None) => return (None, None),
+            Some(Some(g)) => return (Some(Side::Prev(depth, Some(g))), Some(i)),
         }
     }
     if all {
-        match first {
-            None => [
-                Some(Side::Prev(0, None)),
-                DEEP.then_some(Side::Prev(1, None)),
-            ],
-            Some(_) => [first, DEEP.then_some(Side::Prev(1, None))],
-        }
+        (Some(Side::Prev(depth, None)), Some(start))
     } else {
-        [first, None]
+        (None, None)
+    }
+}
+
+#[inline(always)]
+fn lookup_side_mask(
+    plan: &ShapePlan<'_>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    lookup_index: usize,
+    list: rules::List,
+    side: Side,
+) -> rules::Mask {
+    match lc.rules.mask(list, side) {
+        Some(m) => m,
+        None => {
+            add_rules_mask(plan, lc, table, lookup_index, list, side).unwrap_or(rules::Mask::ALL)
+        }
     }
 }
 
@@ -2470,31 +2347,37 @@ fn apply_by_rules<'a>(
     }
     let mut masks = [rules::Mask::ALL; 4];
     if list.side_mask != 0 {
+        const FAR: usize = 8;
         c.prepare_mark_set_if_needed();
-        if list.len <= 16 {
-            let need_next = (list.side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1)) != 0;
-            let need_prev = (list.side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1)) != 0;
-            let props = c.lookup_props;
-            let b = &mut *c.buffer;
-            let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-            let lc = b.lazy_cache.as_deref_mut()?;
-            let mut left = u64::MAX;
-            if need_next
-                && let Some(side) = scan_next_one(
-                    plan,
-                    lc,
-                    props,
-                    has_di,
-                    &b.soa,
-                    b.idx.wrapping_add(1),
-                    b.len,
-                )
-            {
-                let m = match lc.rules.mask(list, side) {
-                    Some(m) => m,
-                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
-                        .unwrap_or(rules::Mask::ALL),
+        let props = c.lookup_props;
+        let b = &mut *c.buffer;
+        let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let deep = list.len > 16;
+        let need_next = (list.side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1)) != 0;
+        let need_prev = (list.side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1)) != 0;
+        let from = b.idx.wrapping_add(1);
+        let len = b.len;
+        let (prev_soa, prev_end) = if !b.have_output {
+            (&b.soa, b.idx)
+        } else if b.have_separate_output {
+            (&b.out_soa, b.out_len)
+        } else {
+            (&b.soa, b.out_len)
+        };
+        let lc = b.lazy_cache.as_deref_mut()?;
+        let mut left = u64::MAX;
+
+        if props == 0 && !has_di {
+            if need_next {
+                let s = if from < len {
+                    Side::Next(
+                        0,
+                        Some(GlyphId(b.soa.codepoints.get(from).copied().unwrap_or(0))),
+                    )
+                } else {
+                    Side::Next(0, None)
                 };
+                let m = lookup_side_mask(plan, lc, table, subs.0, list, s);
                 left &= m.bits;
                 if left == 0 {
                     return Some(false);
@@ -2502,45 +2385,120 @@ fn apply_by_rules<'a>(
                 masks[0] = m;
             }
             if need_prev {
-                let (soa, end) = if !b.have_output {
-                    (&b.soa, b.idx)
-                } else if b.have_separate_output {
-                    (&b.out_soa, b.out_len)
-                } else {
-                    (&b.soa, b.out_len)
-                };
-                if let Some(side) = scan_prev_one(plan, lc, props, has_di, soa, end) {
-                    let m = match lc.rules.mask(list, side) {
-                        Some(m) => m,
-                        None => add_rules_mask(plan, lc, table, subs.0, list, side)
-                            .unwrap_or(rules::Mask::ALL),
+                let p0 = prev_end
+                    .checked_sub(1)
+                    .map(|i| GlyphId(prev_soa.codepoints.get(i).copied().unwrap_or(0)));
+                let m = lookup_side_mask(plan, lc, table, subs.0, list, Side::Prev(0, p0));
+                left &= m.bits;
+                if left == 0 {
+                    return Some(false);
+                }
+                masks[1] = m;
+            }
+            if deep {
+                if (list.side_mask & rules::SIDE_NEXT1) != 0 {
+                    let next1 = from.wrapping_add(1);
+                    let n1 = if next1 < len {
+                        Some(GlyphId(b.soa.codepoints.get(next1).copied().unwrap_or(0)))
+                    } else {
+                        None
                     };
+                    let m = lookup_side_mask(plan, lc, table, subs.0, list, Side::Next(1, n1));
+                    left &= m.bits;
+                    if left == 0 {
+                        return Some(false);
+                    }
+                    masks[2] = m;
+                }
+                if (list.side_mask & rules::SIDE_PREV1) != 0 {
+                    let p1 = prev_end
+                        .checked_sub(2)
+                        .map(|i| GlyphId(prev_soa.codepoints.get(i).copied().unwrap_or(0)));
+                    let m = lookup_side_mask(plan, lc, table, subs.0, list, Side::Prev(1, p1));
                     if (left & m.bits) == 0 {
+                        return Some(false);
+                    }
+                    masks[3] = m;
+                }
+            }
+        } else {
+            let next_limit = len.min(from.saturating_add(FAR));
+            let next_all = len.saturating_sub(from) <= FAR;
+            let n0_next = if need_next {
+                let (side, next_from) = scan_next_step(
+                    plan, lc, props, has_di, &b.soa, from, next_limit, next_all, 0,
+                );
+                if let Some(s) = side {
+                    let m = lookup_side_mask(plan, lc, table, subs.0, list, s);
+                    left &= m.bits;
+                    if left == 0 {
+                        return Some(false);
+                    }
+                    masks[0] = m;
+                }
+                next_from
+            } else {
+                None
+            };
+
+            let prev_start = prev_end.saturating_sub(FAR);
+            let prev_all = prev_end <= FAR;
+            let p0_prev = if need_prev {
+                let (side, next_end) = scan_prev_step(
+                    plan, lc, props, has_di, prev_soa, prev_start, prev_end, prev_all, 0,
+                );
+                if let Some(s) = side {
+                    let m = lookup_side_mask(plan, lc, table, subs.0, list, s);
+                    left &= m.bits;
+                    if left == 0 {
                         return Some(false);
                     }
                     masks[1] = m;
                 }
-            }
-        } else {
-            // The second glyphs are worth a look when there are many rules.
-            let sides = around(c, list.side_mask, true);
-            let lc = c.buffer.lazy_cache.as_deref_mut()?;
-            let mut left = u64::MAX;
-            for (side, mask) in sides.into_iter().zip(&mut masks) {
-                let Some(side) = side else { continue };
-                *mask = match lc.rules.mask(list, side) {
-                    Some(m) => m,
-                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
-                        .unwrap_or(rules::Mask::ALL),
-                };
-                left &= mask.bits;
-                if left == 0 {
-                    return Some(false);
+                next_end
+            } else {
+                None
+            };
+
+            if deep {
+                if (list.side_mask & rules::SIDE_NEXT1) != 0
+                    && let Some(nf) = n0_next
+                {
+                    let (side, _) = scan_next_step(
+                        plan, lc, props, has_di, &b.soa, nf, next_limit, next_all, 1,
+                    );
+                    if let Some(s) = side {
+                        let m = lookup_side_mask(plan, lc, table, subs.0, list, s);
+                        left &= m.bits;
+                        if left == 0 {
+                            return Some(false);
+                        }
+                        masks[2] = m;
+                    }
+                }
+                if (list.side_mask & rules::SIDE_PREV1) != 0
+                    && let Some(pe) = p0_prev
+                {
+                    let (side, _) = scan_prev_step(
+                        plan, lc, props, has_di, prev_soa, prev_start, pe, prev_all, 1,
+                    );
+                    if let Some(s) = side {
+                        let m = lookup_side_mask(plan, lc, table, subs.0, list, s);
+                        if (left & m.bits) == 0 {
+                            return Some(false);
+                        }
+                        masks[3] = m;
+                    }
                 }
             }
         }
     }
-    Some(apply_units(c, index, subs, glyph, list, masks))
+    if list.has_packed_classes {
+        return Some(apply_packed_chain_units(
+            c, index, subs, glyph, list, &masks,
+        ));
+    }
+    Some(apply_units(c, index, subs, glyph, list, &masks))
 }
 
 /// Tries the units of `list` with a bit in every mask, in order.
@@ -2550,7 +2508,7 @@ fn apply_units<'a>(
     subs: (usize, usize),
     glyph: u32,
     list: rules::List,
-    masks: [rules::Mask; 4],
+    masks: &[rules::Mask; 4],
 ) -> bool {
     let plan = c.plan;
     let table = c.table;
@@ -2617,6 +2575,1137 @@ fn apply_units<'a>(
             return true;
         }
     }
+}
+
+const PACKED_BT_CAP: usize = 16;
+const PACKED_FORE_CAP: usize = 16;
+const NW_IN_LIG_ERR: u8 = 1 << 4;
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_units_tail<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+    bytes: &'a [u8],
+    list: rules::List,
+    masks: &[rules::Mask; 4],
+    mut words: u64,
+    mut bits: u64,
+    mut first: u32,
+    mut unit: rules::Unit,
+) -> bool {
+    let mut win_slot: Option<NeighborWindow> = None;
+    let may_share = list.contextual && list.len > 1;
+    loop {
+        let win = if may_share
+            && (win_slot.is_some() || bits != 0 || words != 0)
+            && matches!(
+                unit.kind,
+                UnitKind::WholeContext
+                    | UnitKind::WholeForwardContext
+                    | UnitKind::ChainCoverages { .. }
+                    | UnitKind::Rule(_)
+                    | UnitKind::ChainRule(_)
+                    | UnitKind::ChainRulePacked { .. }
+            ) {
+            Some(win_slot.get_or_insert_with(NeighborWindow::new))
+        } else {
+            None
+        };
+        if apply_one_unit(c, index, subs, glyph, bytes, unit, win) {
+            return true;
+        }
+        while bits == 0 {
+            if words == 0 {
+                return false;
+            }
+            let word = words.trailing_zeros();
+            words &= words.wrapping_sub(1);
+            first = word.wrapping_mul(64);
+            bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
+                masks
+                    .iter()
+                    .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word))
+            });
+        }
+        let i = first.wrapping_add(bits.trailing_zeros());
+        bits &= bits.wrapping_sub(1);
+        if i >= list.len {
+            return false;
+        }
+        let Some(next_unit) = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.rules.unit(list, i))
+        else {
+            return false;
+        };
+        unit = next_unit;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackedClassSource {
+    Empty,
+    Cached(u16),
+    Raw(usize, usize),
+}
+
+struct PackedClassDef<'a> {
+    src: PackedClassSource,
+    raw: ClassDef<'a>,
+}
+
+impl<'a> PackedClassDef<'a> {
+    #[inline(always)]
+    fn empty() -> Self {
+        Self {
+            src: PackedClassSource::Empty,
+            raw: ClassDef::empty(),
+        }
+    }
+
+    #[inline(always)]
+    fn same_source(&self, other: &Self) -> bool {
+        self.src == other.src
+    }
+
+    #[inline(always)]
+    fn class_of(
+        &self,
+        class_defs: &[((usize, usize), Option<super::pair_index::ClassValues>)],
+        cp: u32,
+    ) -> Option<u16> {
+        match self.src {
+            PackedClassSource::Empty => Some(0),
+            PackedClassSource::Cached(idx) => {
+                let cv = class_defs.get(idx as usize).and_then(|(_, v)| v.as_ref())?;
+                u16::try_from(cv.get(GlyphId(cp))).ok()
+            }
+            PackedClassSource::Raw(..) => u16::try_from(self.raw.get(GlyphId(cp))).ok(),
+        }
+    }
+}
+
+fn resolve_packed_subtable<'a>(
+    lc: &LazyLayoutCache,
+    bytes: &'a [u8],
+    sub_start: usize,
+    subtable: u16,
+) -> Option<(PackedClassDef<'a>, PackedClassDef<'a>, PackedClassDef<'a>)> {
+    let sub = lc
+        .subtables
+        .get(sub_start.wrapping_add(usize::from(subtable)))?;
+    let idx = sub
+        .rule_meta
+        .checked_sub(crate::buffer::RULE_META_CLASSES_BASE)?;
+    let meta = lc.rule_class_metas.get(idx as usize)?;
+    let resolve = |cd_idx: Option<u16>, off: u32, len: u32| -> PackedClassDef<'a> {
+        if let Some(i) = cd_idx
+            && lc
+                .class_defs
+                .get(i as usize)
+                .is_some_and(|(_, v)| v.is_some())
+        {
+            return PackedClassDef {
+                src: PackedClassSource::Cached(i),
+                raw: ClassDef::empty(),
+            };
+        }
+        if len == 0 {
+            return PackedClassDef::empty();
+        }
+        PackedClassDef {
+            src: PackedClassSource::Raw(off as usize, len as usize),
+            raw: class_def_from_slice(Some(bytes), off, len),
+        }
+    };
+    Some((
+        resolve(meta.bt_cd_idx, meta.bt_off, meta.bt_len),
+        resolve(meta.in_cd_idx, meta.in_off, meta.in_len),
+        resolve(meta.la_cd_idx, meta.la_off, meta.la_len),
+    ))
+}
+
+struct PackedChainCache {
+    back_pos: [u32; PACKED_BT_CAP],
+    back_cp: [u32; PACKED_BT_CAP],
+    back_flags: [u8; PACKED_BT_CAP],
+    back_cls: [u16; PACKED_BT_CAP],
+    back_cls_ready: u16,
+    back_len: usize,
+    back_next_pos: usize,
+    back_exhausted: bool,
+    back_has_skip: bool,
+
+    fore_pos: [u32; PACKED_FORE_CAP],
+    fore_cp: [u32; PACKED_FORE_CAP],
+    fore_flags: [u8; PACKED_FORE_CAP],
+    fore_in_cls: [u16; PACKED_FORE_CAP],
+    fore_la_cls: [u16; PACKED_FORE_CAP],
+    fore_in_cls_ready: u16,
+    fore_la_cls_ready: u16,
+    fore_len: usize,
+    fore_next_pos: usize,
+    fore_syl_limit: usize,
+    fore_syl: u8,
+    fore_per_syl: bool,
+    fore_exhausted: bool,
+    fore_ctx_has_skip: bool,
+    fore_in_has_skip: bool,
+}
+
+impl PackedChainCache {
+    #[inline]
+    fn new(idx: usize, len: usize, bl: usize, per_syl: bool, soa: &SoaColumns) -> Self {
+        let fore_syl = soa.syllables.get(idx).copied().unwrap_or(0);
+        let fore_syl_limit = if per_syl && fore_syl != 0 {
+            let mut k = idx.wrapping_add(1);
+            let syls = soa.syllables.get(..len).unwrap_or_default();
+            while k < len && syls.get(k).copied() == Some(fore_syl) {
+                k = k.wrapping_add(1);
+            }
+            k
+        } else {
+            len
+        };
+        let fore_next_pos = idx.wrapping_add(1);
+        Self {
+            back_pos: [0; PACKED_BT_CAP],
+            back_cp: [0; PACKED_BT_CAP],
+            back_flags: [0; PACKED_BT_CAP],
+            back_cls: [0; PACKED_BT_CAP],
+            back_cls_ready: 0,
+            back_len: 0,
+            back_next_pos: bl,
+            back_exhausted: bl == 0,
+            back_has_skip: false,
+
+            fore_pos: [0; PACKED_FORE_CAP],
+            fore_cp: [0; PACKED_FORE_CAP],
+            fore_flags: [0; PACKED_FORE_CAP],
+            fore_in_cls: [0; PACKED_FORE_CAP],
+            fore_la_cls: [0; PACKED_FORE_CAP],
+            fore_in_cls_ready: 0,
+            fore_la_cls_ready: 0,
+            fore_len: 0,
+            fore_next_pos,
+            fore_syl_limit,
+            fore_syl,
+            fore_per_syl: per_syl,
+            fore_exhausted: fore_next_pos >= len,
+            fore_ctx_has_skip: false,
+            fore_in_has_skip: false,
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_back(
+        &mut self,
+        need: usize,
+        simple_fast: bool,
+        has_di: bool,
+        props: u32,
+        per_syl: bool,
+        syl: u8,
+        ignore_zwnj: bool,
+        ignore_zwj: bool,
+        ignore_hidden: bool,
+        gdef: &super::Gdef<'_>,
+        mark_pages: Option<&super::MarkSetPages>,
+        out_soa: &SoaColumns,
+        links: &mut SkipLinks,
+    ) -> bool {
+        let target = need.min(PACKED_BT_CAP);
+        if self.back_len >= target {
+            return true;
+        }
+        if self.back_exhausted {
+            return false;
+        }
+        if simple_fast {
+            while self.back_len < target {
+                if self.back_next_pos == 0 {
+                    self.back_exhausted = true;
+                    return false;
+                }
+                let at = self.back_next_pos.wrapping_sub(1);
+                let mask = out_soa.masks.get(at).copied().unwrap_or(0);
+                let cp = out_soa.codepoints.get(at).copied().unwrap_or(0);
+                let flags = if mask != 0 { NW_CTX_OK } else { 0 };
+                let w = self.back_len;
+                if let Some(slot) = self.back_pos.get_mut(w) {
+                    *slot = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+                if let Some(slot) = self.back_cp.get_mut(w) {
+                    *slot = cp;
+                }
+                if let Some(slot) = self.back_flags.get_mut(w) {
+                    *slot = flags;
+                }
+                self.back_len = w.wrapping_add(1);
+                self.back_next_pos = at;
+            }
+            return true;
+        }
+        while self.back_len < target {
+            let next_prev = self.back_next_pos;
+            if next_prev == 0 {
+                self.back_exhausted = true;
+                return false;
+            }
+            let Some(entry) = step_back_win_entry(
+                has_di,
+                props,
+                per_syl,
+                syl,
+                ignore_zwnj,
+                ignore_zwj,
+                ignore_hidden,
+                gdef,
+                mark_pages,
+                out_soa,
+                links,
+                next_prev.wrapping_sub(1),
+            ) else {
+                self.back_exhausted = true;
+                return false;
+            };
+            let w = self.back_len;
+            if let Some(slot) = self.back_pos.get_mut(w) {
+                *slot = u32::try_from(entry.pos).unwrap_or(u32::MAX);
+            }
+            if let Some(slot) = self.back_cp.get_mut(w) {
+                *slot = entry.cp;
+            }
+            if let Some(slot) = self.back_flags.get_mut(w) {
+                *slot = entry.flags;
+            }
+            self.back_len = w.wrapping_add(1);
+            self.back_next_pos = entry.pos;
+            self.back_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+        }
+        true
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_fore(
+        &mut self,
+        need: usize,
+        simple_fast: bool,
+        has_di: bool,
+        props: u32,
+        in_mask: Mask,
+        in_ignore_zwnj: bool,
+        in_ignore_zwj: bool,
+        in_ignore_hidden: bool,
+        ctx_ignore_zwnj: bool,
+        ctx_ignore_zwj: bool,
+        ctx_ignore_hidden: bool,
+        gdef: &super::Gdef<'_>,
+        mark_pages: Option<&super::MarkSetPages>,
+        soa: &SoaColumns,
+        links: &mut SkipLinks,
+        len: usize,
+    ) -> bool {
+        let target = need.min(PACKED_FORE_CAP);
+        if self.fore_len >= target {
+            return true;
+        }
+        if self.fore_exhausted {
+            return false;
+        }
+        if simple_fast {
+            while self.fore_len < target {
+                let at = self.fore_next_pos;
+                if at >= len {
+                    self.fore_exhausted = true;
+                    return false;
+                }
+                let mask = soa.masks.get(at).copied().unwrap_or(0);
+                let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+                let mut flags = 0u8;
+                if mask != 0 {
+                    flags |= NW_CTX_OK;
+                }
+                if mask & in_mask != 0 {
+                    flags |= NW_IN_OK;
+                }
+                let lp = soa.lig_props_at(at);
+                if lp != 0
+                    && (lp >> 5) != 0
+                    && (lp & crate::buffer::IS_LIG_BASE) == 0
+                    && (lp & 0x0F) != 0
+                {
+                    flags |= NW_IN_LIG_ERR;
+                }
+                let w = self.fore_len;
+                if let Some(slot) = self.fore_pos.get_mut(w) {
+                    *slot = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+                if let Some(slot) = self.fore_cp.get_mut(w) {
+                    *slot = cp;
+                }
+                if let Some(slot) = self.fore_flags.get_mut(w) {
+                    *slot = flags;
+                }
+                self.fore_len = w.wrapping_add(1);
+                self.fore_next_pos = at.wrapping_add(1);
+            }
+            return true;
+        }
+        while self.fore_len < target {
+            let next_from = self.fore_next_pos;
+            if next_from >= len {
+                self.fore_exhausted = true;
+                return false;
+            }
+            let Some(entry) = step_fore_win_entry(
+                has_di,
+                props,
+                in_mask,
+                self.fore_per_syl,
+                self.fore_syl,
+                self.fore_syl_limit,
+                in_ignore_zwnj,
+                in_ignore_zwj,
+                in_ignore_hidden,
+                ctx_ignore_zwnj,
+                ctx_ignore_zwj,
+                ctx_ignore_hidden,
+                gdef,
+                mark_pages,
+                soa,
+                links,
+                next_from,
+                len,
+            ) else {
+                self.fore_exhausted = true;
+                return false;
+            };
+            let lp = soa.lig_props_at(entry.pos);
+            let mut flags = entry.flags;
+            if lp != 0
+                && (lp >> 5) != 0
+                && (lp & crate::buffer::IS_LIG_BASE) == 0
+                && (lp & 0x0F) != 0
+            {
+                flags |= NW_IN_LIG_ERR;
+            }
+            let w = self.fore_len;
+            if let Some(slot) = self.fore_pos.get_mut(w) {
+                *slot = u32::try_from(entry.pos).unwrap_or(u32::MAX);
+            }
+            if let Some(slot) = self.fore_cp.get_mut(w) {
+                *slot = entry.cp;
+            }
+            if let Some(slot) = self.fore_flags.get_mut(w) {
+                *slot = flags;
+            }
+            self.fore_len = w.wrapping_add(1);
+            self.fore_next_pos = entry.pos.wrapping_add(1);
+            self.fore_ctx_has_skip |= (flags & NW_CTX_SKIP) != 0;
+            self.fore_in_has_skip |= (flags & NW_IN_SKIP) != 0;
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn back_cls_at(
+        &mut self,
+        slot: usize,
+        bt_cd: &PackedClassDef<'_>,
+        class_defs: &[((usize, usize), Option<super::pair_index::ClassValues>)],
+    ) -> Option<u16> {
+        let bit = 1u16.wrapping_shl(u32::try_from(slot).ok()?);
+        if (self.back_cls_ready & bit) != 0 {
+            return self.back_cls.get(slot).copied();
+        }
+        let cp = self.back_cp.get(slot).copied()?;
+        let cls = bt_cd.class_of(class_defs, cp)?;
+        if let Some(dst) = self.back_cls.get_mut(slot) {
+            *dst = cls;
+        }
+        self.back_cls_ready |= bit;
+        Some(cls)
+    }
+
+    #[inline(always)]
+    fn fore_in_cls_at(
+        &mut self,
+        slot: usize,
+        in_cd: &PackedClassDef<'_>,
+        class_defs: &[((usize, usize), Option<super::pair_index::ClassValues>)],
+    ) -> Option<u16> {
+        let bit = 1u16.wrapping_shl(u32::try_from(slot).ok()?);
+        if (self.fore_in_cls_ready & bit) != 0 {
+            return self.fore_in_cls.get(slot).copied();
+        }
+        let cp = self.fore_cp.get(slot).copied()?;
+        let cls = in_cd.class_of(class_defs, cp)?;
+        if let Some(dst) = self.fore_in_cls.get_mut(slot) {
+            *dst = cls;
+        }
+        self.fore_in_cls_ready |= bit;
+        Some(cls)
+    }
+
+    #[inline(always)]
+    fn fore_la_cls_at(
+        &mut self,
+        slot: usize,
+        la_cd: &PackedClassDef<'_>,
+        class_defs: &[((usize, usize), Option<super::pair_index::ClassValues>)],
+    ) -> Option<u16> {
+        let bit = 1u16.wrapping_shl(u32::try_from(slot).ok()?);
+        if (self.fore_la_cls_ready & bit) != 0 {
+            return self.fore_la_cls.get(slot).copied();
+        }
+        let cp = self.fore_cp.get(slot).copied()?;
+        let cls = la_cd.class_of(class_defs, cp)?;
+        if let Some(dst) = self.fore_la_cls.get_mut(slot) {
+            *dst = cls;
+        }
+        self.fore_la_cls_ready |= bit;
+        Some(cls)
+    }
+}
+
+struct PackedRuleWinner<'a> {
+    subtable: u16,
+    in_n: usize,
+    in_used_skip: bool,
+    start_index: usize,
+    match_end: usize,
+    end_index: usize,
+    rec_bytes: &'a [u8],
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_packed_chain_units<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+    list: rules::List,
+    masks: &[rules::Mask; 4],
+) -> bool {
+    let plan = c.plan;
+    let table = c.table;
+    let Some(bytes) = (if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    }) else {
+        return false;
+    };
+    let masks_and = masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits;
+    let (mut words, mut bits) = if list.long {
+        (masks_and, 0)
+    } else {
+        (0, masks_and)
+    };
+    let mut first = 0u32;
+    while bits == 0 {
+        if words == 0 {
+            return false;
+        }
+        let word = words.trailing_zeros();
+        words &= words.wrapping_sub(1);
+        first = word.wrapping_mul(64);
+        bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
+            masks
+                .iter()
+                .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word))
+        });
+    }
+    let i = first.wrapping_add(bits.trailing_zeros());
+    bits &= bits.wrapping_sub(1);
+    if i >= list.len {
+        return false;
+    }
+    let Some(first_unit) = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.rules.unit(list, i))
+    else {
+        return false;
+    };
+    if !matches!(first_unit.kind, UnitKind::ChainRulePacked { width: 2, .. }) {
+        return apply_units_tail(
+            c, index, subs, glyph, bytes, list, masks, words, bits, first, first_unit,
+        );
+    }
+
+    let idx = c.buffer.idx;
+    let len = c.buffer.len;
+    let bl = c.buffer.backtrack_len();
+    if u32::try_from(len).is_err() || u32::try_from(bl).is_err() {
+        return apply_units_tail(
+            c, index, subs, glyph, bytes, list, masks, words, bits, first, first_unit,
+        );
+    }
+    let lprops = c.lookup_props;
+    if lprops != 0 {
+        c.prepare_mark_set_if_needed();
+    }
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let per_syl = c.table == GSUB && c.per_syllable;
+    let simple_fast = lprops == 0 && !has_di && !per_syl;
+    if !simple_fast {
+        c.ensure_iter_context();
+    }
+    let in_mask = c.lookup_mask;
+    let first_lig_id = c.buffer.soa.lig_props_at(idx) >> 5;
+    let in_ignore_zwnj = c.table == GPOS;
+    let in_ignore_zwj = c.auto_zwj;
+    let in_ignore_hidden = c.table == GPOS;
+    let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+    let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+    let gdef = &c.plan.layout.gdef;
+    let soa = &c.buffer.soa;
+    let out_soa = if c.buffer.have_separate_output {
+        &c.buffer.out_soa
+    } else {
+        &c.buffer.soa
+    };
+
+    let mut cache = PackedChainCache::new(idx, len, bl, per_syl, soa);
+    let mut win_in_slots = [0u8; PACKED_FORE_CAP];
+    let mut unit = first_unit;
+    let mut cur_subtable = u16::MAX;
+    let mut cur_bt_cd = PackedClassDef::empty();
+    let mut cur_in_cd = PackedClassDef::empty();
+    let mut cur_la_cd = PackedClassDef::empty();
+    let mut fallback: Option<rules::Unit> = None;
+
+    let winner: Option<PackedRuleWinner<'a>> = 'rules: {
+        let links = &mut c.buffer.skip_links;
+        let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+            fallback = Some(first_unit);
+            break 'rules None;
+        };
+        let mark_pages = Some(&lc.mark_pages);
+        let class_defs = lc.class_defs.as_slice();
+
+        loop {
+            let UnitKind::ChainRulePacked {
+                width: 2,
+                bt,
+                inp,
+                la,
+                rec,
+            } = unit.kind
+            else {
+                fallback = Some(unit);
+                break 'rules None;
+            };
+            let bt_n = usize::from(bt);
+            let in_n = usize::from(inp);
+            let la_n = usize::from(la);
+            let rec_n = usize::from(rec);
+            if bt_n > PACKED_BT_CAP
+                || in_n.wrapping_add(la_n) > PACKED_FORE_CAP
+                || (first_lig_id != 0 && in_n > 0)
+                || in_n.wrapping_add(1) > MAX_CONTEXT_LENGTH
+            {
+                fallback = Some(unit);
+                break 'rules None;
+            }
+
+            if unit.subtable != cur_subtable {
+                let Some((next_bt, next_in, next_la)) =
+                    resolve_packed_subtable(lc, bytes, subs.0, unit.subtable)
+                else {
+                    fallback = Some(unit);
+                    break 'rules None;
+                };
+                if cur_subtable != u16::MAX {
+                    if !cur_bt_cd.same_source(&next_bt) {
+                        cache.back_cls_ready = 0;
+                    }
+                    if !cur_in_cd.same_source(&next_in) {
+                        cache.fore_in_cls_ready = 0;
+                    }
+                    if !cur_la_cd.same_source(&next_la) {
+                        cache.fore_la_cls_ready = 0;
+                    }
+                }
+                cur_subtable = unit.subtable;
+                cur_bt_cd = next_bt;
+                cur_in_cd = next_in;
+                cur_la_cd = next_la;
+            }
+
+            'try_rule: {
+                if bt_n > bl
+                    || idx.wrapping_add(1).wrapping_add(in_n).wrapping_add(la_n) > len
+                    || (cache.back_exhausted && bt_n > cache.back_len)
+                    || (cache.fore_exhausted && in_n.wrapping_add(la_n) > cache.fore_len)
+                {
+                    break 'try_rule;
+                }
+                let bt_off = 2usize;
+                let bt_end = bt_off.wrapping_add(bt_n.wrapping_mul(2));
+                let in_off = bt_end.wrapping_add(2);
+                let in_end = in_off.wrapping_add(in_n.wrapping_mul(2));
+                let la_off = in_end.wrapping_add(2);
+                let la_end = la_off.wrapping_add(la_n.wrapping_mul(2));
+                let rec_off = la_end.wrapping_add(2);
+                let rec_end = rec_off.wrapping_add(rec_n.wrapping_mul(4));
+                let Some(rule_slice) = bytes
+                    .get(unit.value as usize..)
+                    .and_then(|s| s.get(..rec_end))
+                else {
+                    break 'try_rule;
+                };
+                let bt_chunks = rule_slice
+                    .get(bt_off..bt_end)
+                    .unwrap_or(&[])
+                    .as_chunks::<2>()
+                    .0;
+                let in_chunks = rule_slice
+                    .get(in_off..in_end)
+                    .unwrap_or(&[])
+                    .as_chunks::<2>()
+                    .0;
+                let la_chunks = rule_slice
+                    .get(la_off..la_end)
+                    .unwrap_or(&[])
+                    .as_chunks::<2>()
+                    .0;
+                let rec_bytes = rule_slice.get(rec_off..rec_end).unwrap_or(&[]);
+
+                let (fore_cursor, match_end, in_used_skip) = if in_n == 0 {
+                    (0usize, idx.wrapping_add(1), false)
+                } else {
+                    if !cache.ensure_fore(
+                        in_n,
+                        simple_fast,
+                        has_di,
+                        lprops,
+                        in_mask,
+                        in_ignore_zwnj,
+                        in_ignore_zwj,
+                        in_ignore_hidden,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        soa,
+                        links,
+                        len,
+                    ) {
+                        break 'try_rule;
+                    }
+                    if !cache.fore_in_has_skip {
+                        let last = in_n.wrapping_sub(1);
+                        let last_flags = cache.fore_flags.get(last).copied().unwrap_or(0);
+                        let Some(&last_want) = in_chunks.get(last) else {
+                            break 'try_rule;
+                        };
+                        if (last_flags & NW_IN_OK) == 0
+                            || cache.fore_in_cls_at(last, &cur_in_cd, class_defs)
+                                != Some(u16::from_be_bytes(last_want))
+                            || (last_flags & NW_IN_LIG_ERR) != 0
+                        {
+                            break 'try_rule;
+                        }
+                        for d in (0..last).rev() {
+                            let fl = cache.fore_flags.get(d).copied().unwrap_or(0);
+                            let Some(&want) = in_chunks.get(d) else {
+                                break 'try_rule;
+                            };
+                            if (fl & NW_IN_OK) == 0
+                                || cache.fore_in_cls_at(d, &cur_in_cd, class_defs)
+                                    != Some(u16::from_be_bytes(want))
+                                || (fl & NW_IN_LIG_ERR) != 0
+                            {
+                                break 'try_rule;
+                            }
+                        }
+                        (
+                            in_n,
+                            cache
+                                .fore_pos
+                                .get(last)
+                                .copied()
+                                .map_or(idx, |p| usize::try_from(p).unwrap_or(0))
+                                .wrapping_add(1),
+                            false,
+                        )
+                    } else {
+                        let mut w_idx = 0usize;
+                        let mut last_matched = idx;
+                        for (rel, &want) in in_chunks.iter().enumerate() {
+                            let want_u16 = u16::from_be_bytes(want);
+                            loop {
+                                if w_idx >= PACKED_FORE_CAP {
+                                    fallback = Some(unit);
+                                    break 'rules None;
+                                }
+                                if !cache.ensure_fore(
+                                    w_idx.wrapping_add(1),
+                                    simple_fast,
+                                    has_di,
+                                    lprops,
+                                    in_mask,
+                                    in_ignore_zwnj,
+                                    in_ignore_zwj,
+                                    in_ignore_hidden,
+                                    ctx_ignore_zwnj,
+                                    ctx_ignore_zwj,
+                                    ctx_ignore_hidden,
+                                    gdef,
+                                    mark_pages,
+                                    soa,
+                                    links,
+                                    len,
+                                ) {
+                                    break 'try_rule;
+                                }
+                                let fl = cache.fore_flags.get(w_idx).copied().unwrap_or(0);
+                                if (fl & NW_IN_OK) != 0
+                                    && cache.fore_in_cls_at(w_idx, &cur_in_cd, class_defs)
+                                        == Some(want_u16)
+                                {
+                                    if (fl & NW_IN_LIG_ERR) != 0 {
+                                        break 'try_rule;
+                                    }
+                                    last_matched = cache
+                                        .fore_pos
+                                        .get(w_idx)
+                                        .copied()
+                                        .map_or(idx, |p| usize::try_from(p).unwrap_or(0));
+                                    if let Some(dst) = win_in_slots.get_mut(rel) {
+                                        *dst = u8::try_from(w_idx).unwrap_or(0);
+                                    }
+                                    w_idx = w_idx.wrapping_add(1);
+                                    break;
+                                }
+                                if (fl & NW_IN_SKIP) == 0 {
+                                    break 'try_rule;
+                                }
+                                w_idx = w_idx.wrapping_add(1);
+                            }
+                        }
+                        (w_idx, last_matched.wrapping_add(1), true)
+                    }
+                };
+
+                let end_index = if la_n == 0 {
+                    match_end
+                } else {
+                    let mut fast_end = None;
+                    if !cache.fore_ctx_has_skip && !cache.fore_in_has_skip {
+                        let need = in_n.wrapping_add(la_n);
+                        if !cache.ensure_fore(
+                            need,
+                            simple_fast,
+                            has_di,
+                            lprops,
+                            in_mask,
+                            in_ignore_zwnj,
+                            in_ignore_zwj,
+                            in_ignore_hidden,
+                            ctx_ignore_zwnj,
+                            ctx_ignore_zwj,
+                            ctx_ignore_hidden,
+                            gdef,
+                            mark_pages,
+                            soa,
+                            links,
+                            len,
+                        ) {
+                            break 'try_rule;
+                        }
+                        if !cache.fore_ctx_has_skip {
+                            let last_k = la_n.wrapping_sub(1);
+                            let last_slot = in_n.wrapping_add(last_k);
+                            let last_flags = cache.fore_flags.get(last_slot).copied().unwrap_or(0);
+                            let Some(&last_want) = la_chunks.get(last_k) else {
+                                break 'try_rule;
+                            };
+                            if (last_flags & NW_CTX_OK) == 0
+                                || cache.fore_la_cls_at(last_slot, &cur_la_cd, class_defs)
+                                    != Some(u16::from_be_bytes(last_want))
+                            {
+                                break 'try_rule;
+                            }
+                            for k in (0..last_k).rev() {
+                                let slot = in_n.wrapping_add(k);
+                                let fl = cache.fore_flags.get(slot).copied().unwrap_or(0);
+                                let Some(&want) = la_chunks.get(k) else {
+                                    break 'try_rule;
+                                };
+                                if (fl & NW_CTX_OK) == 0
+                                    || cache.fore_la_cls_at(slot, &cur_la_cd, class_defs)
+                                        != Some(u16::from_be_bytes(want))
+                                {
+                                    break 'try_rule;
+                                }
+                            }
+                            fast_end = Some(
+                                cache
+                                    .fore_pos
+                                    .get(last_slot)
+                                    .copied()
+                                    .map_or(idx, |p| p as usize)
+                                    .wrapping_add(1),
+                            );
+                        }
+                    }
+                    if let Some(end) = fast_end {
+                        end
+                    } else {
+                        let mut w_idx = fore_cursor;
+                        let mut last_matched = idx;
+                        for &want in la_chunks {
+                            let want_u16 = u16::from_be_bytes(want);
+                            loop {
+                                if w_idx >= PACKED_FORE_CAP {
+                                    fallback = Some(unit);
+                                    break 'rules None;
+                                }
+                                if !cache.ensure_fore(
+                                    w_idx.wrapping_add(1),
+                                    simple_fast,
+                                    has_di,
+                                    lprops,
+                                    in_mask,
+                                    in_ignore_zwnj,
+                                    in_ignore_zwj,
+                                    in_ignore_hidden,
+                                    ctx_ignore_zwnj,
+                                    ctx_ignore_zwj,
+                                    ctx_ignore_hidden,
+                                    gdef,
+                                    mark_pages,
+                                    soa,
+                                    links,
+                                    len,
+                                ) {
+                                    break 'try_rule;
+                                }
+                                let fl = cache.fore_flags.get(w_idx).copied().unwrap_or(0);
+                                if (fl & NW_CTX_OK) != 0
+                                    && cache.fore_la_cls_at(w_idx, &cur_la_cd, class_defs)
+                                        == Some(want_u16)
+                                {
+                                    last_matched = cache
+                                        .fore_pos
+                                        .get(w_idx)
+                                        .copied()
+                                        .map_or(idx, |p| usize::try_from(p).unwrap_or(0));
+                                    w_idx = w_idx.wrapping_add(1);
+                                    break;
+                                }
+                                if (fl & NW_CTX_SKIP) == 0 {
+                                    break 'try_rule;
+                                }
+                                w_idx = w_idx.wrapping_add(1);
+                            }
+                        }
+                        last_matched.wrapping_add(1)
+                    }
+                };
+
+                let start_index = if bt_n == 0 {
+                    bl
+                } else {
+                    if !cache.ensure_back(
+                        bt_n,
+                        simple_fast,
+                        has_di,
+                        lprops,
+                        per_syl,
+                        cache.fore_syl,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        out_soa,
+                        links,
+                    ) {
+                        break 'try_rule;
+                    }
+                    if !cache.back_has_skip {
+                        let last = bt_n.wrapping_sub(1);
+                        let last_flags = cache.back_flags.get(last).copied().unwrap_or(0);
+                        let Some(&last_want) = bt_chunks.get(last) else {
+                            break 'try_rule;
+                        };
+                        if (last_flags & NW_CTX_OK) == 0
+                            || cache.back_cls_at(last, &cur_bt_cd, class_defs)
+                                != Some(u16::from_be_bytes(last_want))
+                        {
+                            break 'try_rule;
+                        }
+                        for d in (0..last).rev() {
+                            let fl = cache.back_flags.get(d).copied().unwrap_or(0);
+                            let Some(&want) = bt_chunks.get(d) else {
+                                break 'try_rule;
+                            };
+                            if (fl & NW_CTX_OK) == 0
+                                || cache.back_cls_at(d, &cur_bt_cd, class_defs)
+                                    != Some(u16::from_be_bytes(want))
+                            {
+                                break 'try_rule;
+                            }
+                        }
+                        cache
+                            .back_pos
+                            .get(last)
+                            .copied()
+                            .map_or(0, |p| usize::try_from(p).unwrap_or(0))
+                    } else {
+                        let mut w_idx = 0usize;
+                        let mut last_matched = bl;
+                        for &want in bt_chunks {
+                            let want_u16 = u16::from_be_bytes(want);
+                            loop {
+                                if w_idx >= PACKED_BT_CAP {
+                                    fallback = Some(unit);
+                                    break 'rules None;
+                                }
+                                if !cache.ensure_back(
+                                    w_idx.wrapping_add(1),
+                                    simple_fast,
+                                    has_di,
+                                    lprops,
+                                    per_syl,
+                                    cache.fore_syl,
+                                    ctx_ignore_zwnj,
+                                    ctx_ignore_zwj,
+                                    ctx_ignore_hidden,
+                                    gdef,
+                                    mark_pages,
+                                    out_soa,
+                                    links,
+                                ) {
+                                    break 'try_rule;
+                                }
+                                let fl = cache.back_flags.get(w_idx).copied().unwrap_or(0);
+                                if (fl & NW_CTX_OK) != 0
+                                    && cache.back_cls_at(w_idx, &cur_bt_cd, class_defs)
+                                        == Some(want_u16)
+                                {
+                                    last_matched = cache
+                                        .back_pos
+                                        .get(w_idx)
+                                        .copied()
+                                        .map_or(0, |p| usize::try_from(p).unwrap_or(0));
+                                    w_idx = w_idx.wrapping_add(1);
+                                    break;
+                                }
+                                if (fl & NW_CTX_SKIP) == 0 {
+                                    break 'try_rule;
+                                }
+                                w_idx = w_idx.wrapping_add(1);
+                            }
+                        }
+                        last_matched
+                    }
+                };
+
+                break 'rules Some(PackedRuleWinner {
+                    subtable: unit.subtable,
+                    in_n,
+                    in_used_skip,
+                    start_index,
+                    match_end,
+                    end_index,
+                    rec_bytes,
+                });
+            }
+
+            while bits == 0 {
+                if words == 0 {
+                    break 'rules None;
+                }
+                let word = words.trailing_zeros();
+                words &= words.wrapping_sub(1);
+                first = word.wrapping_mul(64);
+                bits = masks
+                    .iter()
+                    .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word));
+            }
+            let i = first.wrapping_add(bits.trailing_zeros());
+            bits &= bits.wrapping_sub(1);
+            if i >= list.len {
+                break 'rules None;
+            }
+            let Some(next_unit) = lc.rules.unit(list, i) else {
+                break 'rules None;
+            };
+            unit = next_unit;
+        }
+    };
+
+    if let Some(other_unit) = fallback {
+        return apply_units_tail(
+            c, index, subs, glyph, bytes, list, masks, words, bits, first, other_unit,
+        );
+    }
+    let Some(PackedRuleWinner {
+        subtable,
+        in_n,
+        in_used_skip,
+        start_index,
+        match_end,
+        end_index,
+        rec_bytes,
+    }) = winner
+    else {
+        return false;
+    };
+    let mut matched_positions = [0usize; PACKED_FORE_CAP + 1];
+    if let Some(first_pos) = matched_positions.first_mut() {
+        *first_pos = idx;
+    }
+    if in_used_skip {
+        for d in 0..in_n {
+            let slot = usize::from(win_in_slots.get(d).copied().unwrap_or(0));
+            if let (Some(dst), Some(&src)) = (
+                matched_positions.get_mut(d.wrapping_add(1)),
+                cache.fore_pos.get(slot),
+            ) {
+                *dst = usize::try_from(src).unwrap_or(0);
+            }
+        }
+    } else {
+        for d in 0..in_n {
+            if let (Some(dst), Some(&src)) = (
+                matched_positions.get_mut(d.wrapping_add(1)),
+                cache.fore_pos.get(d),
+            ) {
+                *dst = usize::try_from(src).unwrap_or(0);
+            }
+        }
+    }
+    c.subtable_index = Some(usize::from(subtable));
+    c.buffer
+        .unsafe_to_break_from_outbuffer(start_index, end_index);
+    let in_count = in_n.wrapping_add(1);
+    apply_lookup_from_slice(
+        c,
+        in_count,
+        LookupSource::Slice(LookupRecords::from_bytes(rec_bytes)),
+        match_end,
+        matched_positions.get_mut(..in_count).unwrap_or(&mut []),
+    );
+    true
 }
 
 #[inline(always)]
@@ -12603,6 +13692,49 @@ mod class_cache_tests {
         let applied = apply_pairs(&mut ctx, 0, Digest::full());
         assert!(applied);
         assert_eq!(buf.pos.v.first().map(|p| p.x_advance), Some(-25));
+        Ok(())
+    }
+
+    #[test]
+    fn adr0475_i2_packed_chain_boundaries_and_max_ops() -> Result<(), &'static str> {
+        let sfnt = minimal_test_sfnt()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        // Truncated rule bytes (unit.value past end) and missing class meta both return cleanly.
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(3));
+        buf.len = 3;
+        if let Some(cps) = buf.soa.codepoints.get_mut(..3) {
+            cps.copy_from_slice(&[10, 11, 12]);
+        }
+        if let Some(masks) = buf.soa.masks.get_mut(..3) {
+            masks.fill(1);
+        }
+        buf.clean_tail = 3;
+        buf.max_ops = 0;
+
+        let lc = LazyLayoutCache::new();
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+        let empty_masks = [rules::Mask::ALL; 4];
+        let mut ctx = ApplyContext::new(GSUB, &plan, &sf, &mut buf);
+        ctx.set_lookup_mask(1);
+        let empty_list = rules::List::default();
+        assert!(!apply_packed_chain_units(
+            &mut ctx,
+            0,
+            (0, 0),
+            10,
+            empty_list,
+            &empty_masks,
+        ));
         Ok(())
     }
 }
