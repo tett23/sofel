@@ -506,6 +506,7 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     /// The subtable whose rules were tried last, and how they name glyphs.
     rule_match: Option<(usize, RuleMatch<'a>)>,
     parsed_cache: Option<&'b mut LazyParsedCache<'a>>,
+    track_present: bool,
     pub(crate) iter_input: Iter<'p>,
     pub(crate) iter_context: Iter<'p>,
     iter_context_synced: bool,
@@ -541,6 +542,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             cursive_attach: None,
             rule_match: None,
             parsed_cache: None,
+            track_present: false,
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
             iter_context_synced: false,
@@ -1003,7 +1005,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             } else {
                 0
             };
-            if !lc.present.is_empty() {
+            if self.track_present && !lc.present.is_empty() {
                 if lc.present.len() == 1 {
                     if lc
                         .glyph_lookups
@@ -1127,10 +1129,112 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             self.buffer.successful = false;
             return false;
         }
+        let li = usize::from(lookup_index);
+        if self.table == GSUB
+            && self.plan.layout.gsub.lookup(li).is_none()
+            && let Some(applied) = self.try_recurse_gsub_simple(li)
+        {
+            return applied;
+        }
         self.nesting_level_left = self.nesting_level_left.wrapping_sub(1);
-        let ret = self.recurse_func(usize::from(lookup_index));
+        let ret = self.recurse_func(li);
         self.nesting_level_left = self.nesting_level_left.wrapping_add(1);
         ret
+    }
+
+    #[inline]
+    fn try_recurse_gsub_simple(&mut self, lookup_index: usize) -> Option<bool> {
+        let cur_cp = self
+            .buffer
+            .soa
+            .codepoints
+            .get(self.buffer.idx)
+            .copied()
+            .unwrap_or(0);
+        let (simple_type, sub_start, sub_len) = {
+            let lc = self.buffer.lazy_cache.as_deref()?;
+            let entry = lc.gsub.get(lookup_index)?.as_ref()?;
+            if !entry.accel_built || entry.props != 0 || entry.simple_type == 0 {
+                return None;
+            }
+            if !entry.digest.may_have(cur_cp) {
+                return Some(false);
+            }
+            (
+                entry.simple_type,
+                entry.sub_start as usize,
+                entry.sub_len as usize,
+            )
+        };
+        if simple_type == 1 {
+            let single_glyph = {
+                let lc = self.buffer.lazy_cache.as_deref_mut()?;
+                let (at, left) = candidates(
+                    self.plan,
+                    lc,
+                    GSUB,
+                    lookup_index,
+                    (sub_start, sub_len),
+                    cur_cp,
+                )?;
+                if left == 0 {
+                    return Some(false);
+                }
+                let one = lc.candidates.get(at)?;
+                if one.kind != CandidateKind::Single {
+                    return None;
+                }
+                Some(one.value)
+            };
+            if let Some(glyph) = single_glyph {
+                self.replace_glyph(glyph);
+                return Some(true);
+            }
+            return None;
+        }
+        if simple_type == 2 {
+            let mult = {
+                let lc = self.buffer.lazy_cache.as_deref_mut()?;
+                let (at, left) = candidates(
+                    self.plan,
+                    lc,
+                    GSUB,
+                    lookup_index,
+                    (sub_start, sub_len),
+                    cur_cp,
+                )?;
+                if left == 0 {
+                    return Some(false);
+                }
+                if left > 1 {
+                    return None;
+                }
+                let one = lc.candidates.get(at)?;
+                let sc = lc
+                    .subtables
+                    .get(sub_start.wrapping_add(one.subtable as usize))?;
+                if sc.effective_type != gsub_view::MULTIPLE {
+                    return None;
+                }
+                (sc.raw_off, sc.raw_len, one.value)
+            };
+            let slice = self
+                .plan
+                .layout
+                .gsub
+                .raw_bytes?
+                .get(mult.0 as usize..(mult.0 as usize).wrapping_add(mult.1 as usize))?;
+            let Ok(SubstSubtable::Multiple { sequences, .. }) =
+                gsub_view::parse(gsub_view::MULTIPLE, slice)
+            else {
+                return None;
+            };
+            let seq = usize::try_from(mult.2)
+                .ok()
+                .and_then(|i| sequences.get(i).ok().flatten());
+            return Some(super::gsub::apply_sequence(self, seq));
+        }
+        None
     }
 
     /// `dispatch_recurse_func<hb_ot_apply_context_t>`.
@@ -1412,6 +1516,7 @@ fn build_lazy_gsub_entry<'a>(
                 reverse: false,
                 use_rules: false,
                 accel_built: true,
+                simple_type: 0,
                 digest: Digest::default(),
                 digest_second: Digest::default(),
                 sub_start: 0,
@@ -1426,6 +1531,7 @@ fn build_lazy_gsub_entry<'a>(
     let mut digest = Digest::default();
     let mut sub_count = 0u32;
     let mut use_rules = false;
+    let mut simple_type = 0u8;
     if lookup.num_subtables() > 0 && lc.subtables.capacity() == 0 {
         lc.subtables
             .reserve(lookup.num_subtables().clamp(64, MAX_SUBTABLES_AT_ONCE));
@@ -1440,6 +1546,18 @@ fn build_lazy_gsub_entry<'a>(
         let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
+        let st = if eff_type == gsub_view::SINGLE {
+            1u8
+        } else if eff_type == gsub_view::MULTIPLE {
+            2u8
+        } else {
+            u8::MAX
+        };
+        if sub_count == 0 {
+            simple_type = if st == u8::MAX { 0 } else { st };
+        } else if simple_type != st {
+            simple_type = 0;
+        }
         use_rules |= matches!(
             eff_type,
             gsub_view::LIGATURE
@@ -1476,6 +1594,7 @@ fn build_lazy_gsub_entry<'a>(
             reverse,
             use_rules,
             accel_built: false,
+            simple_type,
             digest,
             digest_second: Digest::full(),
             sub_start,
@@ -1499,6 +1618,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
                 reverse: false,
                 use_rules: false,
                 accel_built: true,
+                simple_type: 0,
                 digest: Digest::default(),
                 digest_second: Digest::default(),
                 sub_start: 0,
@@ -1557,6 +1677,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
             reverse: false,
             use_rules,
             accel_built: false,
+            simple_type: 0,
             digest,
             digest_second: Digest::full(),
             sub_start,
@@ -2496,6 +2617,13 @@ fn apply_by_rules<'a>(
         }
     }
     if list.has_packed_classes {
+        if list.trie_fore_candidate
+            && (masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits).count_ones() >= 2
+            && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+            && let Some(applied) = try_packed_chain_trie(c, subs.0, glyph, list)
+        {
+            return Some(applied);
+        }
         return Some(apply_packed_chain_units(
             c, index, subs, glyph, list, &masks,
         ));
@@ -3092,6 +3220,88 @@ struct PackedRuleWinner<'a> {
     match_end: usize,
     end_index: usize,
     rec_bytes: &'a [u8],
+}
+
+#[inline(never)]
+fn try_packed_chain_trie<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sub_start: usize,
+    glyph: u32,
+    list: rules::List,
+) -> Option<bool> {
+    let first_unit = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.rules.unit(list, 0))?;
+    let subtable = usize::from(first_unit.subtable);
+    let (bt_cd_idx, in_cd_idx, la_cd_idx, sub) = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let sub = rules_subtable(
+            c.plan,
+            lc,
+            c.table,
+            sub_start,
+            u32::from(first_unit.subtable),
+        )?;
+        let meta = lc
+            .subtables
+            .get(sub_start.wrapping_add(subtable))
+            .and_then(|sc| {
+                sc.rule_meta
+                    .checked_sub(crate::buffer::RULE_META_CLASSES_BASE)
+            })
+            .and_then(|idx| lc.rule_class_metas.get(idx as usize))
+            .copied();
+        let (bt_cd, in_cd, la_cd) = match meta {
+            Some(m) => (m.bt_cd_idx, m.in_cd_idx, m.la_cd_idx),
+            None => (None, None, None),
+        };
+        (bt_cd, in_cd, la_cd, sub)
+    };
+    let rules::Subtable::Chain(ChainedSequenceContext::Classes {
+        backtrack_class_def,
+        input_class_def,
+        lookahead_class_def,
+        rule_sets,
+        ..
+    }) = sub
+    else {
+        return None;
+    };
+    let (bt_cd_idx, in_cd_idx, la_cd_idx) =
+        if bt_cd_idx.is_some() || in_cd_idx.is_some() || la_cd_idx.is_some() {
+            (bt_cd_idx, in_cd_idx, la_cd_idx)
+        } else {
+            c.buffer
+                .lazy_cache
+                .as_deref_mut()
+                .map_or((None, None, None), |lc| {
+                    (
+                        lc.ensure_class_def(&backtrack_class_def),
+                        lc.ensure_class_def(&input_class_def),
+                        lc.ensure_class_def(&lookahead_class_def),
+                    )
+                })
+        };
+    let class = c.chain_class_with_idx(in_cd_idx, input_class_def, GlyphId(glyph));
+    let m = RuleMatch::Classes {
+        backtrack: backtrack_class_def,
+        input: input_class_def,
+        lookahead: lookahead_class_def,
+        bt_cd_idx,
+        in_cd_idx,
+        la_cd_idx,
+    };
+    c.subtable_index = Some(subtable);
+    try_chain_lazy_set::<false, true>(
+        c,
+        &rule_sets,
+        usize::try_from(class).unwrap_or(usize::MAX),
+        subtable,
+        m,
+        false,
+    )
 }
 
 #[inline(never)]
@@ -4686,11 +4896,11 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
         return false;
     };
     g.activate(all);
-    if lc.present.len() == words {
-        lc.present.fill(0);
-    } else {
-        lc.present.clear();
+    if lc.present.len() != words {
         lc.present.resize(words, 0);
+    }
+    if words > 1 {
+        lc.present.fill(0);
     }
     let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
     // One word of lookups: its column is read on the way.
@@ -8471,29 +8681,45 @@ fn apply_lookup_from_slice(
                 .and_then(|lc| lc.chain_rules.view_at(set_idx))
                 .and_then(|v| v.rules.get(rule_idx).and_then(|r| v.rule_lookup_at(r, 0))),
         }
-        && seq_index == 0
-        && positions.first().copied() == Some(c.buffer.idx)
+        && usize::from(seq_index) < count
+        && usize::from(seq_index) < positions.len()
     {
         if !c.buffer.successful {
             return;
         }
+        let seq = usize::from(seq_index);
         let orig_idx = c.buffer.idx;
         let bl = c.buffer.backtrack_len();
         let orig_len = bl.wrapping_add(c.buffer.lookahead_len());
         let mut end = to_i(bl)
             .wrapping_add(to_i(match_end))
             .wrapping_sub(to_i(orig_idx));
-        if bl < orig_len && c.buffer.max_ops > 0 && c.recurse(lookup_index) {
-            let new_len = c
-                .buffer
-                .backtrack_len()
-                .wrapping_add(c.buffer.lookahead_len());
-            let delta = to_i(new_len).wrapping_sub(to_i(orig_len));
-            if delta != 0 {
-                end = end.wrapping_add(delta);
-                let pos_i = to_i(bl);
-                if end < pos_i {
-                    end = pos_i;
+        let raw_pos = positions.get(seq).copied().unwrap_or(0);
+        let pos = if raw_pos == orig_idx {
+            bl
+        } else {
+            to_u(
+                to_i(raw_pos)
+                    .wrapping_add(to_i(bl))
+                    .wrapping_sub(to_i(orig_idx)),
+            )
+        };
+        if pos < orig_len {
+            if pos != bl && !c.buffer.move_to(pos) {
+                return;
+            }
+            if c.buffer.max_ops > 0 && c.recurse(lookup_index) {
+                let new_len = c
+                    .buffer
+                    .backtrack_len()
+                    .wrapping_add(c.buffer.lookahead_len());
+                let delta = to_i(new_len).wrapping_sub(to_i(orig_len));
+                if delta != 0 {
+                    end = end.wrapping_add(delta);
+                    let pos_i = to_i(pos);
+                    if end < pos_i {
+                        end = pos_i;
+                    }
                 }
             }
         }
@@ -10007,7 +10233,8 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
             .lazy_cache
             .as_deref()
             .is_some_and(|lc| lc.warm || c.buffer.len >= WARM_RUN)
-        && let Some(res) = try_chain_lazy_set::<TRACK_UNSAFE>(c, sets, index, subtable, m, has_di)
+        && let Some(res) =
+            try_chain_lazy_set::<TRACK_UNSAFE, false>(c, sets, index, subtable, m, has_di)
     {
         return res;
     }
@@ -10021,7 +10248,7 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
-fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
+fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool, const TRIE_ONLY: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     sets: &ChainRuleSets<'a>,
     index: usize,
@@ -10171,6 +10398,9 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
         return Some(try_chain_trie_lazy_apply(
             c, si, m, first_cp, root, d_in, d_la,
         ));
+    }
+    if TRIE_ONLY {
+        return None;
     }
     apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, m)
 }
@@ -12005,7 +12235,15 @@ fn apply_present<const TRACK_UNSAFE: bool>(
         }
     }
     if table == GSUB {
-        apply_present_inner::<GSUB, TRACK_UNSAFE>(plan, font, buffer, stages, lookups, all, words);
+        if buffer.len < 16 {
+            apply_present_inner::<GSUB, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words, None,
+            );
+        } else {
+            apply_present_with_parsed_cache::<GSUB, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words,
+            );
+        }
     } else {
         if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
             lc.pairs.bind(
@@ -12015,13 +12253,21 @@ fn apply_present<const TRACK_UNSAFE: bool>(
                 font.instance.location().coords_normalized(),
             );
         }
-        apply_present_inner::<GPOS, TRACK_UNSAFE>(plan, font, buffer, stages, lookups, all, words);
+        if buffer.len < 16 {
+            apply_present_inner::<GPOS, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words, None,
+            );
+        } else {
+            apply_present_with_parsed_cache::<GPOS, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words,
+            );
+        }
     }
 }
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
+fn apply_present_with_parsed_cache<const TABLE: usize, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
@@ -12030,10 +12276,35 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
     all: &[u64],
     words: usize,
 ) {
-    let mut start = 0usize;
     let mut parsed_cache = LazyParsedCache::default();
+    apply_present_inner::<TABLE, TRACK_UNSAFE>(
+        plan,
+        font,
+        buffer,
+        stages,
+        lookups,
+        all,
+        words,
+        Some(&mut parsed_cache),
+    );
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'a>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    stages: &[super::map::StageMap],
+    lookups: &[super::map::LookupMap],
+    all: &[u64],
+    words: usize,
+    parsed_cache: Option<&mut LazyParsedCache<'a>>,
+) {
+    let mut start = 0usize;
     let mut c = ApplyContext::new(TABLE, plan, font, buffer);
-    c.parsed_cache = Some(&mut parsed_cache);
+    c.parsed_cache = parsed_cache;
+    c.track_present = true;
     for (stage, bits) in stages.iter().zip(all.chunks_exact(words).skip(1)) {
         let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
         start = stage.last_lookup;
@@ -12206,9 +12477,6 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     lookups: &[super::map::LookupMap],
 ) {
     if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
-        if !lc.present.is_empty() {
-            lc.present.clear();
-        }
         lc.column_word = usize::MAX;
     }
     let no_pause = stages.iter().all(|s| s.pause.is_none());
@@ -13837,9 +14105,6 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
             }
             if collect_present(plan, table, buffer) {
                 apply_present::<TRACK_UNSAFE>(table, plan, font, buffer);
-                if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
-                    lc.present.clear();
-                }
                 return;
             }
         }

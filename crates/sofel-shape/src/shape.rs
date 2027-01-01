@@ -235,14 +235,21 @@ fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>
     extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
     subfont: Option<&'f SubFont<'f>>,
 ) -> GlyphBuffer {
-    let adv_cache = buf.recycled_advance_cache.take();
+    let adv_cache = if buf.recycled_advance_cache.is_some() {
+        buf.recycled_advance_cache.take()
+    } else {
+        None
+    };
     let mut sf = ShapeFont::new(instance, scale, extents, subfont, adv_cache);
     if !try_shape_ascii_fast::<HAS_SUBFONT>(plan, &mut sf, &mut buf) {
         buf.enter();
         shape_internal::<HAS_SUBFONT, TRACK_UNSAFE>(plan, &mut sf, &mut buf);
         buf.leave();
     }
-    buf.recycled_advance_cache = sf.take_advance_cache();
+    let taken = sf.take_advance_cache();
+    if taken.is_some() {
+        buf.recycled_advance_cache = taken;
+    }
     buf.shape_count = buf.shape_count.saturating_add(1);
     into_glyph_buffer::<TRACK_UNSAFE>(buf)
 }
@@ -817,8 +824,7 @@ fn substitute_pre_ascii_default<const INIT_PROPS_AND_MASK: bool>(
             .get_or_insert_with(|| Box::new(crate::buffer::LazyLayoutCache::new()));
         lc.sync_cmap(font.font.serial());
         if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc.warm) {
-            lc.sync_gdef_key(plan.layout.font_serial, gdef.mark_set_count());
-            lc.ensure_gdef_classes(gdef);
+            lc.sync_gdef_for_shape(plan.layout.font_serial, gdef);
         }
         let ascii_cmap = &mut lc.ascii_cmap;
         let class_index = lc
@@ -1222,8 +1228,7 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
         .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
     lc.sync_cmap(font.font.serial());
     if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc.warm) {
-        lc.sync_gdef_key(plan.layout.font_serial, gdef.mark_set_count());
-        lc.ensure_gdef_classes(gdef);
+        lc.sync_gdef_for_shape(plan.layout.font_serial, gdef);
     }
     let class_index = lc
         .gdef_glyph_classes
@@ -1620,12 +1625,9 @@ fn substitute_post(
 fn zero_mark_widths_by_gdef(buffer: &mut Buffer, adjust: bool) {
     let len = buffer.len;
     let props = buffer.soa.glyph_props.get(..len).unwrap_or_default();
-    if props.iter().fold(0, |a, p| a | p) & gprops::MARK == 0 {
-        return;
-    }
-    for i in 0..len {
-        if buffer.soa.is_mark_at(i) {
-            let p = &mut buffer.pos[i];
+    let pos = buffer.pos.range_mut(0, len);
+    for (&gp, p) in props.iter().zip(pos.iter_mut()) {
+        if gp & gprops::MARK != 0 {
             if adjust {
                 p.x_offset = p.x_offset.saturating_sub(p.x_advance);
                 p.y_offset = p.y_offset.saturating_sub(p.y_advance);
@@ -1708,12 +1710,29 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     let len = buffer.len;
     font.ensure_advance_cache(len, buffer.shape_count, horizontal);
     let has_h_origin = HAS_SUBFONT && font.has_h_origin();
+    let adjust = plan.adjust_mark_positioning_when_zeroing && buffer.direction.is_forward();
+    let zwm = plan.funcs().zero_width_marks;
+    let skip_mark_advances = horizontal
+        && !has_h_origin
+        && plan.zero_marks
+        && zwm == ZeroWidthMarks::ByGdefEarly
+        && !adjust
+        && (buffer.scratch_flags & scratch::HAS_MARKS != 0)
+        && (buffer.scratch_flags & scratch::HAS_SPACE_FALLBACK == 0);
     if horizontal && !has_h_origin {
         buffer.prepare_positions();
-        font.h_advances_zeroed(
-            buffer.soa.codepoints.get(..len).unwrap_or_default(),
-            buffer.pos.range_mut(0, len),
-        );
+        if skip_mark_advances {
+            font.h_advances_zeroed_skip_marks(
+                buffer.soa.codepoints.get(..len).unwrap_or_default(),
+                buffer.soa.glyph_props.get(..len).unwrap_or_default(),
+                buffer.pos.range_mut(0, len),
+            );
+        } else {
+            font.h_advances_zeroed(
+                buffer.soa.codepoints.get(..len).unwrap_or_default(),
+                buffer.pos.range_mut(0, len),
+            );
+        }
     } else {
         buffer.clear_positions();
         if horizontal {
@@ -1748,12 +1767,11 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         fallback::fallback_spaces(font, buffer);
     }
     // hb_ot_position_plan
-    let adjust = plan.adjust_mark_positioning_when_zeroing && buffer.direction.is_forward();
     if has_h_origin {
         adjust_origins(font, buffer, true, i32::wrapping_add);
     }
-    let zwm = plan.funcs().zero_width_marks;
-    if plan.zero_marks
+    if !skip_mark_advances
+        && plan.zero_marks
         && zwm == ZeroWidthMarks::ByGdefEarly
         && buffer.scratch_flags & scratch::HAS_MARKS != 0
     {

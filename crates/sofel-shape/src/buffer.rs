@@ -1274,6 +1274,8 @@ pub(crate) struct LazyLookupEntry {
     pub(crate) reverse: bool,
     pub(crate) use_rules: bool,
     pub(crate) accel_built: bool,
+    /// `0`: mixed/other, `1`: all subtables are `GSUB` Single, `2`: all are `GSUB` Multiple.
+    pub(crate) simple_type: u8,
     pub(crate) digest: Digest,
     pub(crate) digest_second: Digest,
     pub(crate) sub_start: u32,
@@ -1637,18 +1639,24 @@ impl LazyLayoutCache {
         self.layout_serial
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn sync_cmap(&mut self, font_serial: u64) {
         if self.cmap_serial != font_serial {
-            #[cfg(test)]
-            if self.cmap_serial != 0 {
-                cache_discard_counter::record();
-            }
-            self.cmap_serial = font_serial;
-            self.ascii_cmap.fill(u32::MAX);
-            if let Some(c) = &mut self.wide_cmap {
-                c.clear();
-            }
+            self.sync_cmap_slow(font_serial);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sync_cmap_slow(&mut self, font_serial: u64) {
+        #[cfg(test)]
+        if self.cmap_serial != 0 {
+            cache_discard_counter::record();
+        }
+        self.cmap_serial = font_serial;
+        self.ascii_cmap.fill(u32::MAX);
+        if let Some(c) = &mut self.wide_cmap {
+            c.clear();
         }
     }
 
@@ -1685,16 +1693,32 @@ impl LazyLayoutCache {
         glyph
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn sync_gdef_key(&mut self, layout_serial: u64, mark_set_count: usize) {
         if self.tables_synced && self.layout_serial == layout_serial {
             return;
         }
+        self.sync_gdef_key_slow(layout_serial, mark_set_count);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sync_gdef_key_slow(&mut self, layout_serial: u64, mark_set_count: usize) {
         if self.layout_serial != layout_serial {
             self.reset_layout(layout_serial);
         }
         if self.mark_pages.set_count() != mark_set_count {
             self.mark_pages.reset(mark_set_count);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn sync_gdef_for_shape(&mut self, layout_serial: u64, gdef: &Gdef<'_>) {
+        if !self.tables_synced || self.layout_serial != layout_serial {
+            self.sync_gdef_key_slow(layout_serial, gdef.mark_set_count());
+        }
+        if self.gdef_glyph_classes.is_none() || self.gdef_mark_attach.is_none() {
+            self.build_gdef_classes(gdef);
         }
     }
 
@@ -1707,6 +1731,7 @@ impl LazyLayoutCache {
     }
 
     #[cold]
+    #[inline(never)]
     fn build_gdef_classes(&mut self, gdef: &Gdef<'_>) {
         if self.gdef_glyph_classes.is_none() {
             let built = gdef.glyph_classes.and_then(|classes| {
@@ -3840,9 +3865,21 @@ impl Buffer {
     }
 
     /// `enter`: sets the limits for a shaping call.
+    #[inline(always)]
     pub(crate) fn enter(&mut self) {
         self.serial = 0;
         self.scratch_flags = 0;
+        if self.len <= 16 && self.max_len >= MAX_LEN_MIN && self.max_ops >= 65536 {
+            self.max_len = MAX_LEN_MIN;
+            self.max_ops = 65536;
+            return;
+        }
+        self.enter_slow();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn enter_slow(&mut self) {
         let len = u32::try_from(self.len).ok();
         if let Some(mul) = len.and_then(|l| l.checked_mul(256)) {
             let limit = usize::try_from(mul).unwrap_or(usize::MAX).max(MAX_LEN_MIN);
@@ -3864,6 +3901,7 @@ impl Buffer {
     }
 
     /// `leave`.
+    #[inline(always)]
     pub(crate) fn leave(&mut self) {
         if self.shaper_dirty {
             self.shaper_dirty_len = self.shaper_dirty_len.max(self.soa.len());

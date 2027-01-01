@@ -605,6 +605,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         self.subfont.filter(|s| s.has_h_kerning())
     }
 
+    #[inline(always)]
     pub(crate) fn new(
         instance: Instance<'f, 'a, 'l, 's>,
         scale: Scale,
@@ -628,6 +629,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn take_advance_cache(&mut self) -> Option<Box<RecycledAdvanceCache>> {
         self.advance_cache.take()
     }
@@ -734,6 +736,56 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 p.x_advance = scale.em_scale_x(advance.cast_signed());
             }
         });
+    }
+
+    /// Zeroes `pos` while setting horizontal advances for `glyphs`, skipping `hmtx`
+    /// lookups for `GDEF` mark glyphs whose advances will be zeroed without adjustment.
+    pub(crate) fn h_advances_zeroed_skip_marks(
+        &mut self,
+        glyphs: &[u32],
+        glyph_props: &[u16],
+        pos: &mut [Pos],
+    ) {
+        if glyphs.len() != pos.len() || glyph_props.len() < pos.len() {
+            pos.fill(Pos::default());
+        }
+        if self.subfont.is_some() || self.varied {
+            for ((&glyph, &gp), p) in glyphs.iter().zip(glyph_props).zip(pos) {
+                *p = if gp & crate::buffer::gprops::MARK != 0 {
+                    Pos::default()
+                } else {
+                    Pos {
+                        x_advance: self.h_advance(glyph),
+                        ..Pos::default()
+                    }
+                };
+            }
+            return;
+        }
+        let scale = self.scale.scale;
+        let mut pos_iter = pos.iter_mut().zip(glyph_props.iter());
+        self.instance.advances(
+            glyphs
+                .iter()
+                .zip(glyph_props.iter())
+                .filter_map(|(&g, &gp)| (gp & crate::buffer::gprops::MARK == 0).then_some(g)),
+            |advance| {
+                for (p, &gp) in &mut pos_iter {
+                    if gp & crate::buffer::gprops::MARK != 0 {
+                        *p = Pos::default();
+                    } else {
+                        *p = Pos {
+                            x_advance: scale.em_scale_x(advance.cast_signed()),
+                            ..Pos::default()
+                        };
+                        break;
+                    }
+                }
+            },
+        );
+        for (p, _) in pos_iter {
+            *p = Pos::default();
+        }
     }
 
     /// Zeroes `pos` while setting horizontal advances for `glyphs`.
