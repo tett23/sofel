@@ -1,6 +1,6 @@
 # ADR 0472: 温状態短文字列、`GPOS` 長さ 1 判定、および文脈隣接走査の高速化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
