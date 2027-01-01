@@ -1,6 +1,6 @@
 # ADR 0473: 冷多サブテーブル適用維持、検証内側ループと `Budget` 集約、および `MapBuilder` 二方向走査合流
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
