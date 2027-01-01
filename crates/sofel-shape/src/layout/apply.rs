@@ -10146,6 +10146,209 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
     }
 }
 
+const SHORT_WARM_LIMIT: usize = 12;
+
+#[inline(always)]
+fn buffer_mask_union(buffer: &Buffer) -> u32 {
+    buffer
+        .soa
+        .masks
+        .get(..buffer.len)
+        .unwrap_or_default()
+        .iter()
+        .fold(0u32, |acc, &m| acc | m)
+}
+
+struct ShortWarmHit {
+    pos: usize,
+    index: usize,
+    props: u32,
+    reverse: bool,
+    digest: Digest,
+    sub_start: usize,
+    sub_len: usize,
+    use_rules: bool,
+}
+
+#[inline(never)]
+fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    stages: &[super::map::StageMap],
+    lookups: &[super::map::LookupMap],
+) {
+    if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+        lc.present.clear();
+        lc.column_word = usize::MAX;
+    }
+    if lookups.is_empty() && stages.iter().all(|s| s.pause.is_none()) {
+        return;
+    }
+    if stages.iter().all(|s| s.pause.is_none()) {
+        let buf_masks = buffer_mask_union(buffer);
+        let buf_digest = buffer.digest;
+        let has_default_ig = (buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
+        let mut first_hit: Option<ShortWarmHit> = None;
+        for (pos, lookup) in lookups.iter().enumerate() {
+            if (buf_masks & lookup.mask) == 0 {
+                continue;
+            }
+            let index = usize::from(lookup.index);
+            let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
+                return;
+            };
+            let Some(mut entry) = ensure_lazy_gsub_entry(plan, Some(lc), index) else {
+                continue;
+            };
+            if !entry.digest.may_intersect(&buf_digest) {
+                continue;
+            }
+            if !entry.accel_built {
+                let Some(built) = ensure_lazy_lookup_accel(plan, lc, GSUB, index) else {
+                    continue;
+                };
+                entry = built;
+            }
+            if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&buf_digest) && !has_default_ig {
+                continue;
+            }
+            first_hit = Some(ShortWarmHit {
+                pos,
+                index,
+                props: entry.props,
+                reverse: entry.reverse,
+                digest: entry.digest,
+                sub_start: entry.sub_start as usize,
+                sub_len: entry.sub_len as usize,
+                use_rules: entry.use_rules,
+            });
+            break;
+        }
+        let Some(hit) = first_hit else {
+            return;
+        };
+        let Some(first_lookup) = lookups.get(hit.pos) else {
+            return;
+        };
+        let mut c = ApplyContext::new(GSUB, plan, font, buffer);
+        c.lookup_index = hit.index;
+        c.set_lookup_mask(first_lookup.mask);
+        c.auto_zwj = first_lookup.auto_zwj;
+        c.auto_zwnj = first_lookup.auto_zwnj;
+        c.random = first_lookup.random;
+        c.per_syllable = first_lookup.per_syllable;
+        c.buffer.clean_tail = c.buffer.len;
+        let _ = apply_string::<TRACK_UNSAFE>(
+            &mut c,
+            hit.index,
+            hit.props,
+            hit.reverse,
+            hit.digest,
+            Some((hit.sub_start, hit.sub_len, hit.use_rules)),
+        );
+        for lookup in lookups.get(hit.pos.wrapping_add(1)..).unwrap_or_default() {
+            if (buf_masks & lookup.mask) == 0 {
+                continue;
+            }
+            let index = usize::from(lookup.index);
+            let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+                return;
+            };
+            let Some(mut entry) = ensure_lazy_gsub_entry(plan, Some(lc), index) else {
+                continue;
+            };
+            if !entry.digest.may_intersect(&c.buffer.digest) {
+                continue;
+            }
+            if !entry.accel_built {
+                let Some(built) = ensure_lazy_lookup_accel(plan, lc, GSUB, index) else {
+                    continue;
+                };
+                entry = built;
+            }
+            if !TRACK_UNSAFE
+                && !entry.digest_second.may_intersect(&c.buffer.digest)
+                && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
+            {
+                continue;
+            }
+            let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
+            let subs = (
+                entry.sub_start as usize,
+                entry.sub_len as usize,
+                entry.use_rules,
+            );
+            c.lookup_index = index;
+            c.set_lookup_mask(lookup.mask);
+            c.auto_zwj = lookup.auto_zwj;
+            c.auto_zwnj = lookup.auto_zwnj;
+            c.random = lookup.random;
+            c.per_syllable = lookup.per_syllable;
+            c.buffer.clean_tail = c.buffer.len;
+            let _ = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, Some(subs));
+        }
+        return;
+    }
+    let mut start = 0usize;
+    let mut c = ApplyContext::new(GSUB, plan, font, buffer);
+    let mut buf_masks = buffer_mask_union(c.buffer);
+    for stage in stages {
+        let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
+        start = stage.last_lookup;
+        for lookup in list {
+            if (buf_masks & lookup.mask) == 0 {
+                continue;
+            }
+            let index = usize::from(lookup.index);
+            let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+                return;
+            };
+            let Some(mut entry) = ensure_lazy_gsub_entry(plan, Some(lc), index) else {
+                continue;
+            };
+            if !entry.digest.may_intersect(&c.buffer.digest) {
+                continue;
+            }
+            if !entry.accel_built {
+                let Some(built) = ensure_lazy_lookup_accel(plan, lc, GSUB, index) else {
+                    continue;
+                };
+                entry = built;
+            }
+            if !TRACK_UNSAFE
+                && !entry.digest_second.may_intersect(&c.buffer.digest)
+                && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
+            {
+                continue;
+            }
+            let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
+            let subs = (
+                entry.sub_start as usize,
+                entry.sub_len as usize,
+                entry.use_rules,
+            );
+            c.lookup_index = index;
+            c.set_lookup_mask(lookup.mask);
+            c.auto_zwj = lookup.auto_zwj;
+            c.auto_zwnj = lookup.auto_zwnj;
+            c.random = lookup.random;
+            c.per_syllable = lookup.per_syllable;
+            c.buffer.clean_tail = c.buffer.len;
+            let _ = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, Some(subs));
+        }
+        if let Some(pause) = stage.pause {
+            c.buffer.soa.reordered = false;
+            let changed = pause(plan, font, c.buffer);
+            c.buffer.soa.reordered = false;
+            if changed {
+                c.buffer.update_digest();
+            }
+            buf_masks = buffer_mask_union(c.buffer);
+        }
+    }
+}
+
 const COLD_SMALL_LIMIT: usize = 32;
 
 trait ColdMask: Copy + Eq {
@@ -11338,14 +11541,18 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                 );
             }
         }
-        if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
-            && collect_present(plan, table, buffer)
-        {
-            apply_present::<TRACK_UNSAFE>(table, plan, font, buffer);
-            if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
-                lc.present.clear();
+        if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm) {
+            if table == GSUB && buffer.len <= SHORT_WARM_LIMIT && plan.fast_caps.short_warm_gsub {
+                apply_short_warm_gsub::<TRACK_UNSAFE>(plan, font, buffer, stages, _lookups);
+                return;
             }
-            return;
+            if collect_present(plan, table, buffer) {
+                apply_present::<TRACK_UNSAFE>(table, plan, font, buffer);
+                if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+                    lc.present.clear();
+                }
+                return;
+            }
         }
     }
     apply_map_fallback::<TRACK_UNSAFE>(table, plan, font, buffer, use_lazy);

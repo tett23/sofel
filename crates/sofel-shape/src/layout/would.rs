@@ -269,56 +269,120 @@ pub(crate) fn lookup_would_substitute(
             .lazy_cache
             .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
         lc.sync_gsub_only(c.layout_serial, gsub.lookup_count());
-        let Some((digest, sub_start, sub_len)) =
+        let glyph_len = c.glyphs.len();
+        let can_cache = glyph_len <= 3 && (lc.warm || buf.shape_count > 0);
+        let (g0, g1, g2, cache_slot) = if can_cache {
+            let g0 = first;
+            let g1 = c.glyphs.get(1).copied().unwrap_or(0);
+            let g2 = c.glyphs.get(2).copied().unwrap_or(0);
+            let h = usize::from(lookup_index).wrapping_mul(0x9E37_79B1)
+                ^ (g0 as usize).wrapping_mul(0x85EB_CA6B)
+                ^ (g1 as usize).wrapping_mul(0xC2B2_AE35)
+                ^ (g2 as usize).wrapping_mul(0x27D4_EB2F)
+                ^ usize::from(c.zero_context);
+            let slot = (h ^ (h >> 7)) & 127;
+            if let Some(hit) = lc.would_subst.as_deref().and_then(|t| t.get(slot)).copied()
+                && usize::from(hit.len) == glyph_len
+                && hit.lookup_index == lookup_index
+                && hit.zero_context == c.zero_context
+                && hit.g0 == g0
+                && hit.g1 == g1
+                && hit.g2 == g2
+            {
+                let cost = usize::try_from(hit.ops_cost).unwrap_or(usize::MAX);
+                if !c.charge_ops(cost) {
+                    return false;
+                }
+                return hit.result;
+            }
+            (g0, g1, g2, slot)
+        } else {
+            (0, 0, 0, 0)
+        };
+        let ops_before = if can_cache {
+            c.buffer.as_deref().map_or(0, |b| b.max_ops)
+        } else {
+            0
+        };
+        let lc = match c
+            .buffer
+            .as_deref_mut()
+            .and_then(|b| b.lazy_cache.as_deref_mut())
+        {
+            Some(lc) => lc,
+            None => return false,
+        };
+        let mut out = false;
+        if let Some((digest, sub_start, sub_len)) =
             super::apply::ensure_lazy_gsub_entry_from_table(gsub, lc, index)
                 .map(|e| (e.digest, e.sub_start as usize, e.sub_len as usize))
-        else {
-            return false;
-        };
-        if !digest.may_have(first) {
-            return false;
-        }
-        if !c.charge_ops(sub_len.wrapping_add(1)) {
-            return false;
-        }
-        let raw_bytes = gsub.raw_bytes;
-        let mut raw_lookup_cache = None;
-        for pos in 0..sub_len {
-            let Some((sc_digest, raw_off, raw_len, effective_type)) = c
-                .buffer
-                .as_deref()
-                .and_then(|b| b.lazy_cache.as_deref())
-                .and_then(|lc| lc.subtables.get(sub_start.wrapping_add(pos)))
-                .map(|sc| (sc.digest, sc.raw_off, sc.raw_len, sc.effective_type))
-            else {
-                break;
-            };
-            if !sc_digest.may_have(first) {
-                continue;
-            }
-            let table = if raw_len != 0
-                && let Some(base) = raw_bytes
-                && let Some(slice) =
-                    base.get((raw_off as usize)..(raw_off as usize).wrapping_add(raw_len as usize))
-            {
-                sofel_font::read::gsub::parse(effective_type, slice).ok()
-            } else {
-                if raw_lookup_cache.is_none() {
-                    raw_lookup_cache = gsub
-                        .raw_lookup(index)
-                        .filter(|l| l.extension_types_agree(sofel_font::read::gsub::EXTENSION));
+            && digest.may_have(first)
+            && c.charge_ops(sub_len.wrapping_add(1))
+        {
+            let raw_bytes = gsub.raw_bytes;
+            let mut raw_lookup_cache = None;
+            for pos in 0..sub_len {
+                let Some((sc_digest, raw_off, raw_len, effective_type)) = c
+                    .buffer
+                    .as_deref()
+                    .and_then(|b| b.lazy_cache.as_deref())
+                    .and_then(|lc| lc.subtables.get(sub_start.wrapping_add(pos)))
+                    .map(|sc| (sc.digest, sc.raw_off, sc.raw_len, sc.effective_type))
+                else {
+                    break;
+                };
+                if !sc_digest.may_have(first) {
+                    continue;
                 }
-                raw_lookup_cache
-                    .as_ref()
-                    .and_then(|l| super::apply::nth_valid_gsub(l, pos))
-            };
-            if let Some(s) = table
-                && subtable_would_apply(c, &s)
-            {
-                return true;
+                let table = if raw_len != 0
+                    && let Some(base) = raw_bytes
+                    && let Some(slice) = base
+                        .get((raw_off as usize)..(raw_off as usize).wrapping_add(raw_len as usize))
+                {
+                    sofel_font::read::gsub::parse(effective_type, slice).ok()
+                } else {
+                    if raw_lookup_cache.is_none() {
+                        raw_lookup_cache = gsub
+                            .raw_lookup(index)
+                            .filter(|l| l.extension_types_agree(sofel_font::read::gsub::EXTENSION));
+                    }
+                    raw_lookup_cache
+                        .as_ref()
+                        .and_then(|l| super::apply::nth_valid_gsub(l, pos))
+                };
+                if let Some(s) = table
+                    && subtable_would_apply(c, &s)
+                {
+                    out = true;
+                    break;
+                }
             }
         }
-        return false;
+        if can_cache
+            && let Some(buf) = c.buffer.as_deref_mut()
+            && buf.successful
+        {
+            let ops_cost = ops_before.saturating_sub(buf.max_ops).max(0);
+            let len_u8 = u8::try_from(glyph_len).unwrap_or(0);
+            if let Some(lc) = buf.lazy_cache.as_deref_mut() {
+                let table = lc.would_subst.get_or_insert_with(|| {
+                    alloc::boxed::Box::new([crate::buffer::WouldSubstEntry::default(); 128])
+                });
+                if let Some(slot) = table.get_mut(cache_slot) {
+                    *slot = crate::buffer::WouldSubstEntry {
+                        lookup_index,
+                        zero_context: c.zero_context,
+                        len: len_u8,
+                        result: out,
+                        ops_cost,
+                        g0,
+                        g1,
+                        g2,
+                    };
+                }
+            }
+        }
+        return out;
     }
     let Some(lookup) = gsub
         .raw_lookup(index)
@@ -470,5 +534,113 @@ mod tests {
         assert!(!lookup_would_substitute(&table, 1, &mut c));
         assert!(!b.successful);
         assert_eq!(b.max_ops, -1);
+    }
+
+    #[test]
+    fn adr0468_i2_would_subst_memo_matches_uncached_and_resets() {
+        let t = gsub();
+        let table = Table::for_planning(Some(t.as_slice())).0;
+        let mut b = Buffer::new();
+        b.shape_count = 1;
+        b.max_ops = 100;
+
+        // First call populates `would_subst`; second call hits cache and charges identical ops.
+        let mut c1 = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(lookup_would_substitute(&table, 1, &mut c1));
+        let cost_first = 100 - b.max_ops;
+        assert!(cost_first > 0);
+        assert!(
+            b.lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.would_subst.as_ref())
+                .is_some()
+        );
+
+        let before_second = b.max_ops;
+        let mut c2 = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(lookup_would_substitute(&table, 1, &mut c2));
+        assert_eq!(before_second - b.max_ops, cost_first);
+
+        // Switching `zero_context` must not alias.
+        let mut c_zc = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: true,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(!lookup_would_substitute(&table, 2, &mut c_zc));
+        let mut c_nzc = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(lookup_would_substitute(&table, 2, &mut c_nzc));
+
+        // Exhausting `max_ops` on a cache hit fails cleanly; a fresh uncached exhaustion does not poison cache.
+        b.max_ops = cost_first - 1;
+        let mut c_exhaust = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 1,
+        };
+        assert!(!lookup_would_substitute(&table, 1, &mut c_exhaust));
+        assert!(!b.successful);
+
+        // Layout serial change resets `would_subst` and observes the new table.
+        b.successful = true;
+        b.max_ops = 100;
+        let t2 = {
+            let sub = [
+                (1u16, single_subtable(&[(5, 11)])),
+                (4, ligature_subtable(&[(5, vec![(vec![7], 12)])])),
+                (6, chain_subtable()),
+            ];
+            let lookups: Vec<Vec<u8>> = sub
+                .iter()
+                .map(|(ty, s)| {
+                    let mut l = be(&[*ty, 0, 1, 8]);
+                    l.extend(s);
+                    l
+                })
+                .collect();
+            let mut list = be(&[3]);
+            let mut at = 2 + 2 * lookups.len();
+            for l in &lookups {
+                list.extend(be(&[at as u16]));
+                at += l.len();
+            }
+            lookups.iter().for_each(|l| list.extend(l));
+            let mut out = vec![0, 1, 0, 0];
+            out.extend(be(&[0, 0, 10]));
+            out.extend(list);
+            out
+        };
+        let table2 = Table::for_planning(Some(t2.as_slice())).0;
+        let mut c_new = WouldApply {
+            glyphs: &[5, 6],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 2,
+        };
+        assert!(!lookup_would_substitute(&table2, 1, &mut c_new));
+        let mut c_new_hit = WouldApply {
+            glyphs: &[5, 7],
+            zero_context: false,
+            buffer: Some(&mut b),
+            layout_serial: 2,
+        };
+        assert!(lookup_would_substitute(&table2, 1, &mut c_new_hit));
     }
 }

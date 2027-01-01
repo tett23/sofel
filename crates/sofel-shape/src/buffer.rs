@@ -1542,6 +1542,19 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) rule_class_metas: Vec<RuleClassMeta>,
     pub(crate) make_room_seq: u32,
     pub(crate) indic_pos: Option<Box<[IndicPosEntry; 64]>>,
+    pub(crate) would_subst: Option<Box<[WouldSubstEntry; 128]>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WouldSubstEntry {
+    pub(crate) lookup_index: u16,
+    pub(crate) zero_context: bool,
+    pub(crate) len: u8,
+    pub(crate) result: bool,
+    pub(crate) ops_cost: i32,
+    pub(crate) g0: u32,
+    pub(crate) g1: u32,
+    pub(crate) g2: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1603,6 +1616,7 @@ impl LazyLayoutCache {
             rule_class_metas: Vec::new(),
             make_room_seq: u32::MAX,
             indic_pos: None,
+            would_subst: None,
         }
     }
 
@@ -1801,6 +1815,9 @@ impl LazyLayoutCache {
         self.rule_class_metas.clear();
         if let Some(ip) = self.indic_pos.as_deref_mut() {
             ip.fill(IndicPosEntry::default());
+        }
+        if let Some(ws) = self.would_subst.as_deref_mut() {
+            ws.fill(WouldSubstEntry::default());
         }
         if let Some(cc) = self.class_cache.as_deref_mut() {
             cc.clear();

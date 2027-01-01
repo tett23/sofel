@@ -314,6 +314,7 @@ pub(crate) struct FastShapeCaps {
     pub(crate) no_gsub_gpos: bool,
     pub(crate) no_aat_or_origin: bool,
     pub(crate) has_range_user_features: bool,
+    pub(crate) short_warm_gsub: bool,
 }
 
 /// Reusable builder sharing `sanitize::assess` and parsed layout headers across
@@ -716,6 +717,12 @@ impl<'a> ShapePlan<'a> {
             no_gsub_gpos,
             no_aat_or_origin,
             has_range_user_features: features.iter().any(|f| !f.is_global()),
+            short_warm_gsub: !props.direction.is_vertical()
+                && map.lookups[GSUB].len() <= 40
+                && !matches!(
+                    shaper,
+                    Shaper::Indic | Shaper::Khmer | Shaper::Use | Shaper::Hebrew
+                ),
         };
         let mut plan = ShapePlan {
             morx,
