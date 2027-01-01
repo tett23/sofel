@@ -379,8 +379,7 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
                 let mut boxes = None;
                 let mut u = UnicodeBuffer::new();
                 u.push_utf8(&text[start..], 0, Some(len));
-                let plan =
-                    ShapePlan::new(instance, properties(&u, p.direction), &[]);
+                let plan = ShapePlan::new(instance, properties(&u, p.direction), &[]);
                 let mut extents = |g: GlyphId| {
                     boxes
                         .get_or_insert_with(|| HbExtents::new(instance))
