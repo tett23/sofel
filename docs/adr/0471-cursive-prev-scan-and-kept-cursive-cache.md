@@ -1,6 +1,6 @@
 # ADR 0471: Cursive 逆方向 `IGNORE_FLAGS` 高速走査と `Kept::Cursive` キャッシュ
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
