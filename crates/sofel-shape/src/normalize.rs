@@ -715,7 +715,7 @@ fn normalize_with_short_done(
     let might_short_circuit = mode != NormalizationMode::Decomposed
         && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit;
     let count = buffer.len;
-    let mut all_simple = true;
+    let all_simple = true;
     if done < count {
         buffer.clear_output();
         buffer.out_len = done;
@@ -724,9 +724,6 @@ fn normalize_with_short_done(
             decompose_current_character(&c, buffer, might_short_circuit, nominal_glyph);
         }
         buffer.sync();
-        if buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
-            all_simple = false;
-        }
     }
     reorder_and_recompose(plan, buffer, font, &c, mode, all_simple, nominal_glyph);
 }
@@ -782,9 +779,6 @@ fn normalize_with(
                 decompose_current_character(&c, buffer, might_short_circuit, &mut nominal_glyph);
             }
             buffer.sync();
-            if buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
-                all_simple = false;
-            }
         }
     } else {
         buffer.prepare_deferred_output();
