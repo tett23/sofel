@@ -1,6 +1,6 @@
 # ADR 0486: ヘブライ語 2 マーク短縮スワップ、サニタイザ検証網羅、および候補選別
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
