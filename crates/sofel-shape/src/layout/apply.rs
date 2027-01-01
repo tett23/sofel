@@ -12302,6 +12302,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
     parsed_cache: Option<&mut LazyParsedCache<'a>>,
 ) {
     let mut start = 0usize;
+    let gpos_no_marks = TABLE == GPOS && (buffer.scratch_flags & scratch::HAS_MARKS == 0);
     let mut c = ApplyContext::new(TABLE, plan, font, buffer);
     c.parsed_cache = parsed_cache;
     c.track_present = true;
@@ -12395,7 +12396,15 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                     {
                         continue;
                     }
-                    let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
+                    let props = if gpos_no_marks {
+                        entry.props
+                            & (u32::from(lookup_flag::IGNORE_BASE_GLYPHS)
+                                | u32::from(lookup_flag::IGNORE_LIGATURES)
+                                | u32::from(lookup_flag::RIGHT_TO_LEFT))
+                    } else {
+                        entry.props
+                    };
+                    let (reverse, digest) = (entry.reverse, entry.digest);
                     let subs = (
                         entry.sub_start as usize,
                         entry.sub_len as usize,
