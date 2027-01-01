@@ -226,7 +226,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
 }
 
 /// `Sequence::apply`.
-fn apply_sequence(
+pub(crate) fn apply_sequence(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     seq: Option<GlyphArray<'_>>,
 ) -> bool {
