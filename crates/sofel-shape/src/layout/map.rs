@@ -449,6 +449,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
 
         // Allocate bits now; the low bits hold the glyph flags.
         let mut next_bit: u32 = 3 + 1;
+        let mut cursors = [0usize; 2];
         m.features.reserve(merged.len());
         for info in &merged {
             let global_one = info.flags & flags::GLOBAL != 0 && info.max_value == 1;
@@ -462,20 +463,42 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
             }
             let mut found = false;
             let mut feature_index = [None, None];
-            for (((req, stage), (index, map)), info_stage) in required
+            for (((req, stage), ((index, map), cursor)), info_stage) in required
                 .iter()
                 .zip(required_stage.iter_mut())
-                .zip(feature_index.iter_mut().zip(feature_indices.iter()))
+                .zip(
+                    feature_index
+                        .iter_mut()
+                        .zip(feature_indices.iter())
+                        .zip(cursors.iter_mut()),
+                )
                 .zip(info.stage)
             {
                 if req.1 == Some(info.tag) {
                     *stage = info_stage;
                 }
-                *index = map
-                    .binary_search_by_key(&info.tag, |f| f.0)
-                    .ok()
-                    .and_then(|i| map.get(i))
-                    .map(|f| f.1);
+                *index = if !self.is_simple {
+                    let mut i = *cursor;
+                    let mut found_idx = None;
+                    while let Some(&(tag, idx)) = map.get(i) {
+                        if tag < info.tag {
+                            i = i.saturating_add(1);
+                            continue;
+                        }
+                        if tag == info.tag {
+                            found_idx = Some(idx);
+                            i = i.saturating_add(1);
+                        }
+                        break;
+                    }
+                    *cursor = i;
+                    found_idx
+                } else {
+                    map.binary_search_by_key(&info.tag, |f| f.0)
+                        .ok()
+                        .and_then(|i| map.get(i))
+                        .map(|f| f.1)
+                };
                 found |= index.is_some();
             }
             if !found && info.flags & flags::GLOBAL_SEARCH != 0 {
@@ -650,4 +673,211 @@ fn lookup_bits(lookups: &[LookupMap], stages: &[StageMap], count: usize) -> Vec<
         start = stage.last_lookup;
     }
     bits
+}
+
+#[cfg(test)]
+mod adr0473_tests {
+    use super::*;
+    use crate::layout::Layout;
+    use alloc::vec;
+    use sofel_font::Font;
+
+    fn tag_bytes(t: &[u8; 4]) -> [u8; 4] {
+        *t
+    }
+
+    fn build_layout_bytes(features: &[(&[u8; 4], &[u16])], lang_features: &[u16]) -> Vec<u8> {
+        // Minimal GSUB v1.0 header(10) + ScriptList + FeatureList + LookupList
+        let mut lang = Vec::new();
+        lang.extend_from_slice(&0u16.to_be_bytes()); // lookupOrder
+        lang.extend_from_slice(&0xFFFFu16.to_be_bytes()); // reqFeatureIndex
+        let lang_count = u16::try_from(lang_features.len()).unwrap_or(0);
+        lang.extend_from_slice(&lang_count.to_be_bytes());
+        for &idx in lang_features {
+            lang.extend_from_slice(&idx.to_be_bytes());
+        }
+
+        // Script: defaultLangSysOffset = 4, langSysCount = 0
+        let mut script = Vec::new();
+        script.extend_from_slice(&4u16.to_be_bytes());
+        script.extend_from_slice(&0u16.to_be_bytes());
+        script.extend_from_slice(&lang);
+
+        // ScriptList: 1 script ("DFLT") at offset 8
+        let mut script_list = Vec::new();
+        script_list.extend_from_slice(&1u16.to_be_bytes());
+        script_list.extend_from_slice(&tag_bytes(b"DFLT"));
+        script_list.extend_from_slice(&8u16.to_be_bytes());
+        script_list.extend_from_slice(&script);
+
+        // FeatureList: header + records + feature bodies
+        let mut feat_records = Vec::new();
+        let mut feat_bodies = Vec::new();
+        let feat_base = 2usize.saturating_add(features.len().saturating_mul(6));
+        let fcount = u16::try_from(features.len()).unwrap_or(0);
+        feat_records.extend_from_slice(&fcount.to_be_bytes());
+        for &(tag, lookups) in features {
+            let off = u16::try_from(feat_base.saturating_add(feat_bodies.len())).unwrap_or(0);
+            feat_records.extend_from_slice(tag);
+            feat_records.extend_from_slice(&off.to_be_bytes());
+            feat_bodies.extend_from_slice(&0u16.to_be_bytes()); // featureParams
+            let lcount = u16::try_from(lookups.len()).unwrap_or(0);
+            feat_bodies.extend_from_slice(&lcount.to_be_bytes());
+            for &l in lookups {
+                feat_bodies.extend_from_slice(&l.to_be_bytes());
+            }
+        }
+        feat_records.extend_from_slice(&feat_bodies);
+
+        // Empty LookupList: 2 bytes
+        let lookup_list = [0u8, 0u8];
+
+        let scripts_off = 10u16;
+        let features_off =
+            scripts_off.saturating_add(u16::try_from(script_list.len()).unwrap_or(0));
+        let lookups_off =
+            features_off.saturating_add(u16::try_from(feat_records.len()).unwrap_or(0));
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&scripts_off.to_be_bytes());
+        out.extend_from_slice(&features_off.to_be_bytes());
+        out.extend_from_slice(&lookups_off.to_be_bytes());
+        out.extend_from_slice(&script_list);
+        out.extend_from_slice(&feat_records);
+        out.extend_from_slice(&lookup_list);
+        out
+    }
+
+    fn build_sfnt_with_gsub(gsub: Vec<u8>) -> Vec<u8> {
+        let head = vec![0u8; 54];
+        let mut hhea = vec![0u8; 36];
+        if let Some(s) = hhea.get_mut(34..36) {
+            s.copy_from_slice(&1u16.to_be_bytes());
+        }
+        let hmtx = vec![0u8; 64];
+        let mut maxp = vec![0u8; 6];
+        if let Some(s) = maxp.get_mut(..6) {
+            s.copy_from_slice(&[0x00, 0x00, 0x50, 0x00, 0x00, 0x10]);
+        }
+        let tables: &[(&[u8; 4], &[u8])] = &[
+            (b"GSUB", &gsub),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let num = u16::try_from(tables.len()).unwrap_or(0);
+        let dir_end = 12usize.saturating_add(tables.len().saturating_mul(16));
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&num.to_be_bytes());
+        out.extend_from_slice(&[0u8; 6]);
+        let mut offset = dir_end;
+        for &(tag, data) in tables {
+            out.extend_from_slice(tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&u32::try_from(offset).unwrap_or(0).to_be_bytes());
+            out.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+            let padded = (data.len().saturating_add(3)) & !3;
+            offset = offset.saturating_add(padded);
+        }
+        for &(_, data) in tables {
+            out.extend_from_slice(data);
+            while out.len() & 3 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn adr0473_i3_features_map_single_pass_sort_dedup_and_oob() {
+        // Strictly sorted
+        let gsub_strict = build_layout_bytes(
+            &[(b"calt", &[]), (b"dlig", &[]), (b"liga", &[])],
+            &[0, 1, 2],
+        );
+        let sfnt_strict = build_sfnt_with_gsub(gsub_strict);
+        let font = Font::for_shaping(&sfnt_strict, 0);
+        assert!(font.is_ok());
+        if let Ok(fr) = font {
+            let layout = Layout::new(&fr);
+            assert_eq!(
+                layout.gsub.features_map(Some(0), None),
+                alloc::vec![
+                    (Tag::new(b"calt"), 0),
+                    (Tag::new(b"dlig"), 1),
+                    (Tag::new(b"liga"), 2),
+                ]
+            );
+        }
+
+        // Duplicate tag (weakly sorted, first index 0 must win over 1), plus OOB index 99 -> Tag([0;4])
+        let gsub_dup_oob = build_layout_bytes(
+            &[(b"calt", &[]), (b"calt", &[]), (b"liga", &[])],
+            &[99, 0, 1, 2],
+        );
+        let sfnt_dup_oob = build_sfnt_with_gsub(gsub_dup_oob);
+        if let Ok(fr) = Font::for_shaping(&sfnt_dup_oob, 0) {
+            let layout = Layout::new(&fr);
+            assert_eq!(
+                layout.gsub.features_map(Some(0), None),
+                alloc::vec![
+                    (Tag::new(&[0; 4]), 99),
+                    (Tag::new(b"calt"), 0),
+                    (Tag::new(b"liga"), 2),
+                ]
+            );
+        }
+
+        // Unsorted (p > tag)
+        let gsub_unsorted = build_layout_bytes(&[(b"calt", &[]), (b"liga", &[])], &[1, 0]);
+        let sfnt_unsorted = build_sfnt_with_gsub(gsub_unsorted);
+        if let Ok(fr) = Font::for_shaping(&sfnt_unsorted, 0) {
+            let layout = Layout::new(&fr);
+            assert_eq!(
+                layout.gsub.features_map(Some(0), None),
+                alloc::vec![(Tag::new(b"calt"), 0), (Tag::new(b"liga"), 1)]
+            );
+        }
+
+        // Empty LangSys
+        let gsub_empty = build_layout_bytes(&[(b"calt", &[])], &[]);
+        let sfnt_empty = build_sfnt_with_gsub(gsub_empty);
+        if let Ok(fr) = Font::for_shaping(&sfnt_empty, 0) {
+            let layout = Layout::new(&fr);
+            assert!(layout.gsub.features_map(Some(0), None).is_empty());
+        }
+    }
+
+    #[test]
+    fn adr0473_i3_compile_two_pointer_merge_matches_binary_search() {
+        let tags: &[&[u8; 4]] = &[
+            b"abvm", b"blwm", b"ccmp", b"dlig", b"fina", b"init", b"liga", b"rlig",
+        ];
+        let features: Vec<(&[u8; 4], &[u16])> = tags.iter().map(|&t| (t, &[][..])).collect();
+        let indices: Vec<u16> = (0..u16::try_from(tags.len()).unwrap_or(0)).collect();
+        let gsub = build_layout_bytes(&features, &indices);
+        let sfnt = build_sfnt_with_gsub(gsub);
+        if let Ok(fr) = Font::for_shaping(&sfnt, 0) {
+            let layout = Layout::new(&fr);
+            let mut b = MapBuilder::new(&layout, &[Tag::new(b"arab")], &[]);
+            b.enable_feature(Tag::new(b"aaaa"), flags::NONE, 1);
+            b.enable_feature(Tag::new(b"init"), flags::NONE, 1);
+            b.enable_feature(Tag::new(b"ccmp"), flags::NONE, 1);
+            b.enable_feature(Tag::new(b"zzzz"), flags::NONE, 1);
+            b.enable_feature(Tag::new(b"blwm"), flags::NONE, 1);
+            let (map, _) = b.compile();
+            let got: Vec<(Tag, Option<u16>)> =
+                map.features.iter().map(|f| (f.tag, f.index[0])).collect();
+            assert_eq!(
+                got,
+                alloc::vec![
+                    (Tag::new(b"blwm"), Some(1)),
+                    (Tag::new(b"ccmp"), Some(2)),
+                    (Tag::new(b"init"), Some(5)),
+                ]
+            );
+        }
+    }
 }

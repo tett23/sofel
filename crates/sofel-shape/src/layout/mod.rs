@@ -1267,16 +1267,41 @@ impl<'a, S, I> Table<'a, S, I> {
         if count == 0 {
             return Vec::new();
         }
+        let Some(raw_indices) = l
+            .data()
+            .get(6..6usize.saturating_add(count.saturating_mul(2)))
+        else {
+            return Vec::new();
+        };
+        let feat_records: &[[u8; 6]] = self
+            .features
+            .and_then(|f| {
+                f.data()
+                    .get(2..2usize.saturating_add(f.len().saturating_mul(6)))
+            })
+            .map_or(&[], |bytes| bytes.as_chunks::<6>().0);
         let mut map = Vec::with_capacity(count);
-        for i in 0..count {
-            let Some(index) = l.feature_index(i) else {
-                continue;
-            };
-            let tag = self.feature_tag(index).unwrap_or(Tag([0; 4]));
+        let mut prev: Option<Tag> = None;
+        let mut strictly_sorted = true;
+        let mut weakly_sorted = true;
+        for &[a, b] in raw_indices.as_chunks::<2>().0 {
+            let index = u16::from_be_bytes([a, b]);
+            let tag = feat_records
+                .get(usize::from(index))
+                .map_or(Tag([0; 4]), |&[t0, t1, t2, t3, _, _]| Tag([t0, t1, t2, t3]));
+            if let Some(p) = prev
+                && p >= tag
+            {
+                strictly_sorted = false;
+                if p > tag {
+                    weakly_sorted = false;
+                }
+            }
+            prev = Some(tag);
             map.push((tag, index));
         }
-        if !map.is_sorted_by(|a, b| a.0 < b.0) {
-            if !map.is_sorted_by_key(|f| f.0) {
+        if !strictly_sorted {
+            if !weakly_sorted {
                 map.sort_by_key(|f| f.0);
             }
             map.dedup_by_key(|f| f.0);

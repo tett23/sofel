@@ -115,9 +115,10 @@ fn known(ty: u16, positioning: bool) -> bool {
 }
 
 fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -> bool {
-    let Some(fmt) = be::u16_at(data, 0) else {
+    let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return false;
     };
+    let fmt = u16::from_be_bytes([f0, f1]);
     let context = if positioning { (7, 8) } else { (5, 6) };
     let mut mark_lig_ok = false;
 
@@ -699,16 +700,19 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
                 return Some((0, None));
             }
             let d = data.get(usize::from(off)..)?;
+            if let Some(&[f0, f1, t0, t1, o0, o1, o2, o3]) = d.first_chunk::<8>() {
+                if [f0, f1] != [0, 1] {
+                    return Some((0, None));
+                }
+                let inner = u16::from_be_bytes([t0, t1]);
+                if inner == 0 || inner == extension {
+                    return None;
+                }
+                let inner_off = u32::from_be_bytes([o0, o1, o2, o3]);
+                return Some((inner, Some((d, inner_off))));
+            }
             let fmt = be::u16_at(d, 0)?;
-            if fmt != 1 {
-                return Some((0, None));
-            }
-            let inner = be::u16_at(d, 2)?;
-            let inner_off = be::u32_at(d, 4)?;
-            if inner == 0 || inner == extension {
-                return None;
-            }
-            Some((inner, Some((d, inner_off))))
+            if fmt != 1 { Some((0, None)) } else { None }
         };
         for (i, &b) in chunks.iter().enumerate() {
             let Some((cur, body)) = header_type(b) else {
@@ -782,58 +786,74 @@ pub(super) fn inspect(
     })
 }
 
+fn marks_fmt1(
+    data: &[u8],
+    ty: u16,
+    hdr: &[u8; 12],
+    mark_lig_ok: bool,
+    budget: &mut Budget,
+) -> bool {
+    let count = u16::from_be_bytes([hdr[6], hdr[7]]);
+    let marks_off = u16::from_be_bytes([hdr[8], hdr[9]]);
+    let second_off = u16::from_be_bytes([hdr[10], hdr[11]]);
+    if marks_off != 0 {
+        let Some(m) = data.get(usize::from(marks_off)..) else {
+            return false;
+        };
+        let Some(&[mc0, mc1]) = m.first_chunk::<2>() else {
+            return false;
+        };
+        let rows_len = usize::from(u16::from_be_bytes([mc0, mc1])).saturating_mul(4);
+        let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
+            return false;
+        };
+        if !budget.take(rows.len()) {
+            return false;
+        }
+        for &[_, _, a0, a1] in rows.as_chunks::<4>().0 {
+            let off = u16::from_be_bytes([a0, a1]);
+            if off != 0 {
+                let Some(d) = m.get(usize::from(off)..) else {
+                    return false;
+                };
+                let Some(&[f0, f1]) = d.first_chunk::<2>() else {
+                    return false;
+                };
+                match u16::from_be_bytes([f0, f1]) {
+                    1 if d.len() < 6 => return false,
+                    2 if d.len() < 8 => return false,
+                    3 if !anchor_fmt3(d, budget) => return false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if ty == gpos::MARK_LIG {
+        return second_off == 0 || mark_lig_ok;
+    }
+    if second_off != 0 {
+        let Some(t) = data.get(usize::from(second_off)..) else {
+            return false;
+        };
+        let Some(&[rc0, rc1]) = t.first_chunk::<2>() else {
+            return false;
+        };
+        let len = usize::from(u16::from_be_bytes([rc0, rc1]))
+            .saturating_mul(usize::from(count))
+            .saturating_mul(2);
+        if t.len().saturating_sub(2) < len || !budget.take(len) {
+            return false;
+        }
+    }
+    true
+}
+
 fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budget) -> bool {
     if !wide {
         let Some(hdr) = data.first_chunk::<12>() else {
             return false;
         };
-        let count = u16::from_be_bytes([hdr[6], hdr[7]]);
-        let marks_off = u16::from_be_bytes([hdr[8], hdr[9]]);
-        let second_off = u16::from_be_bytes([hdr[10], hdr[11]]);
-        if marks_off != 0 {
-            let Some(m) = data.get(usize::from(marks_off)..) else {
-                return false;
-            };
-            let Some(&[mc0, mc1]) = m.first_chunk::<2>() else {
-                return false;
-            };
-            let rows_len = usize::from(u16::from_be_bytes([mc0, mc1])).saturating_mul(4);
-            let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
-                return false;
-            };
-            if !budget.take(rows.len()) {
-                return false;
-            }
-            for &[_, _, a0, a1] in rows.as_chunks::<4>().0 {
-                let off = u16::from_be_bytes([a0, a1]);
-                if off != 0 {
-                    let Some(d) = m.get(usize::from(off)..) else {
-                        return false;
-                    };
-                    if !anchor(d, budget) {
-                        return false;
-                    }
-                }
-            }
-        }
-        if ty == gpos::MARK_LIG {
-            return second_off == 0 || mark_lig_ok;
-        }
-        if second_off != 0 {
-            let Some(t) = data.get(usize::from(second_off)..) else {
-                return false;
-            };
-            let Some(&[rc0, rc1]) = t.first_chunk::<2>() else {
-                return false;
-            };
-            let len = usize::from(u16::from_be_bytes([rc0, rc1]))
-                .saturating_mul(usize::from(count))
-                .saturating_mul(2);
-            if t.len().saturating_sub(2) < len || !budget.take(len) {
-                return false;
-            }
-        }
-        return true;
+        return marks_fmt1(data, ty, hdr, mark_lig_ok, budget);
     }
     let (cw, w, count_at, marks_at, second_at) = (4, 3, 10, 12, 16);
     let Some(count) = be::u16_at(data, count_at) else {
@@ -871,6 +891,24 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budge
     })
 }
 
+#[cold]
+#[inline(never)]
+fn anchor_fmt3(data: &[u8], budget: &mut Budget) -> bool {
+    let Some(hdr) = data.first_chunk::<10>() else {
+        return false;
+    };
+    let check_dev = |off: u16, budget: &mut Budget| {
+        off == 0
+            || data.get(usize::from(off)..).is_some_and(|d| {
+                crate::device::Device::new(d).is_ok_and(|v| {
+                    !matches!(v.delta_format(), 1..=3) || budget.take(v.data().len())
+                })
+            })
+    };
+    check_dev(u16::from_be_bytes([hdr[6], hdr[7]]), budget)
+        && check_dev(u16::from_be_bytes([hdr[8], hdr[9]]), budget)
+}
+
 #[inline(always)]
 fn anchor(data: &[u8], budget: &mut Budget) -> bool {
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
@@ -879,21 +917,7 @@ fn anchor(data: &[u8], budget: &mut Budget) -> bool {
     match u16::from_be_bytes([f0, f1]) {
         1 => data.len() >= 6,
         2 => data.len() >= 8,
-        3 => {
-            let Some(hdr) = data.first_chunk::<10>() else {
-                return false;
-            };
-            let check_dev = |off: u16, budget: &mut Budget| {
-                off == 0
-                    || data.get(usize::from(off)..).is_some_and(|d| {
-                        crate::device::Device::new(d).is_ok_and(|v| {
-                            !matches!(v.delta_format(), 1..=3) || budget.take(v.data().len())
-                        })
-                    })
-            };
-            check_dev(u16::from_be_bytes([hdr[6], hdr[7]]), budget)
-                && check_dev(u16::from_be_bytes([hdr[8], hdr[9]]), budget)
-        }
+        3 => anchor_fmt3(data, budget),
         _ => true,
     }
 }

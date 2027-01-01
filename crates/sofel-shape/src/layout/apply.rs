@@ -11256,13 +11256,52 @@ fn filter_props_mask<M: ColdMask>(
     filtered
 }
 
+#[cold]
+#[inline(never)]
+fn refresh_cold_gsub_scratch<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    raw: Lookup<'a>,
+    props: u32,
+    scratch: &mut ColdScratch<SubstSubtable<'a>, M>,
+    unique_opt: &mut Option<ColdBufferUnique<M, N>>,
+) -> (M, bool, bool) {
+    let len = c.buffer.len;
+    let mut rem_active = M::ZERO;
+    for j in c.buffer.idx..len {
+        let m = c.buffer.soa.masks.get(j).copied().unwrap_or(0);
+        if m & c.lookup_mask != 0 && c.check_glyph_property(j, props) {
+            rem_active.or_assign(M::bit(j));
+        }
+    }
+    if rem_active.is_zero() {
+        return (M::ZERO, false, false);
+    }
+    if let Some(u) = unique_opt.as_mut() {
+        u.invalidate();
+    }
+    let can_prefilter = !c.buffer.have_separate_output && c.buffer.out_len == c.buffer.idx;
+    let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    collect_cold_gsub_subtables::<TRACK_UNSAFE, M, N>(
+        raw,
+        cps,
+        rem_active,
+        can_prefilter,
+        scratch,
+        unique_opt,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    raw: Lookup<'a>,
     index: usize,
-    scratch: &ColdScratch<SubstSubtable<'a>, M>,
-    union_hit_mask: M,
-    skipped_any: bool,
-    has_context: bool,
+    props: u32,
+    scratch: &mut ColdScratch<SubstSubtable<'a>, M>,
+    unique_opt: &mut Option<ColdBufferUnique<M, N>>,
+    mut union_hit_mask: M,
+    mut skipped_any: bool,
+    mut has_context: bool,
 ) -> bool {
     c.buffer.prepare_deferred_output();
     let mut ret = false;
@@ -11295,6 +11334,7 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
         } else {
             let at = c.buffer.idx;
             let mut ok = false;
+            let mut matched_kind = 0u8;
             let mut local_win: Option<NeighborWindow> = None;
             let may_share = has_context && scratch.inline_len > 1;
             for entry in scratch.iter() {
@@ -11327,24 +11367,34 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
                 };
                 if matched {
                     ok = true;
-                    if matches!(
-                        entry.table,
-                        SubstSubtable::Context(_)
-                            | SubstSubtable::ChainContext(_)
-                            | SubstSubtable::ReverseChainSingle { .. }
-                    ) {
-                        hit_mask_valid = false;
-                        if skipped_any
-                            && has_context
-                            && matches!(
-                                entry.table,
-                                SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
-                            )
-                        {
-                            raw_fallback = true;
-                        }
-                    }
+                    matched_kind = match entry.table {
+                        SubstSubtable::Context(_) | SubstSubtable::ChainContext(_) => 2,
+                        SubstSubtable::ReverseChainSingle { .. } => 1,
+                        _ => 0,
+                    };
                     break;
+                }
+            }
+            if matched_kind == 1 {
+                hit_mask_valid = false;
+            } else if matched_kind == 2 {
+                if skipped_any && has_context {
+                    if c.buffer.len <= N {
+                        let (new_union, new_skipped, new_has_ctx) =
+                            refresh_cold_gsub_scratch::<TRACK_UNSAFE, M, N>(
+                                c, raw, props, scratch, unique_opt,
+                            );
+                        union_hit_mask = new_union;
+                        rem = union_hit_mask;
+                        skipped_any = new_skipped;
+                        has_context = new_has_ctx;
+                        hit_mask_valid = true;
+                    } else {
+                        hit_mask_valid = false;
+                        raw_fallback = true;
+                    }
+                } else {
+                    hit_mask_valid = false;
                 }
             }
             ok
@@ -11490,33 +11540,16 @@ fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool, M: ColdMask>(
     ret
 }
 
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     raw: Lookup<'a>,
-    index: usize,
-    lookup_mask: Mask,
-    auto_zwj: bool,
-    auto_zwnj: bool,
-    random: bool,
-    per_syllable: bool,
-    active_mask: M,
+    cps: &[u32],
+    active_props: M,
+    can_prefilter: bool,
     scratch: &mut ColdScratch<SubstSubtable<'a>, M>,
     unique_opt: &mut Option<ColdBufferUnique<M, N>>,
-) -> bool {
-    let num_subtables = raw.num_subtables();
-    if num_subtables == 0 {
-        return false;
-    }
-    let props = raw_lookup_props(raw);
-    let active_props = filter_props_mask(c, active_mask, props);
-    if active_props.is_zero() {
-        return false;
-    }
+) -> (M, bool, bool) {
     scratch.clear();
-    let len = c.buffer.len.min(N);
-    let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let num_subtables = raw.num_subtables();
     let glyphs = ColdGlyphs::from_active(cps, active_props, unique_opt);
     let mut skipped_any = false;
     let mut has_context = false;
@@ -11534,7 +11567,7 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
             let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
                 continue;
             };
-            let hit_mask = if !TRACK_UNSAFE {
+            let hit_mask = if !TRACK_UNSAFE && can_prefilter {
                 match &table {
                     SubstSubtable::Context(SequenceContext::Coverages { coverages, .. }) => {
                         prefilter_cold_chain_parts(
@@ -11584,6 +11617,44 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
         }
         pos = pos.wrapping_add(1);
     }
+    (union_hit_mask, skipped_any, has_context)
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    raw: Lookup<'a>,
+    index: usize,
+    lookup_mask: Mask,
+    auto_zwj: bool,
+    auto_zwnj: bool,
+    random: bool,
+    per_syllable: bool,
+    active_mask: M,
+    scratch: &mut ColdScratch<SubstSubtable<'a>, M>,
+    unique_opt: &mut Option<ColdBufferUnique<M, N>>,
+) -> bool {
+    let num_subtables = raw.num_subtables();
+    if num_subtables == 0 {
+        return false;
+    }
+    let props = raw_lookup_props(raw);
+    let active_props = filter_props_mask(c, active_mask, props);
+    if active_props.is_zero() {
+        return false;
+    }
+    let len = c.buffer.len.min(N);
+    let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let (union_hit_mask, skipped_any, has_context) =
+        collect_cold_gsub_subtables::<TRACK_UNSAFE, M, N>(
+            raw,
+            cps,
+            active_props,
+            true,
+            scratch,
+            unique_opt,
+        );
     if scratch.is_empty() {
         return false;
     }
@@ -11601,8 +11672,11 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
     if !reverse {
         apply_forward_cold_gsub::<TRACK_UNSAFE, M, N>(
             c,
+            raw,
             index,
+            props,
             scratch,
+            unique_opt,
             union_hit_mask,
             skipped_any,
             has_context,
@@ -11724,8 +11798,6 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
 /// that later runs repay: which lookups start at a glyph, the rules by
 /// neighbour, and the sets of contexts and pairs.
 const WARM_RUN: usize = 128;
-
-const COLD_SUBTABLE_LIMIT: usize = 64;
 
 #[inline(never)]
 fn skip_gpos_short<const TRACK_UNSAFE: bool>(
@@ -11934,25 +12006,23 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                     else {
                                         continue;
                                     };
-                                    if raw.num_subtables() <= COLD_SUBTABLE_LIMIT {
-                                        if apply_cold_gsub_lookup::<TRACK_UNSAFE, M, N>(
-                                            &mut c,
-                                            raw,
-                                            index,
-                                            lookup.mask,
-                                            lookup.auto_zwj,
-                                            lookup.auto_zwnj,
-                                            lookup.random,
-                                            lookup.per_syllable,
-                                            active_mask,
-                                            cold_scratch.gsub_mut(),
-                                            &mut cold_unique,
-                                        ) && let Some(u) = cold_unique.as_mut()
-                                        {
-                                            u.invalidate();
-                                        }
-                                        continue;
+                                    if apply_cold_gsub_lookup::<TRACK_UNSAFE, M, N>(
+                                        &mut c,
+                                        raw,
+                                        index,
+                                        lookup.mask,
+                                        lookup.auto_zwj,
+                                        lookup.auto_zwnj,
+                                        lookup.random,
+                                        lookup.per_syllable,
+                                        active_mask,
+                                        cold_scratch.gsub_mut(),
+                                        &mut cold_unique,
+                                    ) && let Some(u) = cold_unique.as_mut()
+                                    {
+                                        u.invalidate();
                                     }
+                                    continue;
                                 } else if !c
                                     .buffer
                                     .soa
@@ -12071,22 +12141,20 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                 else {
                                     continue;
                                 };
-                                if raw.num_subtables() <= COLD_SUBTABLE_LIMIT {
-                                    apply_cold_gpos_lookup::<TRACK_UNSAFE, M, N>(
-                                        &mut c,
-                                        raw,
-                                        index,
-                                        lookup.mask,
-                                        lookup.auto_zwj,
-                                        lookup.auto_zwnj,
-                                        lookup.random,
-                                        lookup.per_syllable,
-                                        active_mask,
-                                        cold_scratch.gpos_mut(),
-                                        &mut cold_unique,
-                                    );
-                                    continue;
-                                }
+                                apply_cold_gpos_lookup::<TRACK_UNSAFE, M, N>(
+                                    &mut c,
+                                    raw,
+                                    index,
+                                    lookup.mask,
+                                    lookup.auto_zwj,
+                                    lookup.auto_zwnj,
+                                    lookup.random,
+                                    lookup.per_syllable,
+                                    active_mask,
+                                    cold_scratch.gpos_mut(),
+                                    &mut cold_unique,
+                                );
+                                continue;
                             } else if !c
                                 .buffer
                                 .soa
