@@ -1,6 +1,6 @@
 # ADR 0469: ルール探索とマークアタッチメントの遅延マークセット事前構築と短期実行仮説の検証
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
