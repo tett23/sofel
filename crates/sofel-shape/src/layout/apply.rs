@@ -34,7 +34,7 @@ use super::{
     subst_coverage,
 };
 use crate::buffer::{
-    Buffer, BufferFlags, LAZY_DIGEST_THRESHOLD, LazyLayoutCache, LazyLookupEntry,
+    Buffer, BufferFlags, ClusterLevel, LAZY_DIGEST_THRESHOLD, LazyLayoutCache, LazyLookupEntry,
     LazySubtableCache, Mask, SoaColumns, gprops, scratch, uprops,
 };
 use crate::digest::Digest;
@@ -509,6 +509,7 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> {
     track_present: bool,
     pub(crate) iter_input: Iter<'p>,
     pub(crate) iter_context: Iter<'p>,
+    iter_input_synced: bool,
     iter_context_synced: bool,
 }
 
@@ -520,7 +521,7 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
         buffer: &'b mut Buffer,
     ) -> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> {
         let direction = buffer.direction;
-        let mut c = ApplyContext {
+        ApplyContext {
             table,
             plan,
             font,
@@ -545,31 +546,23 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
             track_present: false,
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
+            iter_input_synced: false,
             iter_context_synced: false,
-        };
-        c.iter_input = c.make_iter(false);
-        c
+        }
     }
 
-    /// `matcher_t::init` and `skipping_iterator_t::init`.
-    fn make_iter(&self, context_match: bool) -> Iter<'p> {
-        Iter {
-            idx: 0,
-            end: self.buffer.len,
-            syllable_end: self.buffer.len,
-            lookup_props: self.lookup_props,
-            mask: if context_match {
-                u32::MAX
-            } else {
-                self.lookup_mask
-            },
-            ignore_zwnj: self.table == GPOS || (context_match && self.auto_zwnj),
-            ignore_zwj: context_match || self.auto_zwj,
-            ignore_hidden: self.table == GPOS,
-            per_syllable: self.table == GSUB && self.per_syllable,
-            syllable: 0,
-            matcher: None,
-            data_pos: 0,
+    #[inline(always)]
+    fn ensure_iter_input(&mut self) {
+        if !self.iter_input_synced {
+            let is_gpos = self.table == GPOS;
+            let per_syl = self.table == GSUB && self.per_syllable;
+            self.iter_input.reset_props(
+                self.buffer.len,
+                self.lookup_props,
+                self.lookup_mask,
+                [is_gpos, self.auto_zwj, is_gpos, per_syl],
+            );
+            self.iter_input_synced = true;
         }
     }
 
@@ -598,15 +591,7 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     /// `set_lookup_props`.
     pub(crate) fn set_lookup_props(&mut self, props: u32) {
         self.lookup_props = self.plan.layout.gdef.sanitize_lookup_props(props);
-        let len = self.buffer.len;
-        let is_gpos = self.table == GPOS;
-        let per_syl = self.table == GSUB && self.per_syllable;
-        self.iter_input.reset_props(
-            len,
-            self.lookup_props,
-            self.lookup_mask,
-            [is_gpos, self.auto_zwj, is_gpos, per_syl],
-        );
+        self.iter_input_synced = false;
         self.iter_context_synced = false;
     }
 
@@ -640,7 +625,10 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'p> {
         match which {
-            Which::Input => &mut self.iter_input,
+            Which::Input => {
+                self.ensure_iter_input();
+                &mut self.iter_input
+            }
             Which::Context => {
                 self.ensure_iter_context();
                 &mut self.iter_context
@@ -719,12 +707,15 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn match_at(&mut self, which: Which, at: usize) -> Match {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-        if matches!(which, Which::Context) {
-            self.ensure_iter_context();
-        }
         let it = match which {
-            Which::Input => &self.iter_input,
-            Which::Context => &self.iter_context,
+            Which::Input => {
+                self.ensure_iter_input();
+                &self.iter_input
+            }
+            Which::Context => {
+                self.ensure_iter_context();
+                &self.iter_context
+            }
         };
         if !kept_soa(
             self.plan,
@@ -749,12 +740,15 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn may_skip_at(&mut self, which: Which, at: usize) -> Skip {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-        if matches!(which, Which::Context) {
-            self.ensure_iter_context();
-        }
         let it = match which {
-            Which::Input => &self.iter_input,
-            Which::Context => &self.iter_context,
+            Which::Input => {
+                self.ensure_iter_input();
+                &self.iter_input
+            }
+            Which::Context => {
+                self.ensure_iter_context();
+                &self.iter_context
+            }
         };
         may_skip_soa(
             self.plan,
@@ -769,12 +763,15 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn may_skip_out_at(&mut self, which: Which, at: usize) -> Skip {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-        if matches!(which, Which::Context) {
-            self.ensure_iter_context();
-        }
         let it = match which {
-            Which::Input => &self.iter_input,
-            Which::Context => &self.iter_context,
+            Which::Input => {
+                self.ensure_iter_input();
+                &self.iter_input
+            }
+            Which::Context => {
+                self.ensure_iter_context();
+                &self.iter_context
+            }
         };
         let out_soa = if self.buffer.have_separate_output {
             &self.buffer.out_soa
@@ -845,12 +842,15 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn iter_next(&mut self, which: Which) -> Result<(), usize> {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-        if matches!(which, Which::Context) {
-            self.ensure_iter_context();
-        }
         let it = match which {
-            Which::Input => &mut self.iter_input,
-            Which::Context => &mut self.iter_context,
+            Which::Input => {
+                self.ensure_iter_input();
+                &mut self.iter_input
+            }
+            Which::Context => {
+                self.ensure_iter_context();
+                &mut self.iter_context
+            }
         };
         if it.lookup_props == 0 && !has_di {
             return iter_next_fast_props0(
@@ -876,12 +876,15 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     #[inline]
     pub(crate) fn iter_prev(&mut self, which: Which) -> Result<(), usize> {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
-        if matches!(which, Which::Context) {
-            self.ensure_iter_context();
-        }
         let it = match which {
-            Which::Input => &mut self.iter_input,
-            Which::Context => &mut self.iter_context,
+            Which::Input => {
+                self.ensure_iter_input();
+                &mut self.iter_input
+            }
+            Which::Context => {
+                self.ensure_iter_context();
+                &mut self.iter_context
+            }
         };
         let out_soa = if self.buffer.have_separate_output {
             &self.buffer.out_soa
@@ -7017,6 +7020,7 @@ pub(crate) fn match_input<'p>(
     } else {
         first_lp & 0x0F
     };
+    c.ensure_iter_input();
     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
     let lprops = c.iter_input.lookup_props;
     if !has_di && lprops == 0 {
@@ -9533,7 +9537,7 @@ impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
             return None;
         }
         c.iter_reset(Which::Input, prev);
-        c.iter_input.set_match(Some(MatchFn::Always));
+        c.iter(Which::Input).set_match(Some(MatchFn::Always));
         if c.iter_next(Which::Input).is_err() {
             set_invalid(self);
             return None;
@@ -10899,7 +10903,7 @@ fn match_input_u16<'a>(
         return Err(idx);
     }
     c.iter_reset(Which::Input, idx);
-    c.iter_input.set_match(Some(MatchFn::Always));
+    c.iter(Which::Input).set_match(Some(MatchFn::Always));
     let first_lig_id = c.buffer.soa.lig_id_at(idx);
     let first_lig_comp = c.buffer.soa.lig_comp_at(idx);
     let mut ligbase_checked = false;
@@ -11698,22 +11702,28 @@ fn apply_marks(
 const KNOWN_DONE: usize = usize::MAX;
 const KNOWN_FALLBACK: usize = usize::MAX.wrapping_sub(1);
 
-/// Applies a lookup of kept pairs to glyphs that stand side by side, from
-/// the current glyph to one that needs more than the cache. Returns whether
-/// any pair applied and either `KNOWN_DONE`, `KNOWN_FALLBACK`, or the adjacent
-/// second glyph position `pos = idx + 1` where the cache missed.
-fn apply_known_pairs(
+/// Applies a lookup of kept pairs to glyphs that stand side by side (or separated
+/// only by marks when `IGNORE_MARKS` is true), from the current glyph to one that
+/// needs more than the cache. Returns whether any pair applied and either
+/// `KNOWN_DONE`, `KNOWN_FALLBACK`, or the paired second glyph position `next`
+/// where the cache missed.
+fn apply_known_pairs<const IGNORE_MARKS: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     limit: u32,
 ) -> (bool, usize) {
     let (word, bit) = (index >> 6, 1u64 << (index & 63));
     let lmask = c.lookup_mask;
+    let expected_props = if IGNORE_MARKS {
+        u32::from(lookup_flag::IGNORE_MARKS)
+    } else {
+        0
+    };
     let b = &mut *c.buffer;
     let len = b.len;
     let mut ret = false;
     if !b.successful
-        || c.lookup_props != 0
+        || c.lookup_props != expected_props
         || c.per_syllable
         || b.have_output
         || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
@@ -11727,9 +11737,11 @@ fn apply_known_pairs(
         return (ret, KNOWN_FALLBACK);
     }
     let lookup_prefix = (1u64 << 63) | (u64::from(lookup_u16) << 48);
-    let (Some(lc), Some(cps), Some(clusters), Some(masks), Some(pos)) = (
+    let cluster_level = b.cluster_level;
+    let (Some(lc), Some(cps), Some(gps), Some(clusters), Some(masks), Some(pos)) = (
         b.lazy_cache.as_deref(),
         b.soa.codepoints.get(..len),
+        b.soa.glyph_props.get(..len),
         b.soa.clusters.get(..len),
         b.soa.masks.get_mut(..len),
         b.pos.v.get_mut(..len),
@@ -11751,12 +11763,14 @@ fn apply_known_pairs(
     let avail = len
         .min(column.len())
         .min(cps.len())
+        .min(gps.len())
         .min(clusters.len())
         .min(masks.len())
         .min(pos.len());
-    let (Some(column), Some(cps), Some(clusters), Some(masks), Some(pos)) = (
+    let (Some(column), Some(cps), Some(gps), Some(clusters), Some(masks), Some(pos)) = (
         column.get(..avail),
         cps.get(..avail),
+        gps.get(..avail),
         clusters.get(..avail),
         masks.get_mut(..avail),
         pos.get_mut(..avail),
@@ -11779,20 +11793,51 @@ fn apply_known_pairs(
                 }
             }
         }
-        let next = j.wrapping_add(1);
-        let Some(&[m1, m2]) = masks.get(j..=next) else {
+        let Some(&m1) = masks.get(j) else {
             j = len;
             break;
         };
         if m1 & lmask == 0 {
-            j = next;
+            j = j.wrapping_add(1);
             continue;
         }
-        if m2 & lmask == 0 {
-            j = next.wrapping_add(1);
+        if IGNORE_MARKS && gps.get(j).copied().unwrap_or(0) & gprops::MARK != 0 {
+            j = j.wrapping_add(1);
             continue;
         }
-        let (Some(&[first, second]), Some(p)) = (cps.get(j..=next), pos.get_mut(j)) else {
+        let next = if !IGNORE_MARKS {
+            let next = j.wrapping_add(1);
+            let Some(&m2) = masks.get(next) else {
+                j = len;
+                break;
+            };
+            if m2 & lmask == 0 {
+                j = next.wrapping_add(1);
+                continue;
+            }
+            next
+        } else {
+            let Some(tail_gps) = gps.get(j.wrapping_add(1)..) else {
+                j = len;
+                break;
+            };
+            let Some(rel) = tail_gps.iter().position(|&gp| gp & gprops::MARK == 0) else {
+                j = len;
+                break;
+            };
+            let next = j.wrapping_add(1).wrapping_add(rel);
+            let Some(&m2) = masks.get(next) else {
+                j = len;
+                break;
+            };
+            if m2 & lmask == 0 {
+                j = next.wrapping_add(1);
+                continue;
+            }
+            next
+        };
+        let (Some(&first), Some(&second), Some(p)) = (cps.get(j), cps.get(next), pos.get_mut(j))
+        else {
             break;
         };
         let key = if (first | second) >> 24 == 0 {
@@ -11812,19 +11857,66 @@ fn apply_known_pairs(
             p.x_advance = p.x_advance.wrapping_add(r.delta);
             p.x_offset = p.x_offset.wrapping_add(r.shift());
             b.broke = true;
-            b.max_ops = b.max_ops.saturating_sub(2);
-            if b.max_ops < 0 {
-                b.successful = false;
-            }
-            if let Some(&[c0, c1]) = clusters.get(j..=next) {
-                if c0 < c1 {
-                    if let Some(m) = masks.get_mut(next) {
+            if !IGNORE_MARKS || next == j.wrapping_add(1) {
+                b.max_ops = b.max_ops.saturating_sub(2);
+                if b.max_ops < 0 {
+                    b.successful = false;
+                }
+                if let Some(&[c0, c1]) = clusters.get(j..=next) {
+                    if c0 < c1 {
+                        if let Some(m) = masks.get_mut(next) {
+                            *m |= UNSAFE_PAIR_FLAGS;
+                        }
+                    } else if c1 < c0
+                        && let Some(m) = masks.get_mut(j)
+                    {
                         *m |= UNSAFE_PAIR_FLAGS;
                     }
-                } else if c1 < c0
-                    && let Some(m) = masks.get_mut(j)
+                }
+            } else {
+                let span = next.wrapping_add(1).wrapping_sub(j);
+                b.max_ops = b
+                    .max_ops
+                    .saturating_sub(i32::try_from(span).unwrap_or(i32::MAX));
+                if b.max_ops < 0 {
+                    b.successful = false;
+                }
+                if let (Some(c_slice), Some(m_slice)) =
+                    (clusters.get(j..=next), masks.get_mut(j..=next))
+                    && let (Some(&first_c), Some(&last_c)) = (c_slice.first(), c_slice.last())
                 {
-                    *m |= UNSAFE_PAIR_FLAGS;
+                    let min_c = if cluster_level == ClusterLevel::Characters {
+                        c_slice.iter().fold(u32::MAX, |acc, &c| acc.min(c))
+                    } else {
+                        first_c.min(last_c)
+                    };
+                    if cluster_level == ClusterLevel::Characters
+                        || (min_c != first_c && min_c != last_c)
+                    {
+                        for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                            if c != min_c {
+                                *m |= UNSAFE_PAIR_FLAGS;
+                            }
+                        }
+                    } else if min_c == first_c {
+                        let mut k = c_slice.len();
+                        while k > 0 {
+                            k = k.wrapping_sub(1);
+                            if c_slice.get(k).copied() == Some(first_c) {
+                                break;
+                            }
+                            if let Some(m) = m_slice.get_mut(k) {
+                                *m |= UNSAFE_PAIR_FLAGS;
+                            }
+                        }
+                    } else {
+                        for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                            if c == last_c {
+                                break;
+                            }
+                            *m |= UNSAFE_PAIR_FLAGS;
+                        }
+                    }
                 }
             }
             j = next;
@@ -11850,7 +11942,8 @@ fn apply_pairs(
     let plan = c.plan;
     let mut ret = false;
     let word = index >> 6;
-    let can_known_pairs = c.lookup_props == 0
+    let ignore_marks = c.lookup_props == u32::from(lookup_flag::IGNORE_MARKS);
+    let can_known_pairs = (c.lookup_props == 0 || ignore_marks)
         && !c.per_syllable
         && !c.buffer.have_output
         && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
@@ -11861,7 +11954,11 @@ fn apply_pairs(
             .is_some_and(|lc| lc.column_word == word);
     loop {
         let stop = if can_known_pairs {
-            let (applied_known, stop) = apply_known_pairs(c, index, LIMIT);
+            let (applied_known, stop) = if ignore_marks {
+                apply_known_pairs::<true>(c, index, LIMIT)
+            } else {
+                apply_known_pairs::<false>(c, index, LIMIT)
+            };
             ret |= applied_known;
             if stop == KNOWN_DONE {
                 break;
@@ -11884,7 +11981,7 @@ fn apply_pairs(
             };
             (idx, pos)
         } else {
-            (stop.wrapping_sub(1), stop)
+            (c.buffer.idx, stop)
         };
         let first = c.buffer.soa.codepoint_at(idx);
         let second = c.buffer.soa.codepoint_at(pos);
@@ -14622,7 +14719,7 @@ mod class_cache_tests {
         let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
         ctx.set_lookup_mask(0x80);
         let limit = u32::try_from(i32::MAX).map_err(|_| "limit")?;
-        let (applied, _) = apply_known_pairs(&mut ctx, 0, limit);
+        let (applied, _) = apply_known_pairs::<false>(&mut ctx, 0, limit);
         assert!(applied);
         assert!(buf.broke);
         assert!(!buf.successful);
@@ -14722,7 +14819,7 @@ mod class_cache_tests {
         assert_eq!(m.get(1).copied().unwrap_or(0) & utc, 0);
         assert_eq!(m.get(2).copied().unwrap_or(0) & utc, utc);
 
-        // `apply_pairs` with `IGNORE_MARKS` bypasses `apply_known_pairs` and still uses `lc.pairs`.
+        // `apply_pairs` with `IGNORE_MARKS` enters `apply_known_pairs::<true>` and uses `lc.pairs`.
         let mut buf = Buffer::new();
         assert!(buf.ensure(3));
         buf.len = 3;
