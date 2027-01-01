@@ -796,56 +796,77 @@ fn marks_fmt1(
     let count = u16::from_be_bytes([hdr[6], hdr[7]]);
     let marks_off = u16::from_be_bytes([hdr[8], hdr[9]]);
     let second_off = u16::from_be_bytes([hdr[10], hdr[11]]);
-    if marks_off != 0 {
-        let Some(m) = data.get(usize::from(marks_off)..) else {
-            return false;
-        };
-        let Some(&[mc0, mc1]) = m.first_chunk::<2>() else {
-            return false;
-        };
-        let rows_len = usize::from(u16::from_be_bytes([mc0, mc1])).saturating_mul(4);
-        let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
-            return false;
-        };
-        if !budget.take(rows.len()) {
-            return false;
-        }
-        for &[_, _, a0, a1] in rows.as_chunks::<4>().0 {
-            let off = u16::from_be_bytes([a0, a1]);
-            if off != 0 {
-                let Some(d) = m.get(usize::from(off)..) else {
-                    return false;
-                };
-                let Some(&[f0, f1]) = d.first_chunk::<2>() else {
-                    return false;
-                };
-                match u16::from_be_bytes([f0, f1]) {
-                    1 if d.len() < 6 => return false,
-                    2 if d.len() < 8 => return false,
-                    3 if !anchor_fmt3(d, budget) => return false,
-                    _ => {}
+    let mut rem = budget.0;
+    let ok = 'check: {
+        if marks_off != 0 {
+            let Some(m) = data.get(usize::from(marks_off)..) else {
+                break 'check false;
+            };
+            let Some(&[mc0, mc1]) = m.first_chunk::<2>() else {
+                break 'check false;
+            };
+            let rows_len = usize::from(u16::from_be_bytes([mc0, mc1])).saturating_mul(4);
+            let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
+                break 'check false;
+            };
+            rem = rem.saturating_sub(rows.len());
+            if rem == 0 {
+                break 'check false;
+            }
+            for &[_, _, a0, a1] in rows.as_chunks::<4>().0 {
+                let off = u16::from_be_bytes([a0, a1]);
+                if off != 0 {
+                    let Some(d) = m.get(usize::from(off)..) else {
+                        break 'check false;
+                    };
+                    let Some(&[f0, f1]) = d.first_chunk::<2>() else {
+                        break 'check false;
+                    };
+                    match u16::from_be_bytes([f0, f1]) {
+                        1 if d.len() < 6 => break 'check false,
+                        2 if d.len() < 8 => break 'check false,
+                        3 => {
+                            let Some(ah) = d.first_chunk::<10>() else {
+                                break 'check false;
+                            };
+                            if ah[6..10] != [0; 4] {
+                                let (dev_ok, new_rem) = anchor_fmt3_devices(d, ah, rem);
+                                rem = new_rem;
+                                if !dev_ok {
+                                    break 'check false;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
-    }
-    if ty == gpos::MARK_LIG {
-        return second_off == 0 || mark_lig_ok;
-    }
-    if second_off != 0 {
-        let Some(t) = data.get(usize::from(second_off)..) else {
-            return false;
-        };
-        let Some(&[rc0, rc1]) = t.first_chunk::<2>() else {
-            return false;
-        };
-        let len = usize::from(u16::from_be_bytes([rc0, rc1]))
-            .saturating_mul(usize::from(count))
-            .saturating_mul(2);
-        if t.len().saturating_sub(2) < len || !budget.take(len) {
-            return false;
+        if ty == gpos::MARK_LIG {
+            break 'check second_off == 0 || mark_lig_ok;
         }
-    }
-    true
+        if second_off != 0 {
+            let Some(t) = data.get(usize::from(second_off)..) else {
+                break 'check false;
+            };
+            let Some(&[rc0, rc1]) = t.first_chunk::<2>() else {
+                break 'check false;
+            };
+            let len = usize::from(u16::from_be_bytes([rc0, rc1]))
+                .saturating_mul(usize::from(count))
+                .saturating_mul(2);
+            if t.len().saturating_sub(2) < len {
+                break 'check false;
+            }
+            rem = rem.saturating_sub(len);
+            if rem == 0 {
+                break 'check false;
+            }
+        }
+        true
+    };
+    budget.0 = rem;
+    ok
 }
 
 fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budget) -> bool {
@@ -891,22 +912,35 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budge
     })
 }
 
-#[cold]
 #[inline(never)]
+fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, usize) {
+    let mut check_dev = |off: u16| {
+        off == 0
+            || data.get(usize::from(off)..).is_some_and(|d| {
+                crate::device::Device::new(d).is_ok_and(|v| {
+                    if !matches!(v.delta_format(), 1..=3) {
+                        return true;
+                    }
+                    rem = rem.saturating_sub(v.data().len());
+                    rem > 0
+                })
+            })
+    };
+    let ok = check_dev(u16::from_be_bytes([hdr[6], hdr[7]]))
+        && check_dev(u16::from_be_bytes([hdr[8], hdr[9]]));
+    (ok, rem)
+}
+
 fn anchor_fmt3(data: &[u8], budget: &mut Budget) -> bool {
     let Some(hdr) = data.first_chunk::<10>() else {
         return false;
     };
-    let check_dev = |off: u16, budget: &mut Budget| {
-        off == 0
-            || data.get(usize::from(off)..).is_some_and(|d| {
-                crate::device::Device::new(d).is_ok_and(|v| {
-                    !matches!(v.delta_format(), 1..=3) || budget.take(v.data().len())
-                })
-            })
-    };
-    check_dev(u16::from_be_bytes([hdr[6], hdr[7]]), budget)
-        && check_dev(u16::from_be_bytes([hdr[8], hdr[9]]), budget)
+    if hdr[6..10] == [0; 4] {
+        return true;
+    }
+    let (ok, new_rem) = anchor_fmt3_devices(data, hdr, budget.0);
+    budget.0 = new_rem;
+    ok
 }
 
 #[inline(always)]
@@ -919,5 +953,129 @@ fn anchor(data: &[u8], budget: &mut Budget) -> bool {
         2 => data.len() >= 8,
         3 => anchor_fmt3(data, budget),
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod adr0474_tests {
+    use super::*;
+
+    fn build_mark_base_rows(
+        buf: &mut [u8; 96],
+        anchors: &[&[u8]],
+        matrix_rows: Option<u16>,
+    ) -> usize {
+        buf.fill(0);
+        // classCount = 1
+        if let Some(s) = buf.get_mut(6..8) {
+            s.copy_from_slice(&1u16.to_be_bytes());
+        }
+        let mut cursor = 12usize;
+        if let Some(rows) = matrix_rows {
+            // Place BaseArray before MarkArray so the final anchor sits at end-of-table.
+            let second_off = u16::try_from(cursor).unwrap_or(0);
+            if let Some(s) = buf.get_mut(10..12) {
+                s.copy_from_slice(&second_off.to_be_bytes());
+            }
+            if let Some(s) = buf.get_mut(cursor..cursor.saturating_add(2)) {
+                s.copy_from_slice(&rows.to_be_bytes());
+            }
+            cursor = cursor
+                .saturating_add(2)
+                .saturating_add(usize::from(rows).saturating_mul(2));
+        }
+        let marks_off = u16::try_from(cursor).unwrap_or(0);
+        if let Some(s) = buf.get_mut(8..10) {
+            s.copy_from_slice(&marks_off.to_be_bytes());
+        }
+        let rows_start = cursor;
+        let mark_arr_len = 2usize.saturating_add(anchors.len().saturating_mul(4));
+        if let Some(s) = buf.get_mut(rows_start..rows_start.saturating_add(2)) {
+            s.copy_from_slice(&u16::try_from(anchors.len()).unwrap_or(0).to_be_bytes());
+        }
+        cursor = rows_start.saturating_add(mark_arr_len);
+        for (i, anc) in anchors.iter().enumerate() {
+            let anc_rel = u16::try_from(cursor.saturating_sub(rows_start)).unwrap_or(0);
+            let next_cursor = cursor.saturating_add(anc.len());
+            if let Some(dst) = buf.get_mut(cursor..next_cursor) {
+                dst.copy_from_slice(anc);
+            }
+            cursor = next_cursor;
+            let row_at = rows_start
+                .saturating_add(2)
+                .saturating_add(i.saturating_mul(4));
+            if let Some(s) = buf.get_mut(row_at.saturating_add(2)..row_at.saturating_add(4)) {
+                s.copy_from_slice(&anc_rel.to_be_bytes());
+            }
+        }
+        cursor
+    }
+
+    #[test]
+    fn adr0474_i1_marks_fmt1_local_rem_writes_back_on_ok_and_err() {
+        // Format 3 anchor with zero device offsets [0; 4]
+        let anc3_zero = [0, 3, 0, 10, 0, 20, 0, 0, 0, 0];
+        // Format 3 anchor with Device format 1 (8 bytes total: 6 hdr + 2 delta word)
+        let anc3_dev1 = [
+            0, 3, 0, 10, 0, 20, 0, 10, 0, 0, // anchor + x_dev_off=10, y_dev_off=0
+            0, 10, 0, 11, 0, 1, 0x12, 0x00, // Device fmt 1 (len = 8)
+        ];
+        // Format 3 anchor with non-1..=3 Device format 0x8000 (VariationIndex, ignored by budget)
+        let anc3_var = [
+            0, 3, 0, 10, 0, 20, 0, 10, 0, 0, // anchor + x_dev_off=10
+            0, 0, 0, 1, 0x80, 0x00, // VariationIndex (len = 6, not 1..=3)
+        ];
+
+        let mut buf = [0u8; 96];
+        let total = build_mark_base_rows(&mut buf, &[&anc3_zero, &anc3_dev1, &anc3_var], Some(2));
+        let table = buf.get(..total).unwrap_or(&[]);
+        let Some(hdr) = table.first_chunk::<12>() else {
+            return;
+        };
+        // Cost: rows.len() = 12, anc3_dev1 device = 8, matrix = 2 * 1 * 2 = 4 -> total 24
+        let mut b_ok = Budget(30);
+        assert!(marks_fmt1(table, gpos::MARK_BASE, hdr, true, &mut b_ok));
+        assert_eq!(b_ok.0, 6);
+
+        // Exhaust inside anchor_fmt3_devices on row 1 (start with 20 -> 20 - 12 - 8 = 0)
+        let mut b_dev_exhaust = Budget(20);
+        assert!(!marks_fmt1(
+            table,
+            gpos::MARK_BASE,
+            hdr,
+            true,
+            &mut b_dev_exhaust
+        ));
+        assert_eq!(b_dev_exhaust.0, 0);
+
+        // Exhaust inside second_off matrix (start with 24 -> 24 - 12 - 8 - 4 = 0)
+        let mut b_mat_exhaust = Budget(24);
+        assert!(!marks_fmt1(
+            table,
+            gpos::MARK_BASE,
+            hdr,
+            true,
+            &mut b_mat_exhaust
+        ));
+        assert_eq!(b_mat_exhaust.0, 0);
+
+        // Truncated anchor fmt3 (< 10B) on row 1 after row 0 deducted rows.len() and dev1 deducted 8:
+        let anc3_short = [0, 3, 0, 10, 0, 20, 0, 0, 0]; // 9 bytes
+        let mut bad_buf = [0u8; 96];
+        let bad_total = build_mark_base_rows(&mut bad_buf, &[&anc3_dev1, &anc3_short], None);
+        let bad_table = bad_buf.get(..bad_total).unwrap_or(&[]);
+        let Some(bad_hdr) = bad_table.first_chunk::<12>() else {
+            return;
+        };
+        let mut b_err = Budget(30);
+        // rows.len() = 8, anc3_dev1 = 8 -> 30 - 16 = 14 written back on Err
+        assert!(!marks_fmt1(
+            bad_table,
+            gpos::MARK_BASE,
+            bad_hdr,
+            true,
+            &mut b_err
+        ));
+        assert_eq!(b_err.0, 14);
     }
 }

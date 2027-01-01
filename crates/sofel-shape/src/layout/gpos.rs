@@ -213,17 +213,14 @@ fn get_anchor(
     let font = c.font;
     match a {
         Some(AnchorRef::Known(Anchor::Format1 { x, y }))
-        | Some(AnchorRef::Known(Anchor::Format2 { x, y, .. })) => {
-            (font.em_fscale_x(x), font.em_fscale_y(y))
-        }
+        | Some(AnchorRef::Known(Anchor::Format2 { x, y, .. })) => font.em_fscale_xy(x, y),
         Some(AnchorRef::Known(Anchor::Format3 {
             x,
             y,
             x_device,
             y_device,
         })) => {
-            let mut fx = font.em_fscale_x(x);
-            let mut fy = font.em_fscale_y(y);
+            let (mut fx, mut fy) = font.em_fscale_xy(x, y);
             if font.scale.x_ppem != 0 || font.instance.location().hb_nonzero() {
                 fx += cached_x_device_fdelta(c, x_device.as_ref());
             }
