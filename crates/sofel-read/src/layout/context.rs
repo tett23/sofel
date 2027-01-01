@@ -722,14 +722,67 @@ impl<'a> ChainedSequenceContext<'a> {
                 })
             }
             3 => {
-                let (_, backtrack) = counted(data, 2, 2, 2)?;
-                let at = backtrack.len().saturating_add(4);
-                let (_, input) = counted(data, at, 2, 2)?;
-                let at = at.saturating_add(2).saturating_add(input.len());
-                let (_, lookahead) = counted(data, at, 2, 2)?;
-                let at = at.saturating_add(2).saturating_add(lookahead.len());
-                let (_, lookups) = counted(data, at, 2, 4)?;
-                if input.is_empty() {
+                let Some((&[_, _, b0, b1], rest)) = data.split_first_chunk::<4>() else {
+                    return Err(ReadError::truncated(4, data.len()));
+                };
+                let bt_len = usize::from(u16::from_be_bytes([b0, b1])).saturating_mul(2);
+                let Some((backtrack, rest)) = rest.split_at_checked(bt_len) else {
+                    return Err(ReadError::truncated(
+                        4usize.saturating_add(bt_len),
+                        data.len(),
+                    ));
+                };
+                let Some((&[i0, i1], rest)) = rest.split_first_chunk::<2>() else {
+                    return Err(ReadError::truncated(
+                        6usize.saturating_add(bt_len),
+                        data.len(),
+                    ));
+                };
+                let in_count = u16::from_be_bytes([i0, i1]);
+                let in_len = usize::from(in_count).saturating_mul(2);
+                let Some((input, rest)) = rest.split_at_checked(in_len) else {
+                    return Err(ReadError::truncated(
+                        6usize.saturating_add(bt_len).saturating_add(in_len),
+                        data.len(),
+                    ));
+                };
+                let Some((&[l0, l1], rest)) = rest.split_first_chunk::<2>() else {
+                    return Err(ReadError::truncated(
+                        8usize.saturating_add(bt_len).saturating_add(in_len),
+                        data.len(),
+                    ));
+                };
+                let la_len = usize::from(u16::from_be_bytes([l0, l1])).saturating_mul(2);
+                let Some((lookahead, rest)) = rest.split_at_checked(la_len) else {
+                    return Err(ReadError::truncated(
+                        8usize
+                            .saturating_add(bt_len)
+                            .saturating_add(in_len)
+                            .saturating_add(la_len),
+                        data.len(),
+                    ));
+                };
+                let Some((&[r0, r1], rest)) = rest.split_first_chunk::<2>() else {
+                    return Err(ReadError::truncated(
+                        10usize
+                            .saturating_add(bt_len)
+                            .saturating_add(in_len)
+                            .saturating_add(la_len),
+                        data.len(),
+                    ));
+                };
+                let rec_len = usize::from(u16::from_be_bytes([r0, r1])).saturating_mul(4);
+                let Some((lookups, _)) = rest.split_at_checked(rec_len) else {
+                    return Err(ReadError::truncated(
+                        10usize
+                            .saturating_add(bt_len)
+                            .saturating_add(in_len)
+                            .saturating_add(la_len)
+                            .saturating_add(rec_len),
+                        data.len(),
+                    ));
+                };
+                if in_count == 0 {
                     return Err(ReadError::InvalidValue);
                 }
                 Ok(ChainedSequenceContext::Coverages {

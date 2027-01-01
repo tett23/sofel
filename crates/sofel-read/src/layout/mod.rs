@@ -524,7 +524,11 @@ impl<'a> TagRecords<'a> {
         self.record(i).map(|r| r.0)
     }
     fn find(&self, tag: Tag) -> Option<usize> {
-        hb_bsearch(self.count, |i| self.tag(i).map(|t| tag.cmp(&t)))
+        let recs = self.records.get(..self.count.saturating_mul(6))?;
+        crate::search::hb_bsearch_records(recs.as_chunks::<6>().0, |r| {
+            tag.0.cmp(&[r[0], r[1], r[2], r[3]])
+        })
+        .map(|(i, _)| i)
     }
     fn get<T>(
         &self,

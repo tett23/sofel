@@ -94,7 +94,7 @@ pub(crate) struct Map {
 
 #[allow(dead_code)] // Some items serve the shapers of ADR 0024.
 impl Map {
-    fn feature(&self, tag: Tag) -> Option<&FeatureMap> {
+    pub(crate) fn feature(&self, tag: Tag) -> Option<&FeatureMap> {
         self.features
             .binary_search_by(|f| f.tag.cmp(&tag))
             .ok()
@@ -248,6 +248,9 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         let index = *cur;
         *cur = index.wrapping_add(1);
         if let Some(s) = self.stages.get_mut(table) {
+            if s.is_empty() && pause.is_some() {
+                s.reserve(if table == GSUB { 16 } else { 4 });
+            }
             s.push(StageInfo { index, pause });
         }
     }
@@ -450,6 +453,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         // Allocate bits now; the low bits hold the glyph flags.
         let mut next_bit: u32 = 3 + 1;
         let mut cursors = [0usize; 2];
+        let mut active_features = [0usize; 2];
         m.features.reserve(merged.len());
         for info in &merged {
             let global_one = info.flags & flags::GLOBAL != 0 && info.max_value == 1;
@@ -522,6 +526,10 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 next_bit = next_bit.saturating_add(bits_needed);
                 m.global_mask |= info.default_value.wrapping_shl(shift) & mask;
             }
+            active_features[0] =
+                active_features[0].saturating_add(usize::from(feature_index[0].is_some()));
+            active_features[1] =
+                active_features[1].saturating_add(usize::from(feature_index[1].is_some()));
             m.features.push(FeatureMap {
                 tag: info.tag,
                 index: feature_index,
@@ -551,6 +559,25 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 required.get(t).and_then(|r| r.0),
                 required_stage.get(t).copied().unwrap_or(0),
             );
+            if let Some(stages) = m.stages.get_mut(t) {
+                stages.reserve(self.stages.get(t).map_or(0, Vec::len));
+            }
+            let est_lookups = active_features
+                .get(t)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(usize::from(req.is_some()))
+                .saturating_mul(2);
+            if est_lookups > 0
+                && let Some(lookups) = m.lookups.get_mut(t)
+            {
+                let max_lookups = if t == GSUB {
+                    self.layout.gsub.lookup_count()
+                } else {
+                    self.layout.gpos.lookup_count()
+                };
+                lookups.reserve(est_lookups.min(max_lookups));
+            }
             let current = self.current_stage.get(t).copied().unwrap_or(0);
             for stage in 0..current {
                 if let (Some(index), true) = (req, req_stage == stage) {

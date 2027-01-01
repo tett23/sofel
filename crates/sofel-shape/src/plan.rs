@@ -29,7 +29,7 @@ use crate::layout::map::{Map, MapBuilder, flags};
 use crate::layout::{GPOS, GSUB, Layout};
 use crate::normalize::NormalizeContext;
 use crate::props::ResolvedProperties;
-use crate::tag::ot_tags_from_script_and_language;
+use crate::tag::ot_tags_from_script_and_language_inline;
 
 /// The script-specific shaper a plan uses (`hb_ot_shaper_categorize`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -606,9 +606,13 @@ impl<'a> ShapePlan<'a> {
                     [layout.gsub.variations, layout.gpos.variations],
                 )
             };
-        let (script_tags, language_tags) =
-            ot_tags_from_script_and_language(props.script, props.language.as_ref());
-        let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
+        let (script_tags, script_len, language_tags, lang_len) =
+            ot_tags_from_script_and_language_inline(props.script, props.language.as_ref());
+        let mut builder = MapBuilder::new(
+            &layout,
+            script_tags.get(..script_len).unwrap_or_default(),
+            language_tags.get(..lang_len).unwrap_or_default(),
+        );
         builder.variations_index = variations_index;
         let morx = if props.direction.is_horizontal() || !layout.gsub.has_data {
             [(aat.morx, false), (aat.mort, true)]
@@ -652,13 +656,17 @@ impl<'a> ShapePlan<'a> {
         } else {
             Tag(*b"vkrn")
         };
-        let kern_mask = map.mask(kern_tag).0;
+        let kern_feat = map.feature(kern_tag);
+        let kern_mask = kern_feat.map_or(0, |f| f.mask);
         let disable_gpos = funcs
             .gpos_tag
             .is_some_and(|t| Some(t) != map.chosen_script[GPOS]);
         let has_gpos = !disable_gpos && layout.gpos.has_data;
         let has_gsub = morx.is_none() && layout.gsub.has_data;
-        let has_gpos_kern = has_gpos && map.feature_index(GPOS, kern_tag).is_some();
+        let has_gpos_kern = has_gpos
+            && kern_feat
+                .and_then(|f| f.index.get(GPOS).copied().flatten())
+                .is_some();
         let candidate = (!(has_gsub && has_gpos_kern))
             .then(|| {
                 aat.kerx

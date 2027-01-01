@@ -137,25 +137,63 @@ fn new_tag_to_script(tag: u32) -> u32 {
 
 /// `hb_ot_all_tags_from_script` with room for `count` (at least 1)
 /// tags: the third-generation tag (none for Myanmar), the
+trait TagSink {
+    fn len(&self) -> usize;
+    fn push_tag(&mut self, tag: u32);
+}
+
+impl TagSink for Vec<u32> {
+    fn len(&self) -> usize {
+        self.len()
+    }
+    fn push_tag(&mut self, tag: u32) {
+        self.push(tag);
+    }
+}
+
+struct StackTags<const N: usize> {
+    buf: [Tag; N],
+    len: usize,
+}
+
+impl<const N: usize> StackTags<N> {
+    fn new() -> Self {
+        Self {
+            buf: [Tag([0; 4]); N],
+            len: 0,
+        }
+    }
+}
+
+impl<const N: usize> TagSink for StackTags<N> {
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn push_tag(&mut self, tag: u32) {
+        if let Some(slot) = self.buf.get_mut(self.len) {
+            *slot = Tag::from_u32(tag);
+            self.len = self.len.saturating_add(1);
+        }
+    }
+}
+
 /// second-generation tag, then the old tag.
-fn all_tags_from_script(script: u32, count: usize) -> Vec<u32> {
-    let mut tags = Vec::new();
+fn all_tags_from_script<S: TagSink>(script: u32, count: usize, tags: &mut S) {
     let new_tag = new_tag_from_script(script);
     if new_tag != DFLT {
         if new_tag != MYM2 {
-            tags.push(new_tag | u32::from(b'3'));
+            tags.push_tag(new_tag | u32::from(b'3'));
         }
         if count > tags.len() {
-            tags.push(new_tag);
+            tags.push_tag(new_tag);
         }
     }
     if count > tags.len() {
         let old_tag = old_tag_from_script(script);
         if old_tag != DFLT {
-            tags.push(old_tag);
+            tags.push_tag(old_tag);
         }
     }
-    tags
 }
 
 /// `hb_ot_tag_to_script`, as an `hb_script_t` value.
@@ -275,13 +313,20 @@ fn lang_matches(s: &[u8], from: usize, limit: Option<usize>, spec: &[u8]) -> boo
     strncmp_eq(s, from, spec, spec.len()) && (next == 0 || next == b'-')
 }
 
-/// The first `count` tags of `tags`.
-fn first_tags(tags: &[u32], count: usize) -> Vec<u32> {
-    tags.iter().take(count).copied().collect()
+/// Push the first `count` tags of `tags` into `out`.
+fn first_tags<S: TagSink>(tags: &[u32], count: usize, out: &mut S) {
+    for &t in tags.iter().take(count) {
+        out.push_tag(t);
+    }
 }
 
-/// `hb_ot_tags_from_complex_language`: `None` when no branch matches.
-fn tags_from_complex_language(s: &[u8], limit: Option<usize>, count: usize) -> Option<Vec<u32>> {
+/// `hb_ot_tags_from_complex_language`: `false` when no branch matches.
+fn tags_from_complex_language<S: TagSink>(
+    s: &[u8],
+    limit: Option<usize>,
+    count: usize,
+    out: &mut S,
+) -> bool {
     if span_at_least(limit, 0, 7) {
         let p =
             strchr(s, 0, b'-').filter(|&p| !at_or_after(p, limit) && span_at_least(limit, p, 5));
@@ -290,12 +335,13 @@ fn tags_from_complex_language(s: &[u8], limit: Option<usize>, count: usize) -> O
                 .iter()
                 .find(|(sub, _)| subtag_matches(s, p, limit, sub));
             if let Some((_, tags)) = hit {
-                return Some(first_tags(tags, count));
+                first_tags(tags, count, out);
+                return true;
             }
         }
     }
     let first = at(s, 0);
-    COMPLEX
+    if let Some(b) = COMPLEX
         .iter()
         .filter(|b| b.first == first)
         .find(|b| match b.cond {
@@ -305,7 +351,12 @@ fn tags_from_complex_language(s: &[u8], limit: Option<usize>, count: usize) -> O
             }
             Cond::Exact(spec) => strcmp_eq(s, 1, spec),
         })
-        .map(|b| first_tags(b.tags, count))
+    {
+        first_tags(b.tags, count, out);
+        true
+    } else {
+        false
+    }
 }
 
 /// `hb_tag_from_string (s + from, len)`.
@@ -325,50 +376,55 @@ fn tag_from_string(s: &[u8], from: usize, len: usize) -> u32 {
 }
 
 /// The tags of a two-letter language in `ot_languages2`.
-fn languages2_tags(key: u32, count: usize) -> Option<Vec<u32>> {
+fn languages2_tags<S: TagSink>(key: u32, count: usize, out: &mut S) -> bool {
     let start = LANGUAGES2.partition_point(|e| e.0 < key);
-    let run = LANGUAGES2.get(start..)?;
-    (run.first()?.0 == key).then(|| {
-        run.iter()
-            .take_while(|e| e.0 == key && e.1 != 0)
-            .take(count)
-            .map(|e| e.1)
-            .collect()
-    })
+    let Some(run) = LANGUAGES2.get(start..) else {
+        return false;
+    };
+    if run.first().is_none_or(|e| e.0 != key) {
+        return false;
+    }
+    for e in run
+        .iter()
+        .take_while(|e| e.0 == key && e.1 != 0)
+        .take(count)
+    {
+        out.push_tag(e.1);
+    }
+    true
 }
 
 /// The tags of a three-letter language: `ot_languages3`, then
 /// `ot_languages3_multi`, then none if blocked, else the language
 /// itself upper-cased as an ISO 639-3 tag.
-fn languages3_tags(key: u32, count: usize) -> Vec<u32> {
+fn languages3_tags<S: TagSink>(key: u32, count: usize, out: &mut S) {
     if let Ok(i) = LANGUAGES3.binary_search_by_key(&key, |e| e.0) {
-        return LANGUAGES3
-            .get(i)
-            .map(|e| first_tags(&[e.1], count))
-            .unwrap_or_default();
+        if let Some(e) = LANGUAGES3.get(i) {
+            first_tags(&[e.1], count, out);
+        }
+        return;
     }
     if let Ok(i) = LANGUAGES3_MULTI.binary_search_by_key(&key, |e| e.0) {
-        return LANGUAGES3_MULTI
-            .get(i)
-            .and_then(|&(_, off, n)| {
-                let off = usize::from(off);
-                LANGUAGES3_MULTI_VALUES.get(off..off.saturating_add(usize::from(n)))
-            })
-            .map(|v| first_tags(v, count))
-            .unwrap_or_default();
+        if let Some(v) = LANGUAGES3_MULTI.get(i).and_then(|&(_, off, n)| {
+            let off = usize::from(off);
+            LANGUAGES3_MULTI_VALUES.get(off..off.saturating_add(usize::from(n)))
+        }) {
+            first_tags(v, count, out);
+        }
+        return;
     }
     if LANGUAGES3_BLOCKED.binary_search(&key).is_ok() {
-        return Vec::new();
+        return;
     }
-    first_tags(&[key & !0x2020_2000], count)
+    first_tags(&[key & !0x2020_2000], count, out);
 }
 
 /// `hb_ot_tags_from_language` with room for `count` (at least 1) tags;
 /// `limit` is the end of the part before the private-use and other
 /// singleton subtags.
-fn tags_from_language(s: &[u8], limit: Option<usize>, count: usize) -> Vec<u32> {
-    if let Some(tags) = tags_from_complex_language(s, limit, count) {
-        return tags;
+fn tags_from_language<S: TagSink>(s: &[u8], limit: Option<usize>, count: usize, out: &mut S) {
+    if tags_from_complex_language(s, limit, count, out) {
+        return;
     }
     // An extended language subtag (`zh-yue`) stands for the language.
     let first_dash = strchr(s, 0, b'-');
@@ -391,20 +447,22 @@ fn tags_from_language(s: &[u8], limit: Option<usize>, count: usize) -> Vec<u32> 
     };
     match first_len {
         Some(2) => {
-            if let Some(tags) = languages2_tags(tag_from_string(s, lang, 2), count) {
-                return tags;
+            if languages2_tags(tag_from_string(s, lang, 2), count, out) {
+                return;
             }
         }
-        Some(3) => return languages3_tags(tag_from_string(s, lang, 3), count),
+        Some(3) => {
+            languages3_tags(tag_from_string(s, lang, 3), count, out);
+            return;
+        }
         _ => {}
     }
     // `s - lang_str`, with `s` the first dash of the whole tag and
     // `lang_str` possibly moved past it.
     let end = first_dash.unwrap_or_else(|| lang.saturating_add(strlen(s, lang)));
     if end.checked_sub(lang) == Some(3) {
-        return first_tags(&[tag_from_string(s, lang, 3) & !0x2020_2000], count);
+        first_tags(&[tag_from_string(s, lang, 3) & !0x2020_2000], count, out);
     }
-    Vec::new()
 }
 
 /// `HB_OT_TAG_DEFAULT_SCRIPT`-like tags flip case: a private `dflt` or
@@ -441,45 +499,45 @@ fn parse_private_use_subtag(
     let start = strstr(s, pu, prefix)?.saturating_add(prefix.len());
     let mut tag = [0u8; 4];
     if at(s, start) == b'-' {
-        let digits: Vec<u8> = (0..8)
-            .map_while(|i| hex_value(at(s, start.saturating_add(1).saturating_add(i))))
-            .collect();
-        if digits.len() != 8 {
-            return None;
+        let mut digits = [0u8; 8];
+        for (i, d) in digits.iter_mut().enumerate() {
+            *d = hex_value(at(s, start.saturating_add(1).saturating_add(i)))?;
         }
         tag.iter_mut()
-            .zip(digits.chunks(2))
-            .for_each(|(slot, pair)| {
-                let hi = pair.first().copied().unwrap_or(0);
-                let lo = pair.get(1).copied().unwrap_or(0);
+            .zip(digits.as_chunks::<2>().0.iter())
+            .for_each(|(slot, &[hi, lo])| {
                 *slot = hi.wrapping_shl(4).wrapping_add(lo);
             });
     } else {
-        let chars: Vec<u8> = (0..4)
-            .map(|i| at(s, start.saturating_add(i)))
-            .take_while(u8::is_ascii_alphanumeric)
-            .collect();
-        if chars.is_empty() {
+        tag = [b' '; 4];
+        let mut n = 0usize;
+        for i in 0..4 {
+            let c = at(s, start.saturating_add(i));
+            if !c.is_ascii_alphanumeric() {
+                break;
+            }
+            if let Some(slot) = tag.get_mut(n) {
+                *slot = normalize(&c);
+                n = n.saturating_add(1);
+            }
+        }
+        if n == 0 {
             return None;
         }
-        tag = [b' '; 4];
-        tag.iter_mut()
-            .zip(&chars)
-            .for_each(|(slot, c)| *slot = normalize(c));
     }
     Some(flip_default(u32::from_be_bytes(tag)))
 }
 
-/// `hb_ot_tags_from_script_and_language` on `hb_script_t` and language
-/// string values.
-fn tags_from_raw(
+/// `hb_ot_tags_from_script_and_language` writing into stack or heap sinks.
+fn tags_from_raw<S1: TagSink, S2: TagSink>(
     script: u32,
     language: Option<&[u8]>,
     max_script: usize,
     max_language: usize,
-) -> (Vec<u32>, Vec<u32>) {
-    let mut script_tags = None;
-    let mut language_tags = Vec::new();
+    script_out: &mut S1,
+    language_out: &mut S2,
+) {
+    let mut script_override = None;
     if let Some(s) = language {
         let (limit, private_use) = if at(s, 0) == b'x' && at(s, 1) == b'-' {
             (None, Some(0))
@@ -500,33 +558,57 @@ fn tags_from_raw(
             }
             (Some(limit.unwrap_or(i)), private_use)
         };
-        script_tags =
-            parse_private_use_subtag(s, private_use, max_script, b"-hbsc", u8::to_ascii_lowercase)
-                .map(|t| alloc::vec![t]);
-        language_tags = match parse_private_use_subtag(
+        script_override =
+            parse_private_use_subtag(s, private_use, max_script, b"-hbsc", u8::to_ascii_lowercase);
+        if let Some(t) = parse_private_use_subtag(
             s,
             private_use,
             max_language,
             b"-hbot",
             u8::to_ascii_uppercase,
         ) {
-            Some(t) => alloc::vec![t],
-            None if max_language > 0 => tags_from_language(s, limit, max_language),
-            None => Vec::new(),
-        };
-    }
-    let script_tags = script_tags.unwrap_or_else(|| {
-        if max_script > 0 {
-            all_tags_from_script(script, max_script)
-        } else {
-            Vec::new()
+            language_out.push_tag(t);
+        } else if max_language > 0 {
+            tags_from_language(s, limit, max_language, language_out);
         }
-    });
-    (script_tags, language_tags)
+    }
+    if let Some(t) = script_override {
+        script_out.push_tag(t);
+    } else if max_script > 0 {
+        all_tags_from_script(script, max_script, script_out);
+    }
 }
 
 fn to_tags(v: Vec<u32>) -> Vec<Tag> {
     v.into_iter().map(Tag::from_u32).collect()
+}
+
+pub(crate) fn ot_tags_from_script_and_language_inline(
+    script: Option<Script>,
+    language: Option<&Language>,
+) -> (
+    [Tag; MAX_TAGS_PER_SCRIPT],
+    usize,
+    [Tag; MAX_TAGS_PER_LANGUAGE],
+    usize,
+) {
+    let raw = script.map_or(SCRIPT_INVALID, |s| u32::from_be_bytes(s.tag()));
+    let mut script_out = StackTags::<MAX_TAGS_PER_SCRIPT>::new();
+    let mut language_out = StackTags::<MAX_TAGS_PER_LANGUAGE>::new();
+    tags_from_raw(
+        raw,
+        language.map(|l| l.as_str().as_bytes()),
+        MAX_TAGS_PER_SCRIPT,
+        MAX_TAGS_PER_LANGUAGE,
+        &mut script_out,
+        &mut language_out,
+    );
+    (
+        script_out.buf,
+        script_out.len,
+        language_out.buf,
+        language_out.len,
+    )
 }
 
 /// The OpenType script and language system tags to look up for a
@@ -542,11 +624,10 @@ pub fn ot_tags_from_script_and_language(
     script: Option<Script>,
     language: Option<&Language>,
 ) -> (Vec<Tag>, Vec<Tag>) {
-    ot_tags_from_script_and_language_max(
-        script,
-        language,
-        MAX_TAGS_PER_SCRIPT,
-        MAX_TAGS_PER_LANGUAGE,
+    let (s_buf, s_len, l_buf, l_len) = ot_tags_from_script_and_language_inline(script, language);
+    (
+        s_buf.get(..s_len).unwrap_or_default().to_vec(),
+        l_buf.get(..l_len).unwrap_or_default().to_vec(),
     )
 }
 
@@ -560,11 +641,15 @@ pub fn ot_tags_from_script_and_language_max(
     max_language: usize,
 ) -> (Vec<Tag>, Vec<Tag>) {
     let raw = script.map_or(SCRIPT_INVALID, |s| u32::from_be_bytes(s.tag()));
-    let (s, l) = tags_from_raw(
+    let mut s = Vec::new();
+    let mut l = Vec::new();
+    tags_from_raw(
         raw,
         language.map(|l| l.as_str().as_bytes()),
         max_script,
         max_language,
+        &mut s,
+        &mut l,
     );
     (to_tags(s), to_tags(l))
 }
@@ -656,10 +741,12 @@ pub fn ot_tags_to_script_and_language(
 ) -> (Option<Script>, Option<Language>) {
     let raw_tag = script_tag.to_u32();
     let raw_script = tag_to_script(raw_tag);
-    let (primary, _) = tags_from_raw(raw_script, None, 1, 0);
+    let mut primary = StackTags::<1>::new();
+    let mut lang = StackTags::<0>::new();
+    tags_from_raw(raw_script, None, 1, 0, &mut primary, &mut lang);
     let language = tag_to_language(language_tag.unwrap_or(OT_TAG_DEFAULT_LANGUAGE).to_u32())
         .and_then(|l| {
-            if primary.first() == Some(&raw_tag) {
+            if primary.len > 0 && primary.buf.first().map(|t| t.to_u32()) == Some(raw_tag) {
                 return Some(l);
             }
             let s = l.as_str().as_bytes();
