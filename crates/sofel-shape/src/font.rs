@@ -852,57 +852,66 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         if !self.has_fast_vertical_metrics() || !self.font.has_vertical_metrics() {
             return false;
         }
-        let Some(c) = self.advance_cache.as_deref_mut() else {
-            return false;
-        };
-        let Some(vc) = c.vertical.as_mut() else {
-            return false;
-        };
         let scale = self.scale.scale;
         let font = self.font;
         let varied = self.varied;
         let instance = self.instance;
-        let scratch = &mut c.scratch;
+        if let Some(c) = self.advance_cache.as_deref_mut()
+            && let Some(vc) = c.vertical.as_mut()
+        {
+            let scratch = &mut c.scratch;
+            for (&glyph, p) in glyphs.iter().zip(pos) {
+                let (adv, (ox, oy)) = match vc.v_metrics(glyph) {
+                    Some(m) => m,
+                    None => {
+                        let adv = match vc.v_advance(glyph) {
+                            Some(a) => a,
+                            None => {
+                                let a = if varied {
+                                    instance.scaled_v_advance_with_scratch(
+                                        &scale,
+                                        GlyphId(glyph),
+                                        scratch,
+                                    )
+                                } else {
+                                    instance.scaled_v_advance(&scale, GlyphId(glyph))
+                                };
+                                vc.put_v_advance(glyph, a);
+                                a
+                            }
+                        };
+                        let o = match vc.v_origin(glyph) {
+                            Some(o) => o,
+                            None => {
+                                let o = if !varied {
+                                    scale.v_origin_scaled(font, GlyphId(glyph), |_| None)
+                                } else {
+                                    instance.scaled_v_origin_with_scratch(
+                                        &scale,
+                                        GlyphId(glyph),
+                                        |_| None,
+                                        scratch,
+                                    )
+                                };
+                                vc.put_v_origin(glyph, o.0, o.1);
+                                o
+                            }
+                        };
+                        (adv, o)
+                    }
+                };
+                p.y_advance = adv;
+                p.x_offset = p.x_offset.wrapping_sub(ox);
+                p.y_offset = p.y_offset.wrapping_sub(oy);
+            }
+            return true;
+        }
+        if varied {
+            return false;
+        }
         for (&glyph, p) in glyphs.iter().zip(pos) {
-            let (adv, (ox, oy)) = match vc.v_metrics(glyph) {
-                Some(m) => m,
-                None => {
-                    let adv = match vc.v_advance(glyph) {
-                        Some(a) => a,
-                        None => {
-                            let a = if varied {
-                                instance.scaled_v_advance_with_scratch(
-                                    &scale,
-                                    GlyphId(glyph),
-                                    scratch,
-                                )
-                            } else {
-                                instance.scaled_v_advance(&scale, GlyphId(glyph))
-                            };
-                            vc.put_v_advance(glyph, a);
-                            a
-                        }
-                    };
-                    let o = match vc.v_origin(glyph) {
-                        Some(o) => o,
-                        None => {
-                            let o = if !varied {
-                                scale.v_origin_scaled(font, GlyphId(glyph), |_| None)
-                            } else {
-                                instance.scaled_v_origin_with_scratch(
-                                    &scale,
-                                    GlyphId(glyph),
-                                    |_| None,
-                                    scratch,
-                                )
-                            };
-                            vc.put_v_origin(glyph, o.0, o.1);
-                            o
-                        }
-                    };
-                    (adv, o)
-                }
-            };
+            let adv = instance.scaled_v_advance(&scale, GlyphId(glyph));
+            let (ox, oy) = scale.v_origin_scaled(font, GlyphId(glyph), |_| None);
             p.y_advance = adv;
             p.x_offset = p.x_offset.wrapping_sub(ox);
             p.y_offset = p.y_offset.wrapping_sub(oy);
@@ -959,13 +968,14 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         &mut self,
         glyph: u32,
         horizontal: bool,
+        h_extents: Option<sofel_font::FontExtents>,
         tmp_scratch: &mut Option<GlyphScratch>,
     ) -> Option<(i32, i32)> {
         if horizontal {
             self.subfont
                 .map_or(Some((0, 0)), |font| font.horizontal_origin(glyph))
         } else {
-            self.lookup_v_origin(glyph, tmp_scratch)
+            self.lookup_v_origin(glyph, h_extents, tmp_scratch)
         }
     }
 
@@ -978,10 +988,17 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         output: &mut [(i32, i32)],
     ) {
         let mut tmp_scratch = None;
-        let mut lookup = |direction| {
+        let mut lookup = |direction: bool| {
+            let h_extents = (!direction
+                && self.subfont.is_none()
+                && !self.font.has_vertical_metrics()
+                && !self.font.has_direct_vertical_origins())
+            .then(|| self.instance.scaled_h_extents(&self.scale.scale));
             let mut found = true;
             for (glyph, origin) in glyphs.clone().zip(output.iter_mut()) {
-                if let Some(value) = self.lookup_origin(glyph, direction, &mut tmp_scratch) {
+                if let Some(value) =
+                    self.lookup_origin(glyph, direction, h_extents, &mut tmp_scratch)
+                {
                     *origin = value;
                 } else {
                     found = false;
@@ -1022,6 +1039,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     fn lookup_v_origin(
         &mut self,
         glyph: u32,
+        h_extents: Option<sofel_font::FontExtents>,
         tmp_scratch: &mut Option<GlyphScratch>,
     ) -> Option<(i32, i32)> {
         let instance = self.instance;
@@ -1039,6 +1057,31 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 };
                 raw.map(|e| scale.scale.scale_glyph_extents(e))
             };
+            if owner.is_none()
+                && let Some(h) = h_extents
+            {
+                let x = if !varied {
+                    scale.scale.h_advance(font, GlyphId(glyph)) / 2
+                } else {
+                    let adv = if let Some(c) = advance_cache.as_deref_mut() {
+                        instance.advance_with_scratch(GlyphId(glyph), &mut c.scratch)
+                    } else {
+                        let scratch = tmp_scratch.get_or_insert_with(GlyphScratch::default);
+                        instance.advance_with_scratch(GlyphId(glyph), scratch)
+                    };
+                    #[allow(clippy::cast_possible_wrap)]
+                    let adv_i32 = adv as i32;
+                    scale.scale.em_scale_x(adv_i32) / 2
+                };
+                let advance = i64::from(h.ascender).saturating_sub(i64::from(h.descender));
+                let y = get_ext(GlyphId(glyph)).map_or(h.ascender, |bounds| {
+                    let value = i64::from(bounds.y_bearing)
+                        .saturating_add(advance.saturating_add(i64::from(bounds.height)) >> 1);
+                    i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+                        .unwrap_or(0)
+                });
+                return Some((x, y));
+            }
             let (mut x, mut y) = if !varied {
                 instance.scaled_v_origin(&scale.scale, GlyphId(glyph), get_ext)
             } else if let Some(c) = advance_cache.as_deref_mut() {

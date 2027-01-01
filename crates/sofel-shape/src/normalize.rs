@@ -661,23 +661,22 @@ fn normalize_with(
                 | NormalizationMode::ComposedDiacriticsNoShortCircuit
         )
     {
-        buffer.clear_output();
         let count = buffer.len;
         let mut starter = 0usize;
-        let _ = buffer.next_glyph();
-        while buffer.idx < count {
-            let idx = buffer.idx;
+        let mut idx = 1usize;
+        while idx < count {
             if buffer.soa.is_unicode_mark_at(idx) {
                 let cur_cc = buffer.soa.modified_combining_class_at(idx);
                 let cur_cp = buffer.soa.codepoint_at(idx);
-                let prev_idx = buffer.out_len.wrapping_sub(1);
-                let prev_cc = buffer.out_soa().modified_combining_class_at(prev_idx);
-                let starter_cp = buffer.out_soa().codepoint_at(starter);
+                let prev_idx = idx.wrapping_sub(1);
+                let prev_cc = buffer.soa.modified_combining_class_at(prev_idx);
+                let starter_cp = buffer.soa.codepoint_at(starter);
                 if (starter == prev_idx || prev_cc < cur_cc)
                     && let Some(composed) = c.compose(starter_cp, cur_cp)
                     && let Some(glyph) = nominal_glyph(font, composed)
                 {
-                    if !buffer.next_glyph() {
+                    buffer.clear_output();
+                    if !buffer.next_glyphs(idx.wrapping_add(1)) {
                         break;
                     }
                     let out_len = buffer.out_len;
@@ -689,18 +688,52 @@ fn normalize_with(
                     out_soa.set_glyph_index_at(starter, glyph);
                     set_unicode_props_soa(out_soa, starter, &mut flags);
                     buffer.scratch_flags = flags;
-                    continue;
+                    break;
                 }
             }
-            if !buffer.next_glyph() {
-                break;
+            if buffer.soa.modified_combining_class_at(idx) == 0 {
+                starter = idx;
             }
-            let prev_idx = buffer.out_len.wrapping_sub(1);
-            if buffer.out_soa().modified_combining_class_at(prev_idx) == 0 {
-                starter = prev_idx;
-            }
+            idx = idx.wrapping_add(1);
         }
-        buffer.sync();
+        if buffer.have_output {
+            while buffer.idx < count {
+                let idx = buffer.idx;
+                if buffer.soa.is_unicode_mark_at(idx) {
+                    let cur_cc = buffer.soa.modified_combining_class_at(idx);
+                    let cur_cp = buffer.soa.codepoint_at(idx);
+                    let prev_idx = buffer.out_len.wrapping_sub(1);
+                    let prev_cc = buffer.out_soa().modified_combining_class_at(prev_idx);
+                    let starter_cp = buffer.out_soa().codepoint_at(starter);
+                    if (starter == prev_idx || prev_cc < cur_cc)
+                        && let Some(composed) = c.compose(starter_cp, cur_cp)
+                        && let Some(glyph) = nominal_glyph(font, composed)
+                    {
+                        if !buffer.next_glyph() {
+                            break;
+                        }
+                        let out_len = buffer.out_len;
+                        buffer.merge_out_clusters(starter, out_len);
+                        buffer.out_len = buffer.out_len.wrapping_sub(1);
+                        let mut flags = buffer.scratch_flags;
+                        let out_soa = buffer.out_soa_mut();
+                        out_soa.set_codepoint_at(starter, composed);
+                        out_soa.set_glyph_index_at(starter, glyph);
+                        set_unicode_props_soa(out_soa, starter, &mut flags);
+                        buffer.scratch_flags = flags;
+                        continue;
+                    }
+                }
+                if !buffer.next_glyph() {
+                    break;
+                }
+                let prev_idx = buffer.out_len.wrapping_sub(1);
+                if buffer.out_soa().modified_combining_class_at(prev_idx) == 0 {
+                    starter = prev_idx;
+                }
+            }
+            buffer.sync();
+        }
     }
 }
 

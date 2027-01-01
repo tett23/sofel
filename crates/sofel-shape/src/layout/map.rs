@@ -170,6 +170,7 @@ pub(crate) struct MapBuilder<'l, 'a> {
     pub(crate) script_index: [Option<usize>; 2],
     pub(crate) language_index: [Option<usize>; 2],
     pub(crate) variations_index: [VariationSelection; 2],
+    feature_indices: [Option<Vec<(Tag, u16)>>; 2],
     current_stage: [usize; 2],
     feature_infos: Vec<FeatureInfo>,
     stages: [Vec<StageInfo>; 2],
@@ -202,6 +203,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 layout.gpos.select_language(script1, language_tags),
             ],
             variations_index: [VariationSelection::default(), VariationSelection::default()],
+            feature_indices: [None, None],
             current_stage: [0, 0],
             feature_infos: Vec::with_capacity(64),
             stages: [Vec::new(), Vec::new()],
@@ -250,22 +252,39 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         }
     }
 
+    fn ensure_feature_indices(&mut self, table: usize) -> &[(Tag, u16)] {
+        let slot = if table == GSUB {
+            &mut self.feature_indices[0]
+        } else {
+            &mut self.feature_indices[1]
+        };
+        slot.get_or_insert_with(|| {
+            if table == GSUB {
+                self.layout
+                    .gsub
+                    .features_map(self.script_index[0], self.language_index[0])
+            } else {
+                self.layout
+                    .gpos
+                    .features_map(self.script_index[1], self.language_index[1])
+            }
+        })
+    }
+
     /// `has_feature`.
-    pub(crate) fn has_feature(&self, tag: Tag) -> bool {
+    pub(crate) fn has_feature(&mut self, tag: Tag) -> bool {
         self.has_gsub_feature(tag)
             || self
-                .layout
-                .gpos
-                .language_find_feature(self.script_index[1], self.language_index[1], tag)
-                .is_some()
+                .ensure_feature_indices(GPOS)
+                .binary_search_by_key(&tag, |f| f.0)
+                .is_ok()
     }
 
     /// Whether `GSUB` has `tag` in the selected script and language.
-    pub(crate) fn has_gsub_feature(&self, tag: Tag) -> bool {
-        self.layout
-            .gsub
-            .language_find_feature(self.script_index[0], self.language_index[0], tag)
-            .is_some()
+    pub(crate) fn has_gsub_feature(&mut self, tag: Tag) -> bool {
+        self.ensure_feature_indices(GSUB)
+            .binary_search_by_key(&tag, |f| f.0)
+            .is_ok()
     }
 
     /// Tag of `GSUB`'s required feature, if any.
@@ -416,12 +435,16 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         }
 
         let feature_indices = [
-            self.layout
-                .gsub
-                .features_map(self.script_index[0], self.language_index[0]),
-            self.layout
-                .gpos
-                .features_map(self.script_index[1], self.language_index[1]),
+            self.feature_indices[0].take().unwrap_or_else(|| {
+                self.layout
+                    .gsub
+                    .features_map(self.script_index[0], self.language_index[0])
+            }),
+            self.feature_indices[1].take().unwrap_or_else(|| {
+                self.layout
+                    .gpos
+                    .features_map(self.script_index[1], self.language_index[1])
+            }),
         ];
 
         // Allocate bits now; the low bits hold the glyph flags.
