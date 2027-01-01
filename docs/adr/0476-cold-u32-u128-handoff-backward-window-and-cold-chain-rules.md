@@ -1,6 +1,6 @@
 # ADR 0476: 冷状態 `u32 -> u128` 引き継ぎ、逆連鎖単一ウィンドウ共有、および冷文脈規則列の事前解決
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
