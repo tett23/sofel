@@ -96,14 +96,15 @@ pub(crate) enum ShaperData {
 }
 
 /// A hook that runs on the buffer.
-pub(crate) type BufferHook = fn(&ShapePlan<'_>, &mut Buffer, &ShapeFont<'_, '_, '_, '_>);
+pub(crate) type BufferHook = fn(&ShapePlan<'_>, &mut Buffer, &ShapeFont<'_, '_, '_, '_, '_>);
 /// A hook that may query glyph metrics, which fill the font's scratch.
-pub(crate) type MetricsHook = fn(&ShapePlan<'_>, &mut Buffer, &mut ShapeFont<'_, '_, '_, '_>);
+pub(crate) type MetricsHook = fn(&ShapePlan<'_>, &mut Buffer, &mut ShapeFont<'_, '_, '_, '_, '_>);
 
 /// A shaper's decomposition (`decompose`).
-pub(crate) type DecomposeFn = fn(&NormalizeContext<'_, '_, '_, '_, '_>, u32) -> Option<(u32, u32)>;
+pub(crate) type DecomposeFn =
+    fn(&NormalizeContext<'_, '_, '_, '_, '_, '_>, u32) -> Option<(u32, u32)>;
 /// A shaper's composition (`compose`).
-pub(crate) type ComposeFn = fn(&NormalizeContext<'_, '_, '_, '_, '_>, u32, u32) -> Option<u32>;
+pub(crate) type ComposeFn = fn(&NormalizeContext<'_, '_, '_, '_, '_, '_>, u32, u32) -> Option<u32>;
 
 /// The hooks and settings of a shaper (`hb_ot_shaper_t`), at the places
 /// HarfBuzz calls them.

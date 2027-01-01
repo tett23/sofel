@@ -411,7 +411,7 @@ pub(crate) fn setup_masks_plan(ap: &ArabicPlan, buffer: &mut Buffer) {
 }
 
 /// `setup_masks_arabic`.
-fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
+fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_, '_>) {
     if let ShaperData::Arabic(ap) = &plan.data {
         setup_masks_plan(ap, buffer);
     }
@@ -420,7 +420,7 @@ fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, 
 /// `arabic_fallback_shape`.
 fn fallback_shape(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) -> bool {
     let ShaperData::Arabic(ap) = &plan.data else {
@@ -437,7 +437,11 @@ fn fallback_shape(
 
 /// `record_stch`: after `stch`, the multiplied glyphs are tiles, odd
 /// components repeating.
-fn record_stch(plan: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) -> bool {
+fn record_stch(
+    plan: &ShapePlan<'_>,
+    _: &ShapeFont<'_, '_, '_, '_, '_>,
+    buffer: &mut Buffer,
+) -> bool {
     let ShaperData::Arabic(ap) = &plan.data else {
         return false;
     };
@@ -489,7 +493,7 @@ const STCH_MAX_GLYPHS: u32 = 256;
 
 /// `apply_stch`: the tiles of each stretch repeated to fill the rest of
 /// the word, in two passes (measure, then cut).
-fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
+fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_, '_>) {
     if buffer.scratch_flags & HAS_STCH == 0 {
         return;
     }
@@ -670,7 +674,7 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
 fn postprocess_glyphs(
     _: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &mut ShapeFont<'_, '_, '_, '_>,
+    font: &mut ShapeFont<'_, '_, '_, '_, '_>,
 ) {
     apply_stch(buffer, font);
 }

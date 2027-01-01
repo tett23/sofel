@@ -2183,7 +2183,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     pub fn v_origin(
         &self,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        mut extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
         let scale = HbScale::unscaled(self.font);
         self.scaled_v_origin(&scale, glyph, |g| {
@@ -2196,7 +2196,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         &self,
         scale: &HbScale,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
         if !self.location.hb_nonzero {
             if self.font.vorg.is_some() || self.font.vmetrics.has_data() {
@@ -2219,7 +2219,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         &self,
         scale: &HbScale,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
         scratch: &mut crate::GlyphScratch,
     ) -> (i32, i32) {
         #[allow(clippy::cast_possible_wrap)]
@@ -2286,7 +2286,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         &self,
         scale: &HbScale,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        mut extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
     ) -> i32 {
         if !self.font.vmetrics.has_data() {
             let h = self.scaled_h_extents(scale);

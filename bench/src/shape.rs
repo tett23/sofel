@@ -224,7 +224,7 @@ fn properties(b: &UnicodeBuffer, direction: Option<Direction>) -> ResolvedProper
 struct Shaper<'a, 'loc, 'source> {
     font: Font<'a>,
     location: &'loc Location<'source>,
-    boxes: HbExtents<'a, 'loc, 'source>,
+    boxes: Option<HbExtents<'a, 'loc, 'source>>,
     scale: Scale,
     plans: Vec<(ResolvedProperties, ShapePlan<'a>)>,
 }
@@ -241,7 +241,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
         Shaper {
             font,
             location,
-            boxes: HbExtents::new(font.instance(location)),
+            boxes: None,
             scale: Scale::unscaled(&font),
             plans: Vec::new(),
         }
@@ -260,7 +260,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
     }
 
     /// Shapes one line with a plan made before.
-    fn shape(&self, b: UnicodeBuffer, direction: Option<Direction>) -> GlyphBuffer {
+    fn shape(&mut self, b: UnicodeBuffer, direction: Option<Direction>) -> GlyphBuffer {
         let props = properties(&b, direction);
         let plan = &self
             .plans
@@ -268,8 +268,14 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
             .find(|(k, _)| *k == props)
             .expect("a plan for every line")
             .1;
-        let boxes = |g: GlyphId| self.boxes.glyph_extents(g);
-        sofel_shape::shape_with_extents(self.instance(), &self.scale, plan, b, &boxes)
+        let instance = self.font.instance(self.location);
+        let boxes = &mut self.boxes;
+        let mut extents = |g: GlyphId| {
+            boxes
+                .get_or_insert_with(|| HbExtents::new(instance))
+                .glyph_extents(g)
+        };
+        sofel_shape::shape_with_extents_mut(instance, &self.scale, plan, b, &mut extents)
     }
 }
 
@@ -369,17 +375,22 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
             first,
             &mut || {
                 let font = Font::new(&bytes, 0).expect("sofel opens the font");
-                let boxes = HbExtents::new(font.default_instance());
+                let instance = font.default_instance();
+                let mut boxes = None;
                 let mut u = UnicodeBuffer::new();
                 u.push_utf8(&text[start..], 0, Some(len));
-                let plan =
-                    ShapePlan::new(font.default_instance(), properties(&u, p.direction), &[]);
-                let g = sofel_shape::shape_with_extents(
-                    font.default_instance(),
+                let plan = ShapePlan::new(instance, properties(&u, p.direction), &[]);
+                let mut extents = |g: GlyphId| {
+                    boxes
+                        .get_or_insert_with(|| HbExtents::new(instance))
+                        .glyph_extents(g)
+                };
+                let g = sofel_shape::shape_with_extents_mut(
+                    instance,
                     &Scale::unscaled(&font),
                     &plan,
                     u,
-                    &|g| boxes.glyph_extents(g),
+                    &mut extents,
                 );
                 checksum(&g)
             },

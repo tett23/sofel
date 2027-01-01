@@ -402,7 +402,7 @@ impl HbScale {
         &self,
         font: &Font<'_>,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        mut extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
         self.v_origin_scaled(font, glyph, |g| {
             extents(g).map(|e| self.scale_glyph_extents(e))
@@ -416,7 +416,7 @@ impl HbScale {
         &self,
         font: &Font<'_>,
         glyph: GlyphId,
-        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+        mut extents: impl FnMut(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
         let x = self.h_advance(font, glyph) / 2;
         if let Some(vorg) = font.vorg {

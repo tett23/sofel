@@ -479,10 +479,10 @@ fn iter_match_kept(
 }
 
 /// The apply context (`hb_ot_apply_context_t`).
-pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+pub(crate) struct ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> {
     pub(crate) table: usize,
     pub(crate) plan: &'p ShapePlan<'a>,
-    pub(crate) font: &'f ShapeFont<'f, 'g, 'l, 's>,
+    pub(crate) font: &'f ShapeFont<'e, 'f, 'g, 'l, 's>,
     pub(crate) buffer: &'b mut Buffer,
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
@@ -512,13 +512,13 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     iter_context_synced: bool,
 }
 
-impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> {
     pub(crate) fn new(
         table: usize,
         plan: &'p ShapePlan<'a>,
-        font: &'f ShapeFont<'f, 'g, 'l, 's>,
+        font: &'f ShapeFont<'e, 'f, 'g, 'l, 's>,
         buffer: &'b mut Buffer,
-    ) -> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+    ) -> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> {
         let direction = buffer.direction;
         let mut c = ApplyContext {
             table,
@@ -2452,7 +2452,7 @@ fn add_rules_mask(
 /// glyph; `None` when there is no list.
 #[inline]
 fn apply_by_rules<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -2638,7 +2638,7 @@ fn apply_by_rules<'a>(
 
 /// Tries the units of `list` with a bit in every mask, in order.
 fn apply_units<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -2720,7 +2720,7 @@ const NW_IN_LIG_ERR: u8 = 1 << 4;
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_units_tail<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -3224,7 +3224,7 @@ struct PackedRuleWinner<'a> {
 
 #[inline(never)]
 fn try_packed_chain_trie<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     sub_start: usize,
     glyph: u32,
     list: rules::List,
@@ -3307,7 +3307,7 @@ fn try_packed_chain_trie<'a>(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_packed_chain_units<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -4152,7 +4152,7 @@ struct RuleClassWinner<'a> {
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_rule_classes_units<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -4511,7 +4511,7 @@ fn apply_rule_classes_units<'a>(
 
 #[inline(always)]
 fn apply_one_unit<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -4598,7 +4598,7 @@ fn apply_one_unit<'a>(
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn apply_chain_coverages_unit<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
@@ -4712,7 +4712,7 @@ fn apply_chain_coverages_unit<'a>(
 /// tries the rules of one subtable again and again.
 #[inline]
 fn rule_match<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     sub_start: usize,
     pos: u32,
 ) -> RuleMatch<'a> {
@@ -4728,7 +4728,7 @@ fn rule_match<'a>(
 }
 
 fn read_rule_match<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     sub_start: usize,
     pos: u32,
 ) -> RuleMatch<'a> {
@@ -5024,7 +5024,7 @@ fn note_glyph(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyp
 /// `index` in order, the first that applies winning; each is tried only
 /// when its digest may have the current glyph, except the only one.
 pub(crate) fn accel_apply(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     use_cache: bool,
 ) -> bool {
@@ -5317,7 +5317,7 @@ fn ensure_lazy_subs_for_apply<'a>(
 
 #[inline]
 fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     cur_cp: u32,
 ) -> Option<bool> {
@@ -5371,7 +5371,7 @@ fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
 /// A lookup at the current glyph.
 #[inline]
 fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     sub_start: usize,
     sub_len: usize,
@@ -5392,7 +5392,7 @@ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
 /// covers it.
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     sub_start: usize,
     sub_len: usize,
@@ -5404,7 +5404,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_lazy_subtables_with_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     sub_start: usize,
     sub_len: usize,
@@ -5691,7 +5691,7 @@ fn apply_lazy_subtables_with_win<'p, 'a, const TRACK_UNSAFE: bool>(
 #[cfg_attr(debug_assertions, inline(never))]
 #[allow(clippy::too_many_arguments)]
 fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     pos: usize,
     meta: &LazySubMeta,
@@ -5786,7 +5786,7 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
 #[cfg_attr(debug_assertions, inline(never))]
 #[allow(clippy::too_many_arguments)]
 fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     pos: usize,
     meta: &LazySubMeta,
@@ -5888,7 +5888,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
 }
 
 fn apply_raw_lookup_at<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
 ) -> bool {
     if c.table == GSUB {
@@ -5938,7 +5938,7 @@ fn apply_raw_lookup_at<const TRACK_UNSAFE: bool>(
 }
 
 fn accel_apply_mode<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     _use_cache: bool,
 ) -> bool {
@@ -5997,7 +5997,7 @@ enum LigBase {
 
 #[inline(always)]
 fn match_input_check_at(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     i: usize,
     first_lig_id: u8,
     first_lig_comp: u8,
@@ -6994,7 +6994,7 @@ where
 /// `count - 1` values. `Ok((end, total_component_count))` on a match;
 /// `Err(unsafe_to)` otherwise.
 pub(crate) fn match_input<'p>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
     positions: &mut MatchPositions,
@@ -7114,7 +7114,7 @@ pub(crate) fn match_input<'p>(
 
 /// `ligate_input`.
 pub(crate) fn ligate_input(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     match_end: usize,
     lig_glyph: u32,
@@ -7207,7 +7207,7 @@ pub(crate) fn ligate_input(
 
 /// `match_backtrack`: `Ok(start)` or `Err(unsafe_from)`.
 pub(crate) fn match_backtrack<'p>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
 ) -> Result<usize, usize> {
@@ -7310,7 +7310,7 @@ pub(crate) fn match_backtrack<'p>(
 
 /// `match_lookahead`: `Ok(end)` or `Err(unsafe_to)`.
 pub(crate) fn match_lookahead<'p>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
     start: usize,
@@ -7497,7 +7497,7 @@ impl NeighborWindow {
     }
 
     #[inline]
-    fn ensure_back(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, need: usize) {
+    fn ensure_back(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>, need: usize) {
         let bl = c.buffer.backtrack_len();
         if !self.back_init {
             self.init_back(bl);
@@ -7563,7 +7563,7 @@ impl NeighborWindow {
     }
 
     #[inline]
-    fn ensure_fore(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, need: usize) {
+    fn ensure_fore(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>, need: usize) {
         let len = c.buffer.len;
         let per_syl = c.table == GSUB && c.per_syllable;
         if !self.fore_init {
@@ -7632,7 +7632,7 @@ impl NeighborWindow {
     #[allow(clippy::too_many_arguments)]
     fn check_chain_prefilter(
         &mut self,
-        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
         bt_len: usize,
         in_len: usize,
         la_len: usize,
@@ -7707,7 +7707,7 @@ impl NeighborWindow {
     #[allow(clippy::too_many_arguments)]
     fn check_chain_id_anchor(
         &mut self,
-        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
         id: ContextSubtableId,
         bt_len: usize,
         in_len: usize,
@@ -7932,7 +7932,7 @@ fn step_fore_win_entry(
 }
 
 pub(crate) fn match_backtrack_win<'p, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
     win: Option<&mut NeighborWindow>,
@@ -8085,7 +8085,7 @@ pub(crate) fn match_backtrack_win<'p, const TRACK_UNSAFE: bool>(
 }
 
 fn match_input_win<'p, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
     positions: &mut MatchPositions,
@@ -8269,7 +8269,7 @@ fn match_input_win<'p, const TRACK_UNSAFE: bool>(
 }
 
 pub(crate) fn match_lookahead_win<'p, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     matcher: MatchFn<'p>,
     start: usize,
@@ -8452,7 +8452,7 @@ enum LookupSource<'a> {
 
 /// `apply_lookup`: applies the nested lookups of a matched rule.
 pub(crate) fn apply_lookup(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     records: LookupRecords<'_>,
     match_end: usize,
@@ -8468,7 +8468,7 @@ pub(crate) fn apply_lookup(
 }
 
 fn apply_lookup_from(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     source: LookupSource<'_>,
     match_end: usize,
@@ -8493,7 +8493,7 @@ fn copy_within_slice(s: &mut [usize], from: usize, to: usize, n: usize) {
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_lookup_from_spill(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     mut count: usize,
     source: LookupSource<'_>,
     mut end: i64,
@@ -8646,7 +8646,7 @@ fn apply_lookup_from_spill(
 }
 
 fn apply_lookup_from_slice(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     mut count: usize,
     source: LookupSource<'_>,
     match_end: usize,
@@ -8915,7 +8915,7 @@ impl<'a> RuleMatch<'a> {
         }
     }
     #[inline]
-    fn input_val(&self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, cp: u32) -> u32 {
+    fn input_val(&self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>, cp: u32) -> u32 {
         match *self {
             RuleMatch::Glyphs => cp,
             RuleMatch::Classes {
@@ -8926,7 +8926,7 @@ impl<'a> RuleMatch<'a> {
     #[inline]
     fn chain_classes(
         &self,
-        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
         cp: u32,
     ) -> (u32, u32) {
         match *self {
@@ -8952,7 +8952,7 @@ impl<'a> RuleMatch<'a> {
 
 /// `context_apply_lookup_win`.
 fn context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     count: usize,
     input: MatchFn<'p>,
     records: LookupRecords<'_>,
@@ -8987,7 +8987,7 @@ fn context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
 
 /// `Rule::apply`.
 fn rule_apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     r: &Rule<'a>,
     m: RuleMatch<'a>,
 ) -> bool {
@@ -8995,7 +8995,7 @@ fn rule_apply<'a>(
 }
 
 fn rule_apply_win<'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     r: &Rule<'a>,
     m: RuleMatch<'a>,
     win: Option<&mut NeighborWindow>,
@@ -9012,7 +9012,7 @@ fn rule_apply_win<'a, const TRACK_UNSAFE: bool>(
 /// The skippy iterator's first two glyphs for the rule set fast path:
 /// `None` to take the slow path, else `(first_cp, unsafe_to1, second_cp, unsafe_to2)`.
 fn fast_path_glyphs(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
 ) -> Option<(Option<u32>, usize, Option<u32>, usize)> {
     let idx = c.buffer.idx;
     c.iter_reset(Which::Context, idx);
@@ -9047,7 +9047,7 @@ fn fast_path_glyphs(
 
 /// `RuleSet::apply`, with HarfBuzz's fast path for more than four rules.
 fn rule_set_apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     sets: &RuleSets<'a>,
     index: usize,
     m: RuleMatch<'a>,
@@ -9126,7 +9126,7 @@ fn rule_set_apply<'a>(
 
 /// `ContextFormat1`..`ContextFormat5` and the coverage formats 3 and 6.
 pub(crate) fn apply_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
@@ -9138,7 +9138,7 @@ pub(crate) fn apply_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
 /// Applies `SequenceContext` on the cold path when the current glyph is
 /// already known to be covered by the subtable's primary coverage.
 pub(crate) fn apply_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
     win: Option<&mut NeighborWindow>,
 ) -> bool {
@@ -9147,7 +9147,7 @@ pub(crate) fn apply_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[inline(always)]
 fn apply_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
@@ -9268,7 +9268,7 @@ fn apply_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: boo
 
 /// `chain_context_apply_lookup_win`.
 fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
     backtrack: (usize, MatchFn<'p>),
     input: (usize, MatchFn<'p>),
     lookahead: (usize, MatchFn<'p>),
@@ -9387,7 +9387,7 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
 
 /// `ChainRule::apply`.
 fn chain_rule_apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     r: &ChainRule<'a>,
     m: RuleMatch<'a>,
 ) -> bool {
@@ -9395,7 +9395,7 @@ fn chain_rule_apply<'a>(
 }
 
 fn chain_rule_apply_win<'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     r: &ChainRule<'a>,
     m: RuleMatch<'a>,
     win: Option<&mut NeighborWindow>,
@@ -9440,7 +9440,7 @@ struct TrieSearchMemo<'a, const CAP: usize> {
 }
 
 impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
-    fn new(c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, m: RuleMatch<'a>) -> Self {
+    fn new(c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>, m: RuleMatch<'a>) -> Self {
         let idx = c.buffer.idx;
         let (bt_cd_idx, in_cd_idx, la_cd_idx) = match m {
             RuleMatch::Glyphs => (None, None, None),
@@ -9502,7 +9502,7 @@ impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
 
     fn ensure_input_sym(
         &mut self,
-        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
         step: usize, // 0 => 2nd input glyph (in_pos[1])
     ) -> Option<u16> {
         let target_idx = step.wrapping_add(1);
@@ -9594,7 +9594,7 @@ impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
 
     fn next_lookahead_sym(
         &mut self,
-        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
         after_pos: usize,
     ) -> Option<(u16, usize)> {
         c.iter_reset(Which::Context, after_pos);
@@ -9638,7 +9638,7 @@ impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
 
     fn check_backtrack(
         &mut self,
-        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
         expected: &[u16],
     ) -> Option<usize> {
         let count = expected.len();
@@ -9703,7 +9703,7 @@ impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
 }
 
 fn trie_search_with_plan<'a, const CAP: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'_>,
     memo: &mut TrieSearchMemo<'a, CAP>,
     node_idx: u32,
@@ -9813,7 +9813,7 @@ fn trie_search_with_plan<'a, const CAP: usize>(
 }
 
 fn trie_search_with_lazy<'a, const CAP: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     set_idx: usize,
     memo: &mut TrieSearchMemo<'a, CAP>,
     node_idx: u32,
@@ -9993,7 +9993,7 @@ fn trie_search_with_lazy<'a, const CAP: usize>(
 
 #[inline]
 fn ruleset_digest_matches(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     m: RuleMatch<'_>,
     first_cp: u32,
     digest_in: u64,
@@ -10031,7 +10031,7 @@ fn ruleset_digest_matches(
 #[cold]
 #[inline(never)]
 fn try_chain_trie_plan_large<'p, 'a>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'p>,
     m: RuleMatch<'a>,
     root: u32,
@@ -10064,7 +10064,7 @@ fn try_chain_trie_plan_large<'p, 'a>(
 
 #[inline(never)]
 fn try_chain_trie_plan_apply<'p, 'a>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'p>,
     m: RuleMatch<'a>,
     first_cp: u32,
@@ -10111,7 +10111,7 @@ fn try_chain_trie_plan_apply<'p, 'a>(
 #[cold]
 #[inline(never)]
 fn try_chain_trie_lazy_large<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     set_idx: usize,
     m: RuleMatch<'a>,
     root: u32,
@@ -10151,7 +10151,7 @@ fn try_chain_trie_lazy_large<'a>(
 
 #[inline(never)]
 fn try_chain_trie_lazy_apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     set_idx: usize,
     m: RuleMatch<'a>,
     first_cp: u32,
@@ -10201,7 +10201,7 @@ fn try_chain_trie_lazy_apply<'a>(
 /// `ChainRuleSet::apply`, using `ChainRuleTrie`, `ruleset_digest`, and `PosClassMemo` (ADR 0256).
 #[cfg_attr(debug_assertions, inline(never))]
 fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     sets: &ChainRuleSets<'a>,
     index: usize,
     m: RuleMatch<'a>,
@@ -10249,7 +10249,7 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[cfg_attr(debug_assertions, inline(never))]
 fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool, const TRIE_ONLY: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     sets: &ChainRuleSets<'a>,
     index: usize,
     subtable: usize,
@@ -10408,7 +10408,7 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool, const TRIE_ONLY: bool>(
 #[cold]
 #[inline(never)]
 fn check_trie_lazy_long_bt<'a, const CAP: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     memo: &mut TrieSearchMemo<'a, CAP>,
     set_idx: usize,
     rule_idx: usize,
@@ -10429,7 +10429,7 @@ fn check_trie_lazy_long_bt<'a, const CAP: usize>(
 }
 
 fn apply_flat_rule_slices<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     bt: &[u16],
     inp: &[u16],
     la: &[u16],
@@ -10504,12 +10504,12 @@ fn apply_flat_rule_slices<'a>(
 }
 
 fn apply_compiled_chain_rules_plan<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'p>,
     m: RuleMatch<'a>,
 ) -> bool {
     let apply_flat =
-        |c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>, r: &FlatChainRule| -> bool {
+        |c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>, r: &FlatChainRule| -> bool {
             let bt = view.slice_u16(r.backtrack_start, r.backtrack_len);
             let inp = view.slice_u16(r.input_start, r.input_len);
             let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
@@ -10620,7 +10620,7 @@ fn apply_compiled_chain_rules_plan<'p, 'a, const TRACK_UNSAFE: bool>(
 #[cold]
 #[inline(never)]
 fn copy_and_apply_long<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     set_idx: usize,
     rule_idx: usize,
     m: RuleMatch<'a>,
@@ -10664,7 +10664,7 @@ fn copy_and_apply_long<'a>(
 /// Executes a compiled rule set stored in `LazyLayoutCache`. Returns `None` only
 /// if a rule exceeds stack slice limits and must fall back to the raw iterator.
 fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     set_idx: usize,
     m: RuleMatch<'a>,
 ) -> Option<bool> {
@@ -10679,7 +10679,7 @@ fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
         )
     };
     let copy_and_apply =
-        |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, rule_idx: usize| -> Option<bool> {
+        |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>, rule_idx: usize| -> Option<bool> {
             let mut bt_buf = [0u16; 8];
             let mut inp_buf = [0u16; 8];
             let mut la_buf = [0u16; 8];
@@ -10853,7 +10853,7 @@ fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
 }
 
 fn match_u16_item(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     cp: u32,
     want: u16,
     m: RuleMatch<'_>,
@@ -10881,7 +10881,7 @@ fn match_u16_item(
 }
 
 fn match_input_u16<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     count: usize,
     expected: &[u16],
     m: RuleMatch<'a>,
@@ -10955,7 +10955,7 @@ fn match_input_u16<'a>(
 }
 
 fn match_lookahead_u16<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     expected: &[u16],
     m: RuleMatch<'a>,
     start: usize,
@@ -10983,7 +10983,7 @@ fn match_lookahead_u16<'a>(
 }
 
 fn match_backtrack_u16<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     expected: &[u16],
     m: RuleMatch<'a>,
 ) -> Result<usize, usize> {
@@ -11018,7 +11018,7 @@ fn match_backtrack_u16<'a>(
 }
 
 fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     mut rules: impl Iterator<Item = R>,
     records: usize,
     m: RuleMatch<'a>,
@@ -11153,7 +11153,7 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
 
 /// `ChainContextFormat1`..`ChainContextFormat5`.
 pub(crate) fn apply_chain_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
@@ -11165,7 +11165,7 @@ pub(crate) fn apply_chain_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
 /// Applies `ChainedSequenceContext` on the cold path when the current glyph
 /// is already known to be covered by the subtable's primary coverage.
 pub(crate) fn apply_chain_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
     win: Option<&mut NeighborWindow>,
 ) -> bool {
@@ -11174,7 +11174,7 @@ pub(crate) fn apply_chain_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[inline(always)]
 fn apply_chain_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
@@ -11265,7 +11265,7 @@ fn apply_chain_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERE
 #[cfg_attr(debug_assertions, inline(never))]
 #[allow(clippy::too_many_arguments)]
 fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     glyph: GlyphId,
     backtrack: CoverageArray<'a>,
     input: CoverageArray<'a>,
@@ -11372,7 +11372,7 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: 
 
 #[inline(always)]
 fn advance_to_next_match<const USE_PRESENT: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
 ) -> bool {
@@ -11529,7 +11529,7 @@ fn advance_to_next_match<const USE_PRESENT: bool>(
 /// What of the lookup the pair cache keeps. A lookup of pairs is kept when
 /// every subtable adds to the advance or the horizontal offset of the first
 /// glyph and does nothing else, and no sum comes near the limits of an `i32`.
-fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept {
+fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept {
     let plan = c.plan;
     let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
         return Kept::Nothing;
@@ -11578,7 +11578,7 @@ fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept 
 /// `apply_forward` of a cursive lookup whose anchor deltas the pair cache keeps.
 #[inline(never)]
 fn apply_cursives(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
 ) -> bool {
@@ -11635,7 +11635,7 @@ fn apply_cursives(
 
 /// `apply_forward` of a lookup of marks whose offsets the pair cache keeps.
 fn apply_marks(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
     kind: Kept,
@@ -11703,7 +11703,7 @@ const KNOWN_FALLBACK: usize = usize::MAX.wrapping_sub(1);
 /// any pair applied and either `KNOWN_DONE`, `KNOWN_FALLBACK`, or the adjacent
 /// second glyph position `pos = idx + 1` where the cache missed.
 fn apply_known_pairs(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     limit: u32,
 ) -> (bool, usize) {
@@ -11841,7 +11841,7 @@ fn apply_known_pairs(
 
 /// `apply_forward` of a lookup whose results the pair cache keeps.
 fn apply_pairs(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
 ) -> bool {
@@ -11947,7 +11947,7 @@ fn apply_pairs(
 
 /// `apply_forward`.
 fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
     mut lazy_subs: Option<(usize, usize, bool)>,
@@ -12015,7 +12015,7 @@ fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
 
 /// `apply_backward`.
 fn apply_backward<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
     mut lazy_subs: Option<(usize, usize, bool)>,
@@ -12070,7 +12070,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
 /// `apply_string`.
 #[inline]
 fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     props: u32,
     reverse: bool,
@@ -12105,7 +12105,7 @@ fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
 /// `hb_ot_layout_substitute_lookup` for a lookup a shaper built, not in
 /// the font (the Arabic fallback lookups of ADR 0024).
 pub(crate) fn apply_synthesized_gsub<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     props: u32,
     subtables: &[(
         sofel_font::read::gsub::SubstSubtable<'a>,
@@ -12202,7 +12202,7 @@ pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Bu
 fn apply_present<const TRACK_UNSAFE: bool>(
     table: usize,
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     let (Some(stages), Some(lookups), Some(all)) = (
@@ -12269,7 +12269,7 @@ fn apply_present<const TRACK_UNSAFE: bool>(
 #[allow(clippy::too_many_arguments)]
 fn apply_present_with_parsed_cache<const TABLE: usize, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     stages: &[super::map::StageMap],
     lookups: &[super::map::LookupMap],
@@ -12293,7 +12293,7 @@ fn apply_present_with_parsed_cache<const TABLE: usize, const TRACK_UNSAFE: bool>
 #[allow(clippy::too_many_arguments)]
 fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'a>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     stages: &[super::map::StageMap],
     lookups: &[super::map::LookupMap],
@@ -12480,7 +12480,7 @@ struct ShortWarmHit {
 #[inline(never)]
 fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     stages: &[super::map::StageMap],
     lookups: &[super::map::LookupMap],
@@ -12543,7 +12543,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
         let mut c = ApplyContext::new(GSUB, plan, font, buffer);
         c.buffer.prepare_deferred_output();
         c.buffer.clean_tail = c.buffer.len;
-        let run_short_gsub = |c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        let run_short_gsub = |c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
                               index: usize,
                               props: u32,
                               reverse: bool,
@@ -13344,7 +13344,7 @@ fn active_mask_cold<M: ColdMask, const N: usize>(buffer: &Buffer, mask: Mask) ->
 
 #[inline]
 fn filter_props_mask<M: ColdMask>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     active_mask: M,
     props: u32,
 ) -> M {
@@ -13372,7 +13372,7 @@ fn filter_props_mask<M: ColdMask>(
 #[cold]
 #[inline(never)]
 fn refresh_cold_gsub_scratch<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     raw: Lookup<'a>,
     props: u32,
     scratch: &mut ColdScratch<SubstSubtable<'a>, M>,
@@ -13412,7 +13412,7 @@ fn refresh_cold_gsub_scratch<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N:
 
 #[allow(clippy::too_many_arguments)]
 fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     raw: Lookup<'a>,
     index: usize,
     props: u32,
@@ -13530,7 +13530,7 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
 }
 
 fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     index: usize,
     scratch: &ColdScratch<SubstSubtable<'a>, M>,
     union_hit_mask: M,
@@ -13630,7 +13630,7 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
 }
 
 fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool, M: ColdMask>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     scratch: &ColdScratch<PosSubtable<'a>, M>,
     union_hit_mask: M,
 ) -> bool {
@@ -13815,7 +13815,7 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     raw: Lookup<'a>,
     index: usize,
     lookup_mask: Mask,
@@ -13888,7 +13888,7 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     raw: Lookup<'a>,
     index: usize,
     lookup_mask: Mask,
@@ -14060,7 +14060,7 @@ fn skip_gpos_short<const TRACK_UNSAFE: bool>(
 pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     table: usize,
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
@@ -14137,7 +14137,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
 fn apply_map_fallback<const TRACK_UNSAFE: bool>(
     table: usize,
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     use_lazy: bool,
 ) {
@@ -14174,7 +14174,7 @@ fn buffer_mask_pair(buffer: &Buffer) -> (u32, u32) {
 fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     table: usize,
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     use_lazy: bool,
     start_stage: usize,

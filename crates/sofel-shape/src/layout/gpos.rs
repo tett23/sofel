@@ -36,7 +36,7 @@ const IGNORE_FLAGS: u32 = 0x000E;
 
 #[inline]
 fn cached_variation_delta(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     outer: u16,
     inner: u16,
 ) -> f32 {
@@ -66,7 +66,7 @@ fn cached_variation_delta(
 
 #[inline]
 fn cached_x_device_delta(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     device: Option<&Device<'_>>,
 ) -> i32 {
     let Some(dev) = device else { return 0 };
@@ -79,7 +79,7 @@ fn cached_x_device_delta(
 
 #[inline]
 fn cached_y_device_delta(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     device: Option<&Device<'_>>,
 ) -> i32 {
     let Some(dev) = device else { return 0 };
@@ -92,7 +92,7 @@ fn cached_y_device_delta(
 
 #[inline]
 fn cached_x_device_fdelta(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     device: Option<&Device<'_>>,
 ) -> f32 {
     let Some(dev) = device else { return 0.0 };
@@ -110,7 +110,7 @@ fn cached_x_device_fdelta(
 
 #[inline]
 fn cached_y_device_fdelta(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     device: Option<&Device<'_>>,
 ) -> f32 {
     let Some(dev) = device else { return 0.0 };
@@ -129,7 +129,7 @@ fn cached_y_device_fdelta(
 /// `ValueFormat::apply_value`: adds the record's values to `pos` and
 /// says whether any was not zero.
 fn apply_value(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     v: &ValueRecord<'_>,
     pos: &mut Pos,
 ) -> bool {
@@ -207,7 +207,7 @@ fn anchor(r: AnchorResult<'_>) -> Option<AnchorRef<'_>> {
 
 /// `Anchor::get_anchor`.
 fn get_anchor(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     a: Option<AnchorRef<'_>>,
 ) -> (f32, f32) {
     let font = c.font;
@@ -235,7 +235,7 @@ fn get_anchor(
 
 #[inline(always)]
 pub(crate) fn next_pair_pos<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     idx: usize,
 ) -> Option<usize> {
     let next = idx.wrapping_add(1);
@@ -287,7 +287,7 @@ pub(crate) fn next_pair_pos<const TRACK_UNSAFE: bool>(
 /// avoiding `gpos::parse`, `Coverage::new`, and `ClassDef::new` on every glyph (ADR 0256).
 #[inline]
 pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     sub_slice: &[u8],
     pair_index: Option<u32>,
     pair_cov_map: Option<u32>,
@@ -503,7 +503,7 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
 
 #[inline(always)]
 fn apply_pair_x_advance_dev<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     idx: usize,
     pos: usize,
     adv: i16,
@@ -537,7 +537,7 @@ fn apply_pair_x_advance_dev<const TRACK_UNSAFE: bool>(
 
 #[inline(always)]
 fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     idx: usize,
     pos: usize,
     adv: i16,
@@ -568,7 +568,7 @@ pub(crate) fn is_simple_pair(sub_slice: &[u8]) -> bool {
 
 /// Applies a subtable at the current glyph.
 pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
     lazy_pair_idx: Option<u32>,
@@ -592,7 +592,7 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
 /// Applies a positioning subtable with an optional pre-resolved primary coverage index and shared neighbor window.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
     lazy_pair_idx: Option<u32>,
@@ -618,7 +618,7 @@ pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
 /// Applies a positioning subtable on the cold path when the current glyph is
 /// already known to be covered by the subtable's primary coverage, with an optional neighbor window.
 pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     win: Option<&mut NeighborWindow>,
 ) -> bool {
@@ -628,7 +628,7 @@ pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
     lazy_pair_idx: Option<u32>,
@@ -678,7 +678,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
 
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_single_pos<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     glyph: GlyphId,
     cov_index: Option<u32>,
@@ -714,7 +714,7 @@ fn apply_single_pos<'a>(
 #[cfg_attr(debug_assertions, inline(never))]
 #[allow(clippy::too_many_arguments)]
 fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     glyph: GlyphId,
     index: Option<&super::pair_index::PairIndex>,
@@ -891,7 +891,7 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[inline]
 pub(super) fn prev_cursive_pos<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     idx: usize,
 ) -> Option<usize> {
     let props_no_rtl = c.lookup_props & !u32::from(lookup_flag::RIGHT_TO_LEFT);
@@ -940,7 +940,7 @@ pub(super) fn prev_cursive_pos<const TRACK_UNSAFE: bool>(
 
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     glyph: GlyphId,
     cov_index: Option<u32>,
@@ -1135,7 +1135,7 @@ pub(super) enum MarkTarget {
 /// Finds the glyph that a lookup of marks tries to put the current mark on,
 /// as [`apply_attach_pos`] does for each subtable.
 pub(super) fn mark_target(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     kind: Kept,
 ) -> MarkTarget {
     let idx = c.buffer.idx;
@@ -1195,7 +1195,7 @@ fn marks_go_together(b: &Buffer, mark: usize, on: usize) -> bool {
 /// `MarkLigPos`, which keeps the last base found for the lookup:
 /// `accept` says whether a matching glyph may be used.
 fn find_base<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     accept: impl Fn(&Buffer, usize) -> bool,
 ) -> Option<usize> {
     c.iter_input.set_lookup_props(IGNORE_MARKS);
@@ -1232,7 +1232,7 @@ fn find_base<const TRACK_UNSAFE: bool>(
 
 /// `PairSet::apply` and the tail of `PairPosFormat2::apply`.
 fn apply_pair<const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     v1: &ValueRecord<'_>,
     v2: &ValueRecord<'_>,
     len1: usize,
@@ -1262,7 +1262,7 @@ fn apply_pair<const TRACK_UNSAFE: bool>(
 /// `MarkArray::apply`.
 #[allow(clippy::too_many_arguments)]
 fn mark_array_apply(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     marks: &MarkArray<'_>,
     mark_index: u32,
     row: u32,
@@ -1332,7 +1332,7 @@ pub(crate) fn resolve_cross_offset(
 
 /// `apply_mark_attachment`.
 fn apply_mark_attachment(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     mark_anchor: Option<AnchorRef<'_>>,
     glyph_anchor: Option<AnchorRef<'_>>,
     glyph_pos: usize,
@@ -1348,7 +1348,7 @@ fn apply_mark_attachment(
 
 /// Attaches the current mark to the glyph at `glyph_pos`, `offset` from it.
 pub(super) fn attach_mark(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     glyph_pos: usize,
     offset: (i32, i32),
 ) {
@@ -1358,7 +1358,7 @@ pub(super) fn attach_mark(
 }
 
 fn place_mark(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     glyph_pos: usize,
     (x, y): (i32, i32),
 ) {
@@ -1432,7 +1432,7 @@ fn reverse_cursive_minor_offset(
 
 /// Applies a horizontal cursive attachment from cached or newly resolved anchor deltas.
 pub(super) fn finish_cursive_horiz(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     i: usize,
     exit_x: i32,
     entry_x: i32,
@@ -1501,7 +1501,7 @@ pub(super) fn finish_cursive_horiz(
 
 /// `apply_cursive_attachment`.
 fn apply_cursive(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     exit: AnchorRef<'_>,
     entry: AnchorRef<'_>,
     i: usize,
