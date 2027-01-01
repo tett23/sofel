@@ -1498,8 +1498,14 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) ascii_cmap: [u32; 128],
     /// Whether the tables that a single short run does not repay are used.
     pub(crate) warm: bool,
+    /// Whether `layout_serial`, `gsub`, `gpos`, and `mark_pages` are synced.
+    pub(crate) tables_synced: bool,
+    /// Bit `i` is set once `GPOS` lookup `i` (< 64) has been inspected for `len == 1`.
+    pub(crate) gpos_len1_known: u64,
+    /// Bit `i` is set when `GPOS` lookup `i` (< 64) has effective type `1`, `7`, or `8`.
+    pub(crate) gpos_len1_possible: u64,
     /// The nominal glyphs of the other characters.
-    wide_cmap: Option<Box<NominalGlyphCache>>,
+    pub(crate) wide_cmap: Option<Box<NominalGlyphCache>>,
     pub(crate) gdef_var_coords: Vec<i32>,
     pub(crate) gdef_var_keys: Vec<u64>,
     pub(crate) gdef_var_vals: Vec<f32>,
@@ -1579,6 +1585,9 @@ impl LazyLayoutCache {
             cmap_serial: 0,
             ascii_cmap: [u32::MAX; 128],
             warm: false,
+            tables_synced: false,
+            gpos_len1_known: 0,
+            gpos_len1_possible: 0,
             wide_cmap: None,
             gdef_var_coords: Vec::new(),
             gdef_var_keys: Vec::new(),
@@ -1647,9 +1656,18 @@ impl LazyLayoutCache {
         cp: u32,
         lookup: impl FnOnce(u32) -> Option<u32>,
     ) -> Option<u32> {
-        let Some(slot) = self.ascii_cmap.get_mut(cp as usize) else {
-            return self
-                .wide_cmap
+        Self::nominal_glyph_parts(&mut self.ascii_cmap, &mut self.wide_cmap, cp, lookup)
+    }
+
+    #[inline(always)]
+    pub(crate) fn nominal_glyph_parts(
+        ascii_cmap: &mut [u32; 128],
+        wide_cmap: &mut Option<Box<NominalGlyphCache>>,
+        cp: u32,
+        lookup: impl FnOnce(u32) -> Option<u32>,
+    ) -> Option<u32> {
+        let Some(slot) = ascii_cmap.get_mut(cp as usize) else {
+            return wide_cmap
                 .get_or_insert_with(|| Box::new(NominalGlyphCache::new()))
                 .get_or_insert_with(cp, lookup);
         };
@@ -1666,6 +1684,9 @@ impl LazyLayoutCache {
 
     #[inline]
     pub(crate) fn sync_gdef_key(&mut self, layout_serial: u64, mark_set_count: usize) {
+        if self.tables_synced && self.layout_serial == layout_serial {
+            return;
+        }
         if self.layout_serial != layout_serial {
             self.reset_layout(layout_serial);
         }
@@ -1786,6 +1807,9 @@ impl LazyLayoutCache {
     }
 
     fn reset_tables(&mut self) {
+        self.tables_synced = false;
+        self.gpos_len1_known = 0;
+        self.gpos_len1_possible = 0;
         for g in &mut self.glyph_lookups {
             g.clear();
         }
@@ -1829,6 +1853,7 @@ impl LazyLayoutCache {
             self.reset_layout(layout_serial);
         }
         if self.gsub.len() != gsub_count {
+            self.tables_synced = false;
             self.gsub.resize_with(gsub_count, || None);
         }
     }
@@ -1841,6 +1866,9 @@ impl LazyLayoutCache {
         gpos_count: usize,
         mark_set_count: usize,
     ) {
+        if self.tables_synced && self.layout_serial == layout_serial {
+            return;
+        }
         if self.layout_serial != layout_serial {
             self.reset_layout(layout_serial);
         }
@@ -1849,10 +1877,13 @@ impl LazyLayoutCache {
         }
         if self.gpos.len() != gpos_count {
             self.gpos.resize_with(gpos_count, || None);
+            self.gpos_len1_known = 0;
+            self.gpos_len1_possible = 0;
         }
         if self.mark_pages.set_count() != mark_set_count {
             self.mark_pages.reset(mark_set_count);
         }
+        self.tables_synced = true;
     }
 
     #[inline]
@@ -2656,64 +2687,76 @@ impl Buffer {
         if item_len > 0x7FFF_FFFF / 8 {
             return;
         }
-        let unit = core::mem::size_of::<U::Unit>();
-        if !self.ensure(self.len.wrapping_add(item_len.wrapping_mul(unit) / 4)) {
-            return;
-        }
         let replacement = self.replacement;
-        if self.len == 0 && item_offset > 0 {
-            self.context_len[0] = 0;
-            let mut prev = item_offset;
-            while prev > 0 && self.context_len[0] < CONTEXT_LENGTH {
-                let Some((u, n)) = text.get(..prev).and_then(|t| U::prev(t, replacement)) else {
+        let next = if self.len == 0
+            && item_offset == 0
+            && item_len < self.room
+            && let (Some(tail), Some(cps), Some(clusters)) = (
+                text.get(..item_len),
+                self.soa.codepoints.get_mut(..self.room.saturating_sub(1)),
+                self.soa.clusters.get_mut(..self.room.saturating_sub(1)),
+            ) {
+            let (consumed, n_added) = U::add_chunk(tail, replacement, cps, clusters, 0);
+            self.len = n_added;
+            if self.shaper_dirty_len > 0 {
+                self.soa.wipe_shaper(0, n_added.min(self.shaper_dirty_len));
+            }
+            consumed
+        } else {
+            let unit = core::mem::size_of::<U::Unit>();
+            if !self.ensure(self.len.wrapping_add(item_len.wrapping_mul(unit) / 4)) {
+                return;
+            }
+            if self.len == 0 && item_offset > 0 {
+                self.context_len[0] = 0;
+                let mut prev = item_offset;
+                while prev > 0 && self.context_len[0] < CONTEXT_LENGTH {
+                    let Some((u, n)) = text.get(..prev).and_then(|t| U::prev(t, replacement))
+                    else {
+                        break;
+                    };
+                    prev = prev.saturating_sub(n);
+                    let k = self.context_len[0];
+                    if let Some(slot) = self.context[0].get_mut(k) {
+                        *slot = u;
+                    }
+                    self.context_len[0] = k.wrapping_add(1);
+                }
+            }
+            let end = item_offset.wrapping_add(item_len);
+            let mut next = item_offset;
+            let first = self.len;
+            while next < end {
+                // As many as fit without growing; `ensure` keeps one item free.
+                let at = self.len;
+                let most = self.room.saturating_sub(1).max(at);
+                let (Some(tail), Some(cps), Some(clusters)) = (
+                    text.get(next..end),
+                    self.soa.codepoints.get_mut(at..most),
+                    self.soa.clusters.get_mut(at..most),
+                ) else {
                     break;
                 };
-                prev = prev.saturating_sub(n);
-                let k = self.context_len[0];
-                if let Some(slot) = self.context[0].get_mut(k) {
-                    *slot = u;
+                let (consumed, n_added) = U::add_chunk(tail, replacement, cps, clusters, next);
+                next = next.wrapping_add(consumed);
+                self.len = at.wrapping_add(n_added);
+                if next < end && !self.ensure(self.len.wrapping_add(1)) {
+                    // Nothing more fits; the rest is read for the context.
+                    next = end;
                 }
-                self.context_len[0] = k.wrapping_add(1);
             }
-        }
-        let end = item_offset.wrapping_add(item_len);
-        let mut next = item_offset;
-        let first = self.len;
-        while next < end {
-            // As many as fit without growing; `ensure` keeps one item free.
-            let at = self.len;
-            let most = self.room.saturating_sub(1).max(at);
-            let (Some(tail), Some(cps), Some(clusters)) = (
-                text.get(next..end),
-                self.soa.codepoints.get_mut(at..most),
-                self.soa.clusters.get_mut(at..most),
-            ) else {
-                break;
-            };
-            let (consumed, n_added) = U::add_chunk(tail, replacement, cps, clusters, next);
-            next = next.wrapping_add(consumed);
-            self.len = at.wrapping_add(n_added);
-            if next < end && !self.ensure(self.len.wrapping_add(1)) {
-                // Nothing more fits; the rest is read for the context.
-                next = end;
+            if self.shaper_dirty_len > 0 && first < self.shaper_dirty_len {
+                self.soa
+                    .wipe_shaper(first, self.len.min(self.shaper_dirty_len));
             }
-        }
-        if self.shaper_dirty_len > 0 && first < self.shaper_dirty_len {
-            self.soa
-                .wipe_shaper(first, self.len.min(self.shaper_dirty_len));
-        }
-        self.context_len[1] = 0;
-        while next < text_len && self.context_len[1] < CONTEXT_LENGTH {
-            let Some((u, n)) = text.get(next..).and_then(|t| U::next(t, replacement)) else {
-                break;
-            };
-            let k = self.context_len[1];
-            if let Some(slot) = self.context[1].get_mut(k) {
-                *slot = u;
-            }
-            self.context_len[1] = k.wrapping_add(1);
-            next = next.wrapping_add(n);
-        }
+            next
+        };
+        self.context_len[1] = if next < text_len {
+            text.get(next..)
+                .map_or(0, |t| U::add_context(t, replacement, &mut self.context[1]))
+        } else {
+            0
+        };
     }
 
     /// `ensure`: room for `size` items.

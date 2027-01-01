@@ -489,6 +489,58 @@ fn decompose_multi_char_cluster(
     }
 }
 
+#[inline(always)]
+pub(crate) fn might_short_circuit_plan(plan: &ShapePlan<'_>) -> bool {
+    let mut mode = plan.funcs().normalization_preference;
+    if mode == NormalizationMode::Auto {
+        mode = NormalizationMode::ComposedDiacritics;
+    }
+    mode != NormalizationMode::Decomposed
+        && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit
+}
+
+#[inline(always)]
+fn normalize_short_cached(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) -> Option<usize> {
+    let count = buffer.len;
+    let lc = buffer
+        .lazy_cache
+        .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
+    lc.sync_cmap(font.font.serial());
+    let mut done = 0usize;
+    if let (Some(cps), Some(colds)) = (
+        buffer.soa.codepoints.get(..count),
+        buffer.soa.cold.get_mut(..count),
+    ) {
+        for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            match lc.nominal_glyph(cp, |cp| font.nominal_glyph(cp)) {
+                Some(g) => cold.glyph_index = g,
+                None => break,
+            }
+            done = done.wrapping_add(1);
+        }
+    }
+    Some(done)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn normalize_from_done(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    done: usize,
+) {
+    let mut lc = buffer
+        .lazy_cache
+        .take()
+        .unwrap_or_else(|| Box::new(LazyLayoutCache::new()));
+    lc.sync_cmap(font.font.serial());
+    normalize_with_short_done(plan, buffer, font, done, &mut |font, cp| {
+        lc.nominal_glyph(cp, |cp| font.nominal_glyph(cp))
+    });
+    buffer.lazy_cache = Some(lc);
+}
+
 /// `_hb_ot_shape_normalize`.
 pub(crate) fn normalize(
     plan: &ShapePlan<'_>,
@@ -501,6 +553,16 @@ pub(crate) fn normalize(
     if !font.has_subfont()
         && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 256)
     {
+        if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 && might_short_circuit_plan(plan)
+        {
+            if let Some(done) = normalize_short_cached(buffer, font) {
+                if done == buffer.len && buffer.scratch_flags & scratch::HAS_CGJ == 0 {
+                    return;
+                }
+                normalize_from_done(plan, buffer, font, done);
+            }
+            return;
+        }
         let mut lc = buffer
             .lazy_cache
             .take()
@@ -512,6 +574,46 @@ pub(crate) fn normalize(
         buffer.lazy_cache = Some(lc);
     } else {
         normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
+    }
+}
+
+fn normalize_with_short_done(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    done: usize,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+) {
+    let mut mode = plan.funcs().normalization_preference;
+    if mode == NormalizationMode::Auto {
+        mode = NormalizationMode::ComposedDiacritics;
+    }
+    let c = NormalizeContext { plan, font };
+    let might_short_circuit = mode != NormalizationMode::Decomposed
+        && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit;
+    let count = buffer.len;
+    if done < count {
+        buffer.clear_output();
+        buffer.out_len = done;
+        buffer.idx = done;
+        while buffer.idx < count && buffer.successful {
+            decompose_current_character(&c, buffer, might_short_circuit, nominal_glyph);
+        }
+        buffer.sync();
+    }
+    if buffer.scratch_flags & scratch::HAS_CGJ != 0 {
+        let count = buffer.len;
+        let mut i = 1usize;
+        while i.wrapping_add(1) < count {
+            let next_cc = buffer.soa.modified_combining_class_at(i.wrapping_add(1));
+            if buffer.soa.codepoint_at(i) == 0x034F
+                && (next_cc == 0
+                    || buffer.soa.modified_combining_class_at(i.wrapping_sub(1)) <= next_cc)
+            {
+                buffer.soa.unhide_at(i);
+            }
+            i = i.wrapping_add(1);
+        }
     }
 }
 
