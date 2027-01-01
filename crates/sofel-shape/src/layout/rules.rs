@@ -90,6 +90,8 @@ pub(crate) struct List {
     pub(crate) long: bool,
     /// Whether any unit is a class-based `ChainRulePacked` (`width == 2`).
     pub(crate) has_packed_classes: bool,
+    /// Whether any unit is a class-based `Rule(2)` (`SequenceContext::Classes`).
+    pub(crate) has_rule_classes: bool,
     /// Bitmask of `SIDE_*` sides any unit in this list may inspect.
     pub(crate) side_mask: u8,
 }
@@ -125,6 +127,7 @@ pub(crate) struct Rules {
     units: Vec<Unit>,
     /// The lists turned away since the units were full.
     refused: u32,
+    ready: bool,
 }
 
 /// A side of the current glyph and the glyph there that the lookup does not
@@ -170,6 +173,12 @@ impl Rules {
         self.units.clear();
         self.wide.clear();
         self.refused = 0;
+        self.ready = false;
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready
     }
 
     /// Takes the memory of the first tables, for runs after a first one that
@@ -194,6 +203,7 @@ impl Rules {
         if self.units.capacity() == 0 {
             self.units.reserve(256);
         }
+        self.ready = true;
     }
 
     #[inline(always)]
@@ -244,32 +254,29 @@ impl Rules {
         let start = self.units.len();
         if start > MAX_UNITS - MAX_LIST {
             self.refused = self.refused.saturating_add(1);
+            if self.refused > MAX_REFUSED {
+                self.ready = false;
+            }
             return None;
         }
         let mut has_packed_classes = false;
+        let mut has_rule_classes = false;
         for (subtable, index, s) in subtables.clone() {
             let sub_u16 = u16::try_from(subtable).ok()?;
             let before = self.units.len();
-            let mut sub_packed_classes = false;
-            if push_rules(
-                &mut self.units,
-                table,
-                glyph,
-                sub_u16,
-                index,
-                &s,
-                &mut sub_packed_classes,
-            )
-            .is_none()
+            if let Some((sub_packed_classes, sub_rule_classes)) =
+                push_rules(&mut self.units, table, glyph, sub_u16, index, &s)
             {
+                has_packed_classes |= sub_packed_classes;
+                has_rule_classes |= sub_rule_classes;
+            } else {
                 self.units.truncate(before);
                 self.units.push(whole(sub_u16, &s));
-            } else {
-                has_packed_classes |= sub_packed_classes;
             }
         }
         if self.units.len().wrapping_sub(start) > MAX_LIST {
             has_packed_classes = false;
+            has_rule_classes = false;
             self.units.truncate(start);
             for (subtable, _, s) in subtables {
                 let sub_u16 = u16::try_from(subtable).ok()?;
@@ -367,6 +374,7 @@ impl Rules {
             contextual,
             long: len > 64,
             has_packed_classes,
+            has_rule_classes,
             side_mask,
         };
         self.lists.put(key, list, MAX_LISTS);
@@ -388,6 +396,9 @@ impl Rules {
         let first = self.wide.len();
         if list.long && first > MAX_WIDE - MAX_LIST / 64 - 1 {
             self.refused = self.refused.saturating_add(1);
+            if self.refused > MAX_REFUSED {
+                self.ready = false;
+            }
             return None;
         }
         if list.long {
@@ -488,7 +499,8 @@ fn offset_in(table: &[u8], part: &[u8]) -> Option<usize> {
     (at.checked_add(part.len())? <= table.len()).then_some(at)
 }
 
-/// Adds the rules of a subtable; `None` when they cannot be listed.
+/// Adds the rules of a subtable; returns `(has_packed_classes, has_rule_classes)`,
+/// or `None` when they cannot be listed.
 fn push_rules(
     units: &mut Vec<Unit>,
     table: &[u8],
@@ -496,8 +508,9 @@ fn push_rules(
     subtable: u16,
     index: u32,
     s: &Subtable<'_>,
-    has_packed_classes: &mut bool,
-) -> Option<()> {
+) -> Option<(bool, bool)> {
+    let mut has_packed_classes = false;
+    let mut has_rule_classes = false;
     let mut push = |set: &[u8], offset: u32, kind: UnitKind| -> Option<()> {
         let at = offset_in(table, set)?.checked_add(offset as usize)?;
         units.push(Unit {
@@ -510,10 +523,10 @@ fn push_rules(
     match s {
         Subtable::Ligature(SubstSubtable::Ligature { ligature_sets, .. }) => {
             if index as usize >= ligature_sets.len() {
-                return Some(());
+                return Some((false, false));
             }
             let Some(set) = ligature_sets.get(index as usize).ok()? else {
-                return Some(());
+                return Some((false, false));
             };
             for i in 0..set.len().min(MAX_LIST) {
                 if set.get(i).ok()?.is_some() {
@@ -523,26 +536,34 @@ fn push_rules(
             }
         }
         Subtable::Context(s) => {
-            let (sets, set, width) = match s {
+            let (sets, set, width, is_classes) = match s {
                 SequenceContext::Glyphs { rule_sets, .. } => {
-                    (rule_sets, index, rule_sets.value_width())
+                    (rule_sets, index, rule_sets.value_width(), false)
                 }
                 SequenceContext::Classes {
                     class_def,
                     rule_sets,
                     ..
-                } => (rule_sets, class_def.get(glyph), rule_sets.value_width()),
+                } => (
+                    rule_sets,
+                    class_def.get(glyph),
+                    rule_sets.value_width(),
+                    true,
+                ),
                 SequenceContext::Coverages { .. } => return None,
             };
             if set as usize >= sets.len() {
-                return Some(());
+                return Some((false, false));
             }
             let Some(set) = sets.get(set as usize).ok()? else {
-                return Some(());
+                return Some((false, false));
             };
             for i in 0..set.len().min(MAX_LIST) {
                 if set.get(i).ok()?.is_some() {
                     let w = u8::try_from(width).ok()?;
+                    if is_classes && w == 2 {
+                        has_rule_classes = true;
+                    }
                     push(set.data(), set.offset(i)?, UnitKind::Rule(w))?;
                 }
             }
@@ -629,14 +650,14 @@ fn push_rules(
                             anchor_depth,
                         },
                     });
-                    return Some(());
+                    return Some((false, false));
                 }
             };
             if set as usize >= sets.len() {
-                return Some(());
+                return Some((false, false));
             }
             let Some(set) = sets.get(set as usize).ok()? else {
-                return Some(());
+                return Some((false, false));
             };
             for i in 0..set.len().min(MAX_LIST) {
                 if let Some(rule) = set.get(i).ok()? {
@@ -649,7 +670,7 @@ fn push_rules(
                     ) {
                         (Ok(bt), Ok(inp), Ok(la), Ok(rec)) => {
                             if is_classes && w == 2 {
-                                *has_packed_classes = true;
+                                has_packed_classes = true;
                             }
                             UnitKind::ChainRulePacked {
                                 width: w,
@@ -667,7 +688,7 @@ fn push_rules(
         }
         _ => return None,
     }
-    Some(())
+    Some((has_packed_classes, has_rule_classes))
 }
 
 fn covers(coverage: Option<Coverage<'_>>, glyph: Option<GlyphId>) -> bool {

@@ -481,6 +481,7 @@ const MAX_CANDIDATES: usize = 64 * 1024;
 pub(crate) struct Candidates {
     slots: Slots<(u32, u32)>,
     items: Vec<Candidate>,
+    ready: bool,
 }
 
 #[inline(always)]
@@ -493,6 +494,12 @@ impl Candidates {
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.items.clear();
+        self.ready = false;
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready
     }
 
     /// Takes the memory of the first table.
@@ -512,6 +519,7 @@ impl Candidates {
         if self.items.capacity() == 0 {
             self.items.reserve(256);
         }
+        self.ready = true;
     }
 
     /// The list of a lookup and glyph: its start and length.
@@ -539,6 +547,9 @@ impl Candidates {
         if self.items.len() > MAX_CANDIDATES {
             self.items.truncate(start);
             return None;
+        }
+        if self.items.len() > MAX_CANDIDATES / 4 * 3 {
+            self.ready = false;
         }
         let len = self.items.len().wrapping_sub(start);
         let list = (u32::try_from(start).ok()?, u32::try_from(len).ok()?);

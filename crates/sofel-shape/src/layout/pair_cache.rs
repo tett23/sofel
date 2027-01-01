@@ -174,6 +174,7 @@ impl PairCache {
 
     /// Forgets the pairs unless they were for this font, scale and these
     /// coordinates.
+    #[inline(always)]
     pub(crate) fn bind(
         &mut self,
         font_serial: u64,
@@ -181,6 +182,19 @@ impl PairCache {
         ppem: [u32; 2],
         coords: &[i32],
     ) {
+        if self.font_serial == font_serial
+            && self.scale == scale
+            && self.ppem == ppem
+            && ((self.coords.is_empty() && coords.is_empty()) || self.coords.as_slice() == coords)
+        {
+            return;
+        }
+        self.bind_slow(font_serial, scale, ppem, coords);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn bind_slow(&mut self, font_serial: u64, scale: [i32; 2], ppem: [u32; 2], coords: &[i32]) {
         let serial_changed = self.font_serial != font_serial;
         if serial_changed {
             self.font_serial = font_serial;
