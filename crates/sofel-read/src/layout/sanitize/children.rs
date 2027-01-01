@@ -4,7 +4,7 @@ use super::target;
 use crate::{be, gpos::ValueFormat};
 
 #[derive(Clone, Copy)]
-pub(super) struct Budget(usize);
+pub(super) struct Budget(pub(super) usize);
 impl Budget {
     pub(super) fn new(bytes: usize) -> Self {
         Self(bytes.saturating_mul(64).clamp(16384, 0x3fffffff))

@@ -1969,6 +1969,65 @@ fn around(
 }
 
 #[inline(always)]
+fn scan_next_one(
+    plan: &ShapePlan<'_>,
+    lc: &LazyLayoutCache,
+    props: u32,
+    has_di: bool,
+    soa: &SoaColumns,
+    from: usize,
+    len: usize,
+) -> Option<Side> {
+    if props == 0 && !has_di {
+        return Some(if from < len {
+            Side::Next(
+                0,
+                Some(GlyphId(soa.codepoints.get(from).copied().unwrap_or(0))),
+            )
+        } else {
+            Side::Next(0, None)
+        });
+    }
+    const FAR: usize = 8;
+    let limit = len.min(from.saturating_add(FAR));
+    for i in from..limit {
+        match kept_glyph(plan, lc, props, has_di, soa, i) {
+            None => continue,
+            Some(None) => return None,
+            Some(Some(g)) => return Some(Side::Next(0, Some(g))),
+        }
+    }
+    (len.saturating_sub(from) <= FAR).then_some(Side::Next(0, None))
+}
+
+#[inline(always)]
+fn scan_prev_one(
+    plan: &ShapePlan<'_>,
+    lc: &LazyLayoutCache,
+    props: u32,
+    has_di: bool,
+    soa: &SoaColumns,
+    end: usize,
+) -> Option<Side> {
+    if props == 0 && !has_di {
+        let p0 = end
+            .checked_sub(1)
+            .map(|i| GlyphId(soa.codepoints.get(i).copied().unwrap_or(0)));
+        return Some(Side::Prev(0, p0));
+    }
+    const FAR: usize = 8;
+    let start = end.saturating_sub(FAR);
+    for i in (start..end).rev() {
+        match kept_glyph(plan, lc, props, has_di, soa, i) {
+            None => continue,
+            Some(None) => return None,
+            Some(Some(g)) => return Some(Side::Prev(0, Some(g))),
+        }
+    }
+    (end <= FAR).then_some(Side::Prev(0, None))
+}
+
+#[inline(always)]
 fn scan_next_side<const DEEP: bool>(
     plan: &ShapePlan<'_>,
     lc: &LazyLayoutCache,
@@ -1978,16 +2037,8 @@ fn scan_next_side<const DEEP: bool>(
     from: usize,
     len: usize,
 ) -> [Option<Side>; 2] {
-    if !DEEP && props == 0 && !has_di {
-        let n0 = if from < len {
-            Some(Side::Next(
-                0,
-                Some(GlyphId(soa.codepoints.get(from).copied().unwrap_or(0))),
-            ))
-        } else {
-            Some(Side::Next(0, None))
-        };
-        return [n0, None];
+    if !DEEP {
+        return [scan_next_one(plan, lc, props, has_di, soa, from, len), None];
     }
     const FAR: usize = 8;
     let limit = len.min(from.saturating_add(FAR));
@@ -2031,11 +2082,8 @@ fn scan_prev_side<const DEEP: bool>(
     soa: &SoaColumns,
     end: usize,
 ) -> [Option<Side>; 2] {
-    if !DEEP && props == 0 && !has_di {
-        let p0 = end
-            .checked_sub(1)
-            .map(|i| GlyphId(soa.codepoints.get(i).copied().unwrap_or(0)));
-        return [Some(Side::Prev(0, p0)), None];
+    if !DEEP {
+        return [scan_prev_one(plan, lc, props, has_di, soa, end), None];
     }
     const FAR: usize = 8;
     let start = end.saturating_sub(FAR);
@@ -2426,12 +2474,13 @@ fn apply_by_rules<'a>(
         if list.len <= 16 {
             let need_next = (list.side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1)) != 0;
             let need_prev = (list.side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1)) != 0;
-            let b = &*c.buffer;
-            let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
             let props = c.lookup_props;
-            let next_side = if need_next {
-                let lc = b.lazy_cache.as_deref()?;
-                scan_next_side::<false>(
+            let b = &mut *c.buffer;
+            let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+            let lc = b.lazy_cache.as_deref_mut()?;
+            let mut left = u64::MAX;
+            if need_next
+                && let Some(side) = scan_next_one(
                     plan,
                     lc,
                     props,
@@ -2439,26 +2488,8 @@ fn apply_by_rules<'a>(
                     &b.soa,
                     b.idx.wrapping_add(1),
                     b.len,
-                )[0]
-            } else {
-                None
-            };
-            let prev_side = if need_prev {
-                let lc = b.lazy_cache.as_deref()?;
-                let (soa, end) = if !b.have_output {
-                    (&b.soa, b.idx)
-                } else if b.have_separate_output {
-                    (&b.out_soa, b.out_len)
-                } else {
-                    (&b.soa, b.out_len)
-                };
-                scan_prev_side::<false>(plan, lc, props, has_di, soa, end)[0]
-            } else {
-                None
-            };
-            let lc = c.buffer.lazy_cache.as_deref_mut()?;
-            let mut left = u64::MAX;
-            if let Some(side) = next_side {
+                )
+            {
                 let m = match lc.rules.mask(list, side) {
                     Some(m) => m,
                     None => add_rules_mask(plan, lc, table, subs.0, list, side)
@@ -2470,16 +2501,25 @@ fn apply_by_rules<'a>(
                 }
                 masks[0] = m;
             }
-            if let Some(side) = prev_side {
-                let m = match lc.rules.mask(list, side) {
-                    Some(m) => m,
-                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
-                        .unwrap_or(rules::Mask::ALL),
+            if need_prev {
+                let (soa, end) = if !b.have_output {
+                    (&b.soa, b.idx)
+                } else if b.have_separate_output {
+                    (&b.out_soa, b.out_len)
+                } else {
+                    (&b.soa, b.out_len)
                 };
-                if (left & m.bits) == 0 {
-                    return Some(false);
+                if let Some(side) = scan_prev_one(plan, lc, props, has_di, soa, end) {
+                    let m = match lc.rules.mask(list, side) {
+                        Some(m) => m,
+                        None => add_rules_mask(plan, lc, table, subs.0, list, side)
+                            .unwrap_or(rules::Mask::ALL),
+                    };
+                    if (left & m.bits) == 0 {
+                        return Some(false);
+                    }
+                    masks[1] = m;
                 }
-                masks[1] = m;
             }
         } else {
             // The second glyphs are worth a look when there are many rules.
@@ -2590,7 +2630,6 @@ fn apply_one_unit<'a>(
     win: Option<&mut NeighborWindow>,
 ) -> bool {
     c.subtable_index = Some(usize::from(unit.subtable));
-    let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
     match unit.kind {
         UnitKind::Single => {
             c.replace_glyph(unit.value);
@@ -2628,13 +2667,18 @@ fn apply_one_unit<'a>(
             bytes,
             win,
         ),
-        UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
-            .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
+        UnitKind::Ligature(width) => {
+            let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
+            gsub_view::Ligature::new(rule, width.into())
+                .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l))
+        }
         UnitKind::Rule(width) => {
+            let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
             let m = rule_match(c, subs.0, u32::from(unit.subtable));
             Rule::new(rule, width.into()).is_ok_and(|r| rule_apply_win::<false>(c, &r, m, win))
         }
         UnitKind::ChainRule(width) => {
+            let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
             let m = rule_match(c, subs.0, u32::from(unit.subtable));
             ChainRule::new(rule, width.into())
                 .is_ok_and(|r| chain_rule_apply_win::<false>(c, &r, m, win))
@@ -2646,6 +2690,7 @@ fn apply_one_unit<'a>(
             la,
             rec,
         } => {
+            let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
             let m = rule_match(c, subs.0, u32::from(unit.subtable));
             ChainRule::from_raw_counts(
                 rule,
@@ -9353,7 +9398,7 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: 
 }
 
 #[inline(always)]
-fn advance_to_next_match(
+fn advance_to_next_match<const USE_PRESENT: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
@@ -9362,7 +9407,8 @@ fn advance_to_next_match(
     if idx >= len {
         return false;
     }
-    if let Some(lc) = c.buffer.lazy_cache.as_deref()
+    if USE_PRESENT
+        && let Some(lc) = c.buffer.lazy_cache.as_deref()
         && !lc.present.is_empty()
         && let Some(g) = lc.glyph_lookups.get(c.table)
     {
@@ -9566,7 +9612,7 @@ fn apply_cursives(
     c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+    while c.buffer.successful && advance_to_next_match::<true>(c, index, digest) {
         let idx = c.buffer.idx;
         let Some(prev_pos) = super::gpos::prev_cursive_pos::<false>(c, idx) else {
             c.buffer.idx = idx.wrapping_add(1);
@@ -9624,7 +9670,7 @@ fn apply_marks(
     c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+    while c.buffer.successful && advance_to_next_match::<true>(c, index, digest) {
         let idx = c.buffer.idx;
         let mark = c.buffer.soa.codepoint_at(idx);
         let key = match super::gpos::mark_target(c, kind) {
@@ -9854,7 +9900,7 @@ fn apply_pairs(
         let (idx, pos) = if stop == KNOWN_FALLBACK {
             if !c.buffer.successful
                 || c.buffer.idx >= c.buffer.len
-                || !advance_to_next_match(c, index, digest)
+                || !advance_to_next_match::<true>(c, index, digest)
             {
                 break;
             }
@@ -9927,7 +9973,7 @@ fn apply_pairs(
 }
 
 /// `apply_forward`.
-fn apply_forward<const TRACK_UNSAFE: bool>(
+fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
@@ -9941,7 +9987,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
         };
         if has_eager {
             let mut ret = false;
-            while c.buffer.successful && advance_to_next_match(c, index, digest) {
+            while c.buffer.successful && advance_to_next_match::<USE_PRESENT>(c, index, digest) {
                 let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
                 if apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp).unwrap_or(false) {
                     ret = true;
@@ -9963,7 +10009,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
         }
     }
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+    while c.buffer.successful && advance_to_next_match::<USE_PRESENT>(c, index, digest) {
         let applied = if has_lazy {
             let (sub_start, sub_len, use_rules) = match lazy_subs {
                 Some(pair) => pair,
@@ -10050,7 +10096,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
 
 /// `apply_string`.
 #[inline]
-fn apply_string<const TRACK_UNSAFE: bool>(
+fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     props: u32,
@@ -10069,7 +10115,7 @@ fn apply_string<const TRACK_UNSAFE: bool>(
         } else {
             c.buffer.idx = 0;
         }
-        let ret = apply_forward::<TRACK_UNSAFE>(c, index, digest, lazy_subs);
+        let ret = apply_forward::<TRACK_UNSAFE, USE_PRESENT>(c, index, digest, lazy_subs);
         if !in_place {
             c.buffer.sync_with_links(ret);
         }
@@ -10340,7 +10386,7 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
                     c.random = lookup.random;
                     c.per_syllable = lookup.per_syllable;
                     c.buffer.clean_tail = c.buffer.len;
-                    let applied = apply_string::<TRACK_UNSAFE>(
+                    let applied = apply_string::<TRACK_UNSAFE, true>(
                         &mut c,
                         index,
                         props,
@@ -10474,7 +10520,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
         c.random = first_lookup.random;
         c.per_syllable = first_lookup.per_syllable;
         c.buffer.clean_tail = c.buffer.len;
-        let _ = apply_string::<TRACK_UNSAFE>(
+        let _ = apply_string::<TRACK_UNSAFE, false>(
             &mut c,
             hit.index,
             hit.props,
@@ -10521,7 +10567,14 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             c.random = lookup.random;
             c.per_syllable = lookup.per_syllable;
             c.buffer.clean_tail = c.buffer.len;
-            let _ = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, Some(subs));
+            let _ = apply_string::<TRACK_UNSAFE, false>(
+                &mut c,
+                index,
+                props,
+                reverse,
+                digest,
+                Some(subs),
+            );
         }
         return;
     }
@@ -10570,7 +10623,14 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             c.random = lookup.random;
             c.per_syllable = lookup.per_syllable;
             c.buffer.clean_tail = c.buffer.len;
-            let _ = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, Some(subs));
+            let _ = apply_string::<TRACK_UNSAFE, false>(
+                &mut c,
+                index,
+                props,
+                reverse,
+                digest,
+                Some(subs),
+            );
         }
         if let Some(pause) = stage.pause {
             c.buffer.soa.reordered = false;
@@ -11326,7 +11386,8 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
             } else if at > c.buffer.idx && !c.buffer.next_glyphs(at.wrapping_sub(c.buffer.idx)) {
                 break;
             }
-        } else if !c.buffer.successful || !advance_to_next_match(c, index, Digest::full()) {
+        } else if !c.buffer.successful || !advance_to_next_match::<false>(c, index, Digest::full())
+        {
             break;
         }
         let applied = if raw_fallback {
@@ -12260,7 +12321,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                 c.auto_zwnj = lookup.auto_zwnj;
                 c.random = lookup.random;
                 c.per_syllable = lookup.per_syllable;
-                if apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, None)
+                if apply_string::<TRACK_UNSAFE, false>(&mut c, index, props, reverse, digest, None)
                     && table == GSUB
                     && let Some(u) = cold_unique.as_mut()
                 {

@@ -561,8 +561,6 @@ pub(crate) struct ShapeFont<'f, 'a, 'l, 's> {
     pub(crate) instance: Instance<'f, 'a, 'l, 's>,
     pub(crate) font: &'f sofel_font::Font<'a>,
     pub(crate) scale: Scale,
-    x_multf: f32,
-    y_multf: f32,
     extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
     advance_cache: Option<Box<RecycledAdvanceCache>>,
     pub(crate) varied: bool,
@@ -619,13 +617,10 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         if varied && let Some(c) = advance_cache.as_deref_mut() {
             c.bind(&instance);
         }
-        let upem = f32::from(font.hb_units_per_em());
         ShapeFont {
             instance,
             font,
             scale,
-            x_multf: i32_to_f32(scale.scale.x_scale()) / upem,
-            y_multf: i32_to_f32(scale.scale.y_scale()) / upem,
             extents,
             advance_cache,
             varied,
@@ -1179,12 +1174,13 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     pub(crate) fn em_scale_y(&self, v: i16) -> i32 {
         self.scale.scale.em_scale_y(i32::from(v))
     }
-    /// `em_fscale_x`.
-    pub(crate) fn em_fscale_x(&self, v: i16) -> f32 {
-        f32::from(v) * self.x_multf
-    }
-    /// `em_fscale_y`.
-    pub(crate) fn em_fscale_y(&self, v: i16) -> f32 {
-        f32::from(v) * self.y_multf
+    /// `em_fscale_x` and `em_fscale_y`.
+    #[inline]
+    pub(crate) fn em_fscale_xy(&self, x: i16, y: i16) -> (f32, f32) {
+        let upem = f32::from(self.font.hb_units_per_em());
+        (
+            f32::from(x) * (i32_to_f32(self.scale.scale.x_scale()) / upem),
+            f32::from(y) * (i32_to_f32(self.scale.scale.y_scale()) / upem),
+        )
     }
 }
