@@ -1076,14 +1076,18 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if component {
             props |= gprops::MULTIPLIED;
         }
+        let new_gp = if has_classes {
+            (props & gprops::PRESERVE) | gdef_props
+        } else if class_guess != 0 {
+            (props & gprops::PRESERVE) | class_guess
+        } else {
+            props
+        };
         if let Some(gp) = self.buffer.soa.glyph_props.get_mut(cur_idx) {
-            *gp = if has_classes {
-                (props & gprops::PRESERVE) | gdef_props
-            } else if class_guess != 0 {
-                (props & gprops::PRESERVE) | class_guess
-            } else {
-                props
-            };
+            *gp = new_gp;
+        }
+        if new_gp & gprops::MARK != 0 {
+            self.buffer.scratch_flags |= scratch::HAS_MARKS;
         }
     }
 

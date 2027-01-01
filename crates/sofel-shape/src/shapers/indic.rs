@@ -1075,6 +1075,59 @@ fn initial_reordering(
     let Some(ip) = indic_plan(plan) else {
         return false;
     };
+    if buffer.scratch_flags & (scratch::SHAPER0 | scratch::HAS_BROKEN_SYLLABLE) == 0 {
+        let virama_may_appear = ip.virama_glyph != 0 && buffer.digest.may_have(ip.virama_glyph);
+        let post = ip.mask(BLWF) | ip.mask(ABVF) | ip.mask(PSTF);
+        for_each_syllable(buffer, |b, start, end| {
+            let ty = b.soa.syllable_at(start) & 0x0F;
+            if !matches!(
+                ty,
+                syllable::CONSONANT | syllable::VOWEL | syllable::STANDALONE
+            ) {
+                return;
+            }
+            if end.wrapping_sub(start) == 1 && is_consonant(&b.soa, start) {
+                if virama_may_appear {
+                    b.soa.set_shaper_position_at(start, pos::BASE_C);
+                }
+                return;
+            }
+            if end.wrapping_sub(start) > 1 && is_consonant(&b.soa, start) {
+                let mut prev_pos = pos::BASE_C;
+                let mut simple = true;
+                for i in start.wrapping_add(1)..end {
+                    let c = b.soa.shaper_category_at(i);
+                    let p = b.soa.shaper_position_at(i);
+                    if is_consonant(&b.soa, i)
+                        || matches!(c, cat::N | cat::RS | cat::MPST)
+                        || p < prev_pos
+                    {
+                        simple = false;
+                        break;
+                    }
+                    prev_pos = p;
+                }
+                if simple {
+                    if virama_may_appear {
+                        b.soa.set_shaper_position_at(start, pos::BASE_C);
+                    }
+                    if post != 0 {
+                        for m in b
+                            .soa
+                            .masks
+                            .get_mut(start.wrapping_add(1)..end)
+                            .unwrap_or_default()
+                        {
+                            *m |= post;
+                        }
+                    }
+                    return;
+                }
+            }
+            initial_reordering_consonant_syllable(plan, ip, b, start, end);
+        });
+        return false;
+    }
     let ret = insert_dotted_circles(
         font,
         buffer,
@@ -1392,6 +1445,11 @@ fn final_reordering(
         return false;
     }
     if let Some(ip) = indic_plan(plan) {
+        if buffer.scratch_flags & scratch::SHAPER0 == 0
+            && (ip.virama_glyph == 0 || !buffer.digest.may_have(ip.virama_glyph))
+        {
+            return false;
+        }
         for_each_syllable(buffer, |b, start, end| {
             final_reordering_syllable(plan, ip, b, start, end);
         });
