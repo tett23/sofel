@@ -1,6 +1,6 @@
 # ADR 0485: 単一サブテーブル検証直達、冷状態マスク対集約、および継続文字付き短縮整形
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
