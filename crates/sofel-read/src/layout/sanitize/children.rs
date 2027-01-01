@@ -9,19 +9,26 @@ impl Budget {
     pub(super) fn new(bytes: usize) -> Self {
         Self(bytes.saturating_mul(64).clamp(16384, 0x3fffffff))
     }
-    pub(super) fn fits(&self, n: usize) -> bool {
-        n < self.0
-    }
+    #[inline(always)]
     pub(super) fn take(&mut self, n: usize) -> bool {
-        self.0 = self.0.saturating_sub(n);
-        self.0 > 0
+        take_rem(&mut self.0, n)
+    }
+}
+
+#[inline(always)]
+pub(super) fn take_rem(rem: &mut usize, n: usize) -> bool {
+    if *rem > n {
+        *rem = rem.wrapping_sub(n);
+        true
+    } else {
+        *rem = 0;
+        false
     }
 }
 
 #[inline(always)]
 fn covers_u16_rem(base: &[u8], offsets: &[u8], rem: &mut usize) -> bool {
-    *rem = rem.saturating_sub(offsets.len());
-    if *rem == 0 {
+    if !take_rem(rem, offsets.len()) {
         return false;
     }
     let mut prev_off = 0u16;
@@ -32,8 +39,7 @@ fn covers_u16_rem(base: &[u8], offsets: &[u8], rem: &mut usize) -> bool {
             continue;
         }
         if off == prev_off {
-            *rem = rem.saturating_sub(prev_cost);
-            if *rem == 0 {
+            if !take_rem(rem, prev_cost) {
                 return false;
             }
             continue;
@@ -50,8 +56,7 @@ fn covers_u16_rem(base: &[u8], offsets: &[u8], rem: &mut usize) -> bool {
             super::lookups::Cost::Bytes(n) => {
                 prev_off = off;
                 prev_cost = n;
-                *rem = rem.saturating_sub(n);
-                if *rem == 0 {
+                if !take_rem(rem, n) {
                     return false;
                 }
             }
@@ -60,20 +65,20 @@ fn covers_u16_rem(base: &[u8], offsets: &[u8], rem: &mut usize) -> bool {
     true
 }
 
-pub(super) fn covers(base: &[u8], offsets: &[u8], width: usize, budget: &mut Budget) -> bool {
-    if width == 2 {
-        let mut rem = budget.0;
-        let ok = covers_u16_rem(base, offsets, &mut rem);
-        budget.0 = rem;
-        return ok;
-    }
-    if !budget.take(offsets.len()) {
-        return false;
-    }
-    offsets.chunks_exact(width).all(|chunk| {
-        uint(chunk, 0, width)
-            .is_some_and(|off| target(base, off, |d| super::lookups::coverage(d, budget)))
-    })
+pub(super) fn covers(base: &[u8], offsets: &[u8], width: usize, rem: &mut usize) -> bool {
+    let mut local = *rem;
+    let ok = if width == 2 {
+        covers_u16_rem(base, offsets, &mut local)
+    } else {
+        take_rem(&mut local, offsets.len())
+            && offsets.chunks_exact(width).all(|chunk| {
+                uint(chunk, 0, width).is_some_and(|off| {
+                    target(base, off, |d| super::lookups::coverage_rem(d, &mut local))
+                })
+            })
+    };
+    *rem = local;
+    ok
 }
 
 pub(super) fn visit_sets(
@@ -81,53 +86,64 @@ pub(super) fn visit_sets(
     offsets: &[u8],
     set_w: usize,
     rule_w: usize,
-    budget: &mut Budget,
-    mut inner: impl FnMut(&[u8], &mut Budget) -> bool,
+    rem: &mut usize,
+    mut inner: impl FnMut(&[u8], &mut usize) -> bool,
 ) -> bool {
-    if !budget.take(offsets.len()) {
-        return false;
-    }
-    if set_w == 2 && rule_w == 2 {
-        return offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
-            let off = u16::from_be_bytes([a, b]);
-            if off == 0 {
-                return true;
-            }
-            let Some(set_data) = base.get(usize::from(off)..) else {
-                return false;
-            };
-            let Some(&[rc0, rc1]) = set_data.first_chunk::<2>() else {
-                return false;
-            };
-            let r_len = usize::from(u16::from_be_bytes([rc0, rc1])).saturating_mul(2);
-            let Some(rule_offsets) = set_data.get(2..2usize.saturating_add(r_len)) else {
-                return false;
-            };
-            budget.take(r_len)
-                && rule_offsets.as_chunks::<2>().0.iter().all(|&[ra, rb]| {
-                    let r_off = u16::from_be_bytes([ra, rb]);
-                    r_off == 0
-                        || set_data
-                            .get(usize::from(r_off)..)
-                            .is_some_and(|r_data| inner(r_data, budget))
-                })
-        });
-    }
-    offsets.chunks_exact(set_w).all(|chunk| {
-        uint(chunk, 0, set_w).is_some_and(|off| {
-            target(base, off, |set_data| {
-                let Ok((_, rule_offsets)) = counted(set_data, 0, 2, rule_w) else {
-                    return false;
+    let mut local = *rem;
+    let ok = 'check: {
+        if !take_rem(&mut local, offsets.len()) {
+            break 'check false;
+        }
+        if set_w == 2 && rule_w == 2 {
+            for &[a, b] in offsets.as_chunks::<2>().0 {
+                let off = u16::from_be_bytes([a, b]);
+                if off == 0 {
+                    continue;
+                }
+                let Some(set_data) = base.get(usize::from(off)..) else {
+                    break 'check false;
                 };
-                budget.take(rule_offsets.len())
-                    && rule_offsets.chunks_exact(rule_w).all(|r_chunk| {
-                        uint(r_chunk, 0, rule_w).is_some_and(|r_off| {
-                            target(set_data, r_off, |r_data| inner(r_data, budget))
+                let Some(&[rc0, rc1]) = set_data.first_chunk::<2>() else {
+                    break 'check false;
+                };
+                let r_len = usize::from(u16::from_be_bytes([rc0, rc1])).saturating_mul(2);
+                let Some(rule_offsets) = set_data.get(2..2usize.saturating_add(r_len)) else {
+                    break 'check false;
+                };
+                if !take_rem(&mut local, r_len) {
+                    break 'check false;
+                }
+                for &[ra, rb] in rule_offsets.as_chunks::<2>().0 {
+                    let r_off = u16::from_be_bytes([ra, rb]);
+                    if r_off != 0
+                        && !set_data
+                            .get(usize::from(r_off)..)
+                            .is_some_and(|r_data| inner(r_data, &mut local))
+                    {
+                        break 'check false;
+                    }
+                }
+            }
+            break 'check true;
+        }
+        offsets.chunks_exact(set_w).all(|chunk| {
+            uint(chunk, 0, set_w).is_some_and(|off| {
+                target(base, off, |set_data| {
+                    let Ok((_, rule_offsets)) = counted(set_data, 0, 2, rule_w) else {
+                        return false;
+                    };
+                    take_rem(&mut local, rule_offsets.len())
+                        && rule_offsets.chunks_exact(rule_w).all(|r_chunk| {
+                            uint(r_chunk, 0, rule_w).is_some_and(|r_off| {
+                                target(set_data, r_off, |r_data| inner(r_data, &mut local))
+                            })
                         })
-                    })
+                })
             })
         })
-    })
+    };
+    *rem = local;
+    ok
 }
 
 pub(super) fn rule_bytes_len(data: &[u8], width: usize) -> Option<usize> {
@@ -175,8 +191,9 @@ pub(super) fn single_coverage_budget(
     data: &[u8],
     cw: usize,
     extra_take: usize,
-    budget: &mut Budget,
+    rem: &mut usize,
 ) -> bool {
+    let mut local = *rem;
     let offset = if cw == 2 {
         data.get(2..4)
             .and_then(|s| s.first_chunk::<2>())
@@ -201,7 +218,7 @@ pub(super) fn single_coverage_budget(
                     let n = usize::from(u16::from_be_bytes([c0, c1]));
                     let rec_len = n.saturating_mul(6);
                     let recs = d.get(4..4usize.saturating_add(rec_len))?;
-                    if !budget.fits(rec_len) {
+                    if rec_len >= local {
                         return Some((rec_len, 0));
                     }
                     let pop =
@@ -236,15 +253,17 @@ pub(super) fn single_coverage_budget(
             }
         });
     let (rec_len, population) = cov_opt.unwrap_or((0, u32::MAX));
-    if !budget.fits(rec_len) {
+    if rec_len >= local {
         return false;
     }
-    budget.take(be::to_usize(population >> 1))
-        && (extra_take == 0 || budget.take(extra_take))
-        && budget.take(rec_len)
+    let ok = take_rem(&mut local, be::to_usize(population >> 1))
+        && (extra_take == 0 || take_rem(&mut local, extra_take))
+        && take_rem(&mut local, rec_len);
+    *rem = local;
+    ok
 }
 
-pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
+pub(super) fn context_body(data: &[u8], fmt: u16, rem: &mut usize) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w_set, w_val) = if fmt == 1 {
@@ -259,8 +278,8 @@ pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option
             let Ok((_, offsets)) = counted(data, at, w_set, w_set) else {
                 return Some(false);
             };
-            Some(visit_sets(data, offsets, w_set, 2, budget, |r, b| {
-                rule_bytes_len(r, w_val).is_some_and(|n| b.take(n))
+            Some(visit_sets(data, offsets, w_set, 2, rem, |r, b| {
+                rule_bytes_len(r, w_val).is_some_and(|n| take_rem(b, n))
             }))
         }
         2 | 5 => {
@@ -276,8 +295,8 @@ pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option
             let Ok((_, offsets)) = counted(data, at, w_set, w_set) else {
                 return Some(false);
             };
-            Some(visit_sets(data, offsets, w_set, w_rule, budget, |r, b| {
-                rule_bytes_len(r, 2).is_some_and(|n| b.take(n))
+            Some(visit_sets(data, offsets, w_set, w_rule, rem, |r, b| {
+                rule_bytes_len(r, 2).is_some_and(|n| take_rem(b, n))
             }))
         }
         3 | 6 => {
@@ -296,13 +315,16 @@ pub(super) fn context_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option
             if be::slice_at(data, n.saturating_add(6), m).is_none() {
                 return Some(false);
             }
-            Some(covers(data, offsets, width, budget) && budget.take(m))
+            let mut local = *rem;
+            let ok = covers(data, offsets, width, &mut local) && take_rem(&mut local, m);
+            *rem = local;
+            Some(ok)
         }
         _ => None,
     }
 }
 
-pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<bool> {
+pub(super) fn chain_body(data: &[u8], fmt: u16, rem: &mut usize) -> Option<bool> {
     match fmt {
         1 | 4 => {
             let (cw, w) = if fmt == 1 { (2usize, 2usize) } else { (4, 3) };
@@ -313,8 +335,8 @@ pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<b
             let Ok((_, offsets)) = counted(data, at, w, w) else {
                 return Some(false);
             };
-            Some(visit_sets(data, offsets, w, w, budget, |r, b| {
-                chain_rule_lookups_len(r, w).is_some_and(|n| b.take(n))
+            Some(visit_sets(data, offsets, w, w, rem, |r, b| {
+                chain_rule_lookups_len(r, w).is_some_and(|n| take_rem(b, n))
             }))
         }
         2 | 5 => {
@@ -326,8 +348,8 @@ pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<b
             let Ok((_, offsets)) = counted(data, at, 2, w) else {
                 return Some(false);
             };
-            Some(visit_sets(data, offsets, w, w, budget, |r, b| {
-                chain_rule_lookups_len(r, 2).is_some_and(|n| b.take(n))
+            Some(visit_sets(data, offsets, w, w, rem, |r, b| {
+                chain_rule_lookups_len(r, 2).is_some_and(|n| take_rem(b, n))
             }))
         }
         3 => {
@@ -363,15 +385,12 @@ pub(super) fn chain_body(data: &[u8], fmt: u16, budget: &mut Budget) -> Option<b
             if rest.len() < rec_len {
                 return Some(false);
             }
-            let mut rem = budget.0;
-            let ok = (backtrack.is_empty() || covers_u16_rem(data, backtrack, &mut rem))
-                && covers_u16_rem(data, input, &mut rem)
-                && (lookahead.is_empty() || covers_u16_rem(data, lookahead, &mut rem))
-                && {
-                    rem = rem.saturating_sub(rec_len);
-                    rem > 0
-                };
-            budget.0 = rem;
+            let mut local = *rem;
+            let ok = (backtrack.is_empty() || covers_u16_rem(data, backtrack, &mut local))
+                && covers_u16_rem(data, input, &mut local)
+                && (lookahead.is_empty() || covers_u16_rem(data, lookahead, &mut local))
+                && take_rem(&mut local, rec_len);
+            *rem = local;
             Some(ok)
         }
         _ => None,
@@ -401,18 +420,18 @@ mod adr0473_tests {
         // Offsets: [0 (null), 12 (cost 4), 12 (dedup cost 4), 20 (unknown cost 0)] = 8 bytes
         let offsets = [0, 0, 0, 12, 0, 12, 0, 20];
         let mut b = Budget(17);
-        assert!(covers(&base, &offsets, 2, &mut b));
+        assert!(covers(&base, &offsets, 2, &mut b.0));
         // 17 - 8 (offsets.len()) - 4 - 4 - 0 = 1
         assert_eq!(b.0, 1);
 
         // Exact exhaustion on repeated offset cost
         let mut b_exhaust = Budget(16);
-        assert!(!covers(&base, &offsets, 2, &mut b_exhaust));
+        assert!(!covers(&base, &offsets, 2, &mut b_exhaust.0));
         assert_eq!(b_exhaust.0, 0);
 
         // Out-of-bounds offset fails immediately
         let mut b_oob = Budget(100);
-        assert!(!covers(&base, &[0, 200], 2, &mut b_oob));
+        assert!(!covers(&base, &[0, 200], 2, &mut b_oob.0));
     }
 
     #[test]
@@ -430,17 +449,17 @@ mod adr0473_tests {
 
         let mut b = Budget(10);
         // 10 - 2 (in_offsets) - 2 (cov1) - 4 (rec_len) = 2 > 0
-        assert_eq!(chain_body(&full, 3, &mut b), Some(true));
+        assert_eq!(chain_body(&full, 3, &mut b.0), Some(true));
         assert_eq!(b.0, 2);
 
         // Budget 8 exhausts at rec_len (8 - 2 - 2 - 4 = 0 -> false)
         let mut b_tight = Budget(8);
-        assert_eq!(chain_body(&full, 3, &mut b_tight), Some(false));
+        assert_eq!(chain_body(&full, 3, &mut b_tight.0), Some(false));
         assert_eq!(b_tight.0, 0);
 
         // inputCount == 0 fails
         let zero_input = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
         let mut b_zero = Budget(100);
-        assert_eq!(chain_body(&zero_input, 3, &mut b_zero), Some(false));
+        assert_eq!(chain_body(&zero_input, 3, &mut b_zero.0), Some(false));
     }
 }
