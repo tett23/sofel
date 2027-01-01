@@ -1,6 +1,6 @@
 # ADR 0480: 冷経路閾値調整、文脈先行足切り、計画構築の非確保化、および検証分離
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
