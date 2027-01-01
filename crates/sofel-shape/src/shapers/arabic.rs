@@ -211,8 +211,10 @@ pub(crate) fn plan_data(plan: &ShapePlan<'_>, font: &Font<'_>) -> ArabicPlan {
     let mut do_fallback = plan.props.script.is_some_and(|s| s.tag() == *b"Arab");
     let mut mask_array = [0; 8];
     for (m, f) in mask_array.iter_mut().zip(FEATURES) {
-        *m = plan.map.one_mask(Tag(f));
-        do_fallback = do_fallback && (feature_is_syriac(f) || plan.map.needs_fallback(Tag(f)));
+        let feat = plan.map.feature(Tag(f));
+        *m = feat.map_or(0, |fm| fm.one_mask);
+        do_fallback =
+            do_fallback && (feature_is_syriac(f) || feat.is_some_and(|fm| fm.needs_fallback));
     }
     let fallback = do_fallback.then(|| FallbackPlan::new(plan, font));
     ArabicPlan {

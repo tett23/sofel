@@ -1167,7 +1167,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
                 .layout
                 .gsub
                 .raw_lookup(lookup_index)
-                .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
                 .map_or(0, raw_lookup_props);
         }
         if let Some(accel) = plan.layout.gpos.lookup(lookup_index) {
@@ -1182,7 +1181,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         plan.layout
             .gpos
             .raw_lookup(lookup_index)
-            .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
             .map_or(0, raw_lookup_props)
     }
 }
@@ -12399,7 +12397,13 @@ fn filter_props_mask<M: ColdMask>(
     active_mask: M,
     props: u32,
 ) -> M {
-    if props == 0 {
+    if props == 0
+        || (c.buffer.scratch_flags & scratch::HAS_MARKS == 0
+            && props
+                & (u32::from(lookup_flag::IGNORE_BASE_GLYPHS)
+                    | u32::from(lookup_flag::IGNORE_LIGATURES))
+                == 0)
+    {
         return active_mask;
     }
     let mut filtered = M::ZERO;
@@ -12424,10 +12428,16 @@ fn refresh_cold_gsub_scratch<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N:
     unique_opt: &mut Option<ColdBufferUnique<M, N>>,
 ) -> (M, bool, bool) {
     let len = c.buffer.len;
+    let check_props = props != 0
+        && (c.buffer.scratch_flags & scratch::HAS_MARKS != 0
+            || props
+                & (u32::from(lookup_flag::IGNORE_BASE_GLYPHS)
+                    | u32::from(lookup_flag::IGNORE_LIGATURES))
+                != 0);
     let mut rem_active = M::ZERO;
     for j in c.buffer.idx..len {
         let m = c.buffer.soa.masks.get(j).copied().unwrap_or(0);
-        if m & c.lookup_mask != 0 && c.check_glyph_property(j, props) {
+        if m & c.lookup_mask != 0 && (!check_props || c.check_glyph_property(j, props)) {
             rem_active.or_assign(M::bit(j));
         }
     }
@@ -12719,6 +12729,39 @@ fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool, M: ColdMask>(
     ret
 }
 
+#[inline]
+fn chain_fmt3_exceeds_len(data: &[u8], max_len: usize) -> bool {
+    let Some(&[0, 3, b0, b1]) = data.first_chunk::<4>() else {
+        return false;
+    };
+    let bt = usize::from(u16::from_be_bytes([b0, b1]));
+    if bt >= max_len {
+        return true;
+    }
+    let in_off = bt.saturating_mul(2).saturating_add(4);
+    let Some([i0, i1]) = data
+        .get(in_off..)
+        .and_then(|s| s.first_chunk::<2>().copied())
+    else {
+        return false;
+    };
+    let in_len = usize::from(u16::from_be_bytes([i0, i1]));
+    if bt.saturating_add(in_len) > max_len {
+        return true;
+    }
+    let la_off = in_off
+        .saturating_add(2)
+        .saturating_add(in_len.saturating_mul(2));
+    let Some([l0, l1]) = data
+        .get(la_off..)
+        .and_then(|s| s.first_chunk::<2>().copied())
+    else {
+        return false;
+    };
+    let la = usize::from(u16::from_be_bytes([l0, l1]));
+    bt.saturating_add(in_len).saturating_add(la) > max_len
+}
+
 fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     raw: Lookup<'a>,
     cps: &[u32],
@@ -12729,15 +12772,34 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
 ) -> (M, bool, bool) {
     scratch.clear();
     let num_subtables = raw.num_subtables();
+    let raw_ty = raw.lookup_type();
+    let is_ext = raw_ty == gsub_view::EXTENSION;
     let glyphs = ColdGlyphs::from_active(cps, active_props, unique_opt);
     let mut skipped_any = false;
     let mut has_context = false;
     let mut union_hit_mask = M::ZERO;
     let mut pos = 0usize;
     for k in 0..num_subtables {
-        let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&raw, k) else {
-            continue;
+        let (eff_type, sub_slice) = if !is_ext {
+            let Some(s) = raw.subtable_data(k) else {
+                continue;
+            };
+            (raw_ty, s)
+        } else {
+            let Ok(pair) = gsub_view::unwrapped_subtable(&raw, k) else {
+                continue;
+            };
+            pair
         };
+        if !TRACK_UNSAFE
+            && can_prefilter
+            && eff_type == gsub_view::CHAIN_CONTEXT
+            && chain_fmt3_exceeds_len(sub_slice, cps.len())
+        {
+            skipped_any = true;
+            pos = pos.wrapping_add(1);
+            continue;
+        }
         let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
@@ -12897,15 +12959,32 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
         return;
     }
     scratch.clear();
+    let raw_ty = raw.lookup_type();
+    let is_ext = raw_ty == gpos_view::EXTENSION;
     let len = c.buffer.len.min(N);
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
     let glyphs = ColdGlyphs::from_active(cps, active_props, unique_opt);
     let mut union_hit_mask = M::ZERO;
     let mut pos = 0usize;
     for k in 0..num_subtables {
-        let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&raw, k) else {
-            continue;
+        let (eff_type, sub_slice) = if !is_ext {
+            let Some(s) = raw.subtable_data(k) else {
+                continue;
+            };
+            (raw_ty, s)
+        } else {
+            let Ok(pair) = gpos_view::unwrapped_subtable(&raw, k) else {
+                continue;
+            };
+            pair
         };
+        if !TRACK_UNSAFE
+            && eff_type == gpos_view::CHAIN_CONTEXT
+            && chain_fmt3_exceeds_len(sub_slice, cps.len())
+        {
+            pos = pos.wrapping_add(1);
+            continue;
+        }
         let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
@@ -13185,11 +13264,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                     if active_mask.is_zero() {
                                         continue;
                                     }
-                                    let Some(raw) =
-                                        plan.layout.gsub.raw_lookup(index).filter(|l| {
-                                            l.extension_types_agree(gsub_view::EXTENSION)
-                                        })
-                                    else {
+                                    let Some(raw) = plan.layout.gsub.raw_lookup(index) else {
                                         continue;
                                     };
                                     if apply_cold_gsub_lookup::<TRACK_UNSAFE, M, N>(
@@ -13253,12 +13328,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         if active_mask.is_zero() {
                             continue;
                         }
-                        let Some(raw) = plan
-                            .layout
-                            .gsub
-                            .raw_lookup(index)
-                            .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
-                        else {
+                        let Some(raw) = plan.layout.gsub.raw_lookup(index) else {
                             continue;
                         };
                         if apply_cold_gsub_lookup::<TRACK_UNSAFE, M, N>(
@@ -13295,12 +13365,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         {
                             continue;
                         }
-                        let Some(raw) = plan
-                            .layout
-                            .gsub
-                            .raw_lookup(index)
-                            .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
-                        else {
+                        let Some(raw) = plan.layout.gsub.raw_lookup(index) else {
                             continue;
                         };
                         let props = raw_lookup_props(raw);
@@ -13335,12 +13400,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                 if active_mask.is_zero() {
                                     continue;
                                 }
-                                let Some(raw) = plan
-                                    .layout
-                                    .gpos
-                                    .raw_lookup(index)
-                                    .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
-                                else {
+                                let Some(raw) = plan.layout.gpos.raw_lookup(index) else {
                                     continue;
                                 };
                                 apply_cold_gpos_lookup::<TRACK_UNSAFE, M, N>(
@@ -13387,12 +13447,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                     if active_mask.is_zero() {
                         continue;
                     }
-                    let Some(raw) = plan
-                        .layout
-                        .gpos
-                        .raw_lookup(index)
-                        .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
-                    else {
+                    let Some(raw) = plan.layout.gpos.raw_lookup(index) else {
                         continue;
                     };
                     apply_cold_gpos_lookup::<TRACK_UNSAFE, M, N>(
@@ -13422,12 +13477,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                     {
                         continue;
                     }
-                    let Some(raw) = plan
-                        .layout
-                        .gpos
-                        .raw_lookup(index)
-                        .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
-                    else {
+                    let Some(raw) = plan.layout.gpos.raw_lookup(index) else {
                         continue;
                     };
                     (

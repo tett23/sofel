@@ -14,32 +14,37 @@ pub(super) enum Cost {
 
 #[inline(always)]
 pub(super) fn coverage_cost(data: &[u8]) -> Cost {
+    if let Some(&[f0, f1, c0, c1]) = data.first_chunk::<4>() {
+        let format = u16::from_be_bytes([f0, f1]);
+        return match format {
+            1 | 2 => {
+                let n = usize::from(u16::from_be_bytes([c0, c1]));
+                let stride = if format == 1 { 2usize } else { 6 };
+                let len = n.saturating_mul(stride);
+                if data.len().saturating_sub(4) < len {
+                    Cost::Invalid
+                } else {
+                    Cost::Bytes(len)
+                }
+            }
+            3 | 4 => {
+                let size = if format == 3 { 3 } else { 9 };
+                let Ok((_, records)) = counted(data, 2, 3, size) else {
+                    return Cost::Invalid;
+                };
+                Cost::Bytes(records.len())
+            }
+            _ => Cost::Unknown,
+        };
+    }
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return Cost::Invalid;
     };
     let format = u16::from_be_bytes([f0, f1]);
-    match format {
-        1 | 2 => {
-            let Some(&[_, _, c0, c1]) = data.first_chunk::<4>() else {
-                return Cost::Invalid;
-            };
-            let n = usize::from(u16::from_be_bytes([c0, c1]));
-            let stride = if format == 1 { 2usize } else { 6 };
-            let len = n.saturating_mul(stride);
-            if data.len().saturating_sub(4) < len {
-                Cost::Invalid
-            } else {
-                Cost::Bytes(len)
-            }
-        }
-        3 | 4 => {
-            let size = if format == 3 { 3 } else { 9 };
-            let Ok((_, records)) = counted(data, 2, 3, size) else {
-                return Cost::Invalid;
-            };
-            Cost::Bytes(records.len())
-        }
-        _ => Cost::Unknown,
+    if (1..=4).contains(&format) {
+        Cost::Invalid
+    } else {
+        Cost::Unknown
     }
 }
 
@@ -50,11 +55,6 @@ pub(super) fn coverage_rem(data: &[u8], rem: &mut usize) -> bool {
         Cost::Unknown => true,
         Cost::Bytes(n) => take_rem(rem, n),
     }
-}
-
-#[inline(always)]
-pub(super) fn coverage(data: &[u8], budget: &mut Budget) -> bool {
-    coverage_rem(data, &mut budget.0)
 }
 
 #[inline(always)]
@@ -115,25 +115,24 @@ pub(super) fn class_bytes_rem(data: &[u8], rem: &mut usize) -> bool {
     }
 }
 
-#[inline(always)]
-pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
-    class_bytes_rem(data, &mut budget.0)
-}
-
 fn known(ty: u16, positioning: bool) -> bool {
     (1..=if positioning { 9 } else { 8 }).contains(&ty)
 }
 
-fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bool {
+#[inline(always)]
+fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
+    data: &[u8],
+    rem: &mut usize,
+) -> bool {
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return false;
     };
     let fmt = u16::from_be_bytes([f0, f1]);
-    let context = if positioning { (7, 8) } else { (5, 6) };
+    let context = if POSITIONING { (7, 8) } else { (5, 6) };
     let mut mark_lig_ok = false;
 
-    if positioning {
-        match ty {
+    if POSITIONING {
+        match TY {
             gpos::SINGLE => match fmt {
                 1 => {
                     let Some(hdr) = data.first_chunk::<6>() else {
@@ -342,7 +341,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
                 if data.len() < header {
                     return false;
                 }
-                if ty == gpos::MARK_LIG {
+                if TY == gpos::MARK_LIG {
                     let classes = be::u16_at(data, class_at).unwrap_or(0);
                     let second_at = class_at.saturating_add(2).saturating_add(cw);
                     let lig_off = uint(data, second_at, cw).unwrap_or(0);
@@ -391,7 +390,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
             _ => return false,
         }
     } else {
-        match ty {
+        match TY {
             gsub::SINGLE => match fmt {
                 1 | 3 => {
                     let (cw, dw) = if fmt == 1 { (2usize, 2usize) } else { (4, 3) };
@@ -599,10 +598,10 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
         }
     }
 
-    if (ty == context.0 || ty == context.1) && matches!(fmt, 3 | 6) {
+    if (TY == context.0 || TY == context.1) && matches!(fmt, 3 | 6) {
         return true;
     }
-    let wide = match (positioning, ty) {
+    let wide = match (POSITIONING, TY) {
         (false, 1) | (true, 1 | 2) => fmt >= 3,
         (_, t) if t == context.0 || t == context.1 => fmt >= 4,
         _ => fmt == 2,
@@ -621,14 +620,14 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
                 return false;
             }
         }
-        if (ty == context.0 || ty == context.1) && fmt == 2 {
-            let count = if ty == context.0 { 1 } else { 3 };
+        if (TY == context.0 || TY == context.1) && fmt == 2 {
+            let count = if TY == context.0 { 1 } else { 3 };
             return (1usize..=count).all(|i| {
                 be::u16_at(data, 2usize.saturating_add(i.saturating_mul(2)))
                     .is_some_and(|off| target(data, u32::from(off), |d| class_bytes_rem(d, rem)))
             });
         }
-        if positioning && matches!(ty, 4..=6) {
+        if POSITIONING && matches!(TY, 4..=6) {
             let Some(&[_, _, _, _, c2, c3]) = data.first_chunk::<6>() else {
                 return false;
             };
@@ -641,7 +640,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
                     return false;
                 }
             }
-            return marks(data, ty, false, mark_lig_ok, rem);
+            return marks(data, TY, false, mark_lig_ok, rem);
         }
         return true;
     }
@@ -651,8 +650,8 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
     if !reference(2, coverage_rem) {
         return false;
     }
-    if (ty == context.0 || ty == context.1) && matches!(fmt, 2 | 5) {
-        let count = if ty == context.0 { 1 } else { 3 };
+    if (TY == context.0 || TY == context.1) && matches!(fmt, 2 | 5) {
+        let count = if TY == context.0 { 1 } else { 3 };
         return (1usize..=count).all(|i| {
             reference(
                 2usize.saturating_add(i.saturating_mul(width)),
@@ -660,11 +659,52 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
             )
         });
     }
-    if positioning && matches!(ty, 4..=6) {
+    if POSITIONING && matches!(TY, 4..=6) {
         return reference(2usize.saturating_add(width), coverage_rem)
-            && marks(data, ty, wide, mark_lig_ok, rem);
+            && marks(data, TY, wide, mark_lig_ok, rem);
     }
     true
+}
+
+fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bool {
+    match (positioning, ty) {
+        (false, 1) => subtable_body_const::<false, 1>(data, rem),
+        (false, 2) => subtable_body_const::<false, 2>(data, rem),
+        (false, 3) => subtable_body_const::<false, 3>(data, rem),
+        (false, 4) => subtable_body_const::<false, 4>(data, rem),
+        (false, 5) => subtable_body_const::<false, 5>(data, rem),
+        (false, 6) => subtable_body_const::<false, 6>(data, rem),
+        (false, 7) => subtable_body_const::<false, 7>(data, rem),
+        (false, 8) => subtable_body_const::<false, 8>(data, rem),
+        (true, 1) => subtable_body_const::<true, 1>(data, rem),
+        (true, 2) => subtable_body_const::<true, 2>(data, rem),
+        (true, 3) => subtable_body_const::<true, 3>(data, rem),
+        (true, 4) => subtable_body_const::<true, 4>(data, rem),
+        (true, 5) => subtable_body_const::<true, 5>(data, rem),
+        (true, 6) => subtable_body_const::<true, 6>(data, rem),
+        (true, 7) => subtable_body_const::<true, 7>(data, rem),
+        (true, 8) => subtable_body_const::<true, 8>(data, rem),
+        (true, 9) => subtable_body_const::<true, 9>(data, rem),
+        _ => false,
+    }
+}
+
+#[inline(never)]
+fn check_chunks<const POSITIONING: bool, const TY: u16>(
+    data: &[u8],
+    chunks: &[[u8; 2]],
+    rem: &mut usize,
+) -> bool {
+    let mut local_rem = *rem;
+    let ok = chunks.iter().all(|&b| {
+        let off = u16::from_be_bytes(b);
+        off == 0
+            || data
+                .get(usize::from(off)..)
+                .is_some_and(|d| subtable_body_const::<POSITIONING, TY>(d, &mut local_rem))
+    });
+    *rem = local_rem;
+    ok
 }
 
 fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut usize) -> bool {
@@ -761,14 +801,26 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut u
         }
         return true;
     }
-    !known(ty, positioning)
-        || chunks.iter().all(|&b| {
-            let off = u16::from_be_bytes(b);
-            off == 0
-                || data
-                    .get(usize::from(off)..)
-                    .is_some_and(|d| subtable_body(d, ty, positioning, rem))
-        })
+    match (positioning, ty) {
+        (false, 1) => check_chunks::<false, 1>(data, chunks, rem),
+        (false, 2) => check_chunks::<false, 2>(data, chunks, rem),
+        (false, 3) => check_chunks::<false, 3>(data, chunks, rem),
+        (false, 4) => check_chunks::<false, 4>(data, chunks, rem),
+        (false, 5) => check_chunks::<false, 5>(data, chunks, rem),
+        (false, 6) => check_chunks::<false, 6>(data, chunks, rem),
+        (false, 7) => check_chunks::<false, 7>(data, chunks, rem),
+        (false, 8) => check_chunks::<false, 8>(data, chunks, rem),
+        (true, 1) => check_chunks::<true, 1>(data, chunks, rem),
+        (true, 2) => check_chunks::<true, 2>(data, chunks, rem),
+        (true, 3) => check_chunks::<true, 3>(data, chunks, rem),
+        (true, 4) => check_chunks::<true, 4>(data, chunks, rem),
+        (true, 5) => check_chunks::<true, 5>(data, chunks, rem),
+        (true, 6) => check_chunks::<true, 6>(data, chunks, rem),
+        (true, 7) => check_chunks::<true, 7>(data, chunks, rem),
+        (true, 8) => check_chunks::<true, 8>(data, chunks, rem),
+        (true, 9) => check_chunks::<true, 9>(data, chunks, rem),
+        _ => true,
+    }
 }
 
 fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, rem: &mut usize) -> bool {

@@ -1074,13 +1074,43 @@ impl<'a> Font<'a> {
     /// Evaluates `GDEF`, `GSUB`, and `GPOS` admission once and returns a
     /// [`Copy`] handle for reuse across multiple shaping plans (root ADR 0244).
     pub fn shaping_tables(&self) -> ShapingTables<'a> {
+        use sofel_read::layout::sanitize::{Admission, assess};
+
         if let Some(tables) = self.shaping_tables {
             return tables;
         }
+        let file = self.sfnt.file();
+        let mut gdef_raw = None;
+        let mut gsub_raw = None;
+        let mut gpos_raw = None;
+        let mut seen = 0u8;
+        for record in self.sfnt.records() {
+            match record.tag {
+                sofel_read::gdef::TAG if seen & 1 == 0 => {
+                    seen |= 1;
+                    gdef_raw = record.data(file);
+                }
+                sofel_read::gsub::TAG if seen & 2 == 0 => {
+                    seen |= 2;
+                    gsub_raw = record.data(file);
+                }
+                sofel_read::gpos::TAG if seen & 4 == 0 => {
+                    seen |= 4;
+                    gpos_raw = record.data(file);
+                }
+                _ => continue,
+            }
+            if seen == 0b111 {
+                break;
+            }
+        }
         ShapingTables {
-            gdef: self.assess_shaping_table(sofel_read::gdef::TAG),
-            gsub: self.assess_shaping_table(sofel_read::gsub::TAG),
-            gpos: self.assess_shaping_table(sofel_read::gpos::TAG),
+            gdef: gdef_raw
+                .filter(|d| assess(sofel_read::gdef::TAG, Some(d)) == Admission::Accepted),
+            gsub: gsub_raw
+                .filter(|d| assess(sofel_read::gsub::TAG, Some(d)) == Admission::Accepted),
+            gpos: gpos_raw
+                .filter(|d| assess(sofel_read::gpos::TAG, Some(d)) == Admission::Accepted),
         }
     }
 

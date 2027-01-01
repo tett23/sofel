@@ -1265,8 +1265,8 @@ impl SoaColumns {
     }
 }
 
-/// Number of glyphs at or below which a first shaping call skips building full lookup digests (ADR 0256).
-pub(crate) const LAZY_DIGEST_THRESHOLD: usize = 8;
+/// Number of glyphs at or below which a first shaping call skips building full lookup digests (ADR 0256, ADR 0480).
+pub(crate) const LAZY_DIGEST_THRESHOLD: usize = 16;
 
 #[derive(Clone, Debug)]
 pub(crate) struct LazyLookupEntry {
