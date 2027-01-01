@@ -1,6 +1,6 @@
 # ADR 0475: `ChainRulePacked` 位置別クラスキャッシュ直評価と `apply_by_rules` 遅延隣接走査
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
