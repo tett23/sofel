@@ -54,7 +54,8 @@ pub use autofit::{
 };
 pub use buffer::{
     BufferFlags, ClusterLevel, GlyphBuffer, MAX_LEN_DEFAULT, MAX_LEN_FACTOR, MAX_LEN_MIN,
-    MAX_OPS_DEFAULT, MAX_OPS_FACTOR, MAX_OPS_MIN, REPLACEMENT_CHARACTER, UnicodeBuffer,
+    MAX_OPS_DEFAULT, MAX_OPS_FACTOR, MAX_OPS_MIN, REPLACEMENT_CHARACTER, ShapedBuffer,
+    UnicodeBuffer,
 };
 pub use diff::{DiffFlags, diff, diff_unicode};
 pub use direction::Direction;
@@ -75,8 +76,8 @@ pub use serialize::{
     serialize_glyphs_range, serialize_invalid, serialize_unicode, serialize_unicode_range,
 };
 pub use shape::{
-    shape, shape_fallback, shape_fallback_with_subfont, shape_with_extents, shape_with_extents_mut,
-    shape_with_subfont,
+    shape, shape_fallback, shape_fallback_with_subfont, shape_soa, shape_with_extents,
+    shape_with_extents_mut, shape_with_extents_mut_soa, shape_with_subfont,
 };
 pub use sofel_unicode::Script;
 pub use tag::{

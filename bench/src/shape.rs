@@ -18,7 +18,8 @@ use sofel_font::read::{GlyphId, Tag};
 use sofel_font::var::{Instance, Location, Variation};
 use sofel_outline::HbExtents;
 use sofel_shape::{
-    Direction, GlyphBuffer, ResolvedProperties, Scale, SegmentProperties, ShapePlan, UnicodeBuffer,
+    Direction, GlyphBuffer, ResolvedProperties, Scale, SegmentProperties, ShapePlan, ShapedBuffer,
+    UnicodeBuffer,
 };
 
 use crate::ffi::{HbBuffer, HbFont, ShapedLine, hb_first_shape};
@@ -183,7 +184,28 @@ fn lines(text: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// The checksum of the shim's `shape_sum`.
-fn checksum(g: &GlyphBuffer) -> u64 {
+fn checksum(g: &ShapedBuffer) -> u64 {
+    let mut h = 0u64;
+    let mut add = |v: u64| h = h.wrapping_mul(31).wrapping_add(v);
+    for (((&glyph, &cluster), flags), p) in g
+        .glyph_ids()
+        .iter()
+        .zip(g.clusters())
+        .zip(g.flags_iter())
+        .zip(g.positions_iter())
+    {
+        add(u64::from(glyph));
+        add(u64::from(cluster));
+        add(u64::from(flags.0));
+        for v in [p.x_advance, p.y_advance, p.x_offset, p.y_offset] {
+            add(i64::from(v) as u64);
+        }
+    }
+    h
+}
+
+/// The checksum of the shim's `shape_sum` for `GlyphBuffer`.
+fn checksum_glyph(g: &GlyphBuffer) -> u64 {
     let mut h = 0u64;
     let mut add = |v: u64| h = h.wrapping_mul(31).wrapping_add(v);
     for (i, p) in g.glyph_infos().iter().zip(g.glyph_positions()) {
@@ -197,14 +219,13 @@ fn checksum(g: &GlyphBuffer) -> u64 {
     h
 }
 
-fn shaped(g: &GlyphBuffer) -> ShapedLine {
+fn shaped(g: &ShapedBuffer) -> ShapedLine {
     ShapedLine {
-        glyphs: g.glyph_infos().iter().map(|i| i.glyph).collect(),
-        clusters: g.glyph_infos().iter().map(|i| i.cluster).collect(),
-        flags: g.glyph_infos().iter().map(|i| i.flags.0).collect(),
+        glyphs: g.glyph_ids().to_vec(),
+        clusters: g.clusters().to_vec(),
+        flags: g.flags_iter().map(|f| f.0).collect(),
         positions: g
-            .glyph_positions()
-            .iter()
+            .positions_iter()
             .flat_map(|p| [p.x_advance, p.y_advance, p.x_offset, p.y_offset])
             .collect(),
     }
@@ -260,7 +281,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
     }
 
     /// Shapes one line with a plan made before.
-    fn shape(&mut self, b: UnicodeBuffer, direction: Option<Direction>) -> GlyphBuffer {
+    fn shape(&mut self, b: UnicodeBuffer, direction: Option<Direction>) -> ShapedBuffer {
         let props = properties(&b, direction);
         let plan = &self
             .plans
@@ -275,7 +296,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
                 .get_or_insert_with(|| HbExtents::new(instance))
                 .glyph_extents(g)
         };
-        sofel_shape::shape_with_extents_mut(instance, &self.scale, plan, b, &mut extents)
+        sofel_shape::shape_with_extents_mut_soa(instance, &self.scale, plan, b, &mut extents)
     }
 }
 
@@ -385,7 +406,7 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
                         .get_or_insert_with(|| HbExtents::new(instance))
                         .glyph_extents(g)
                 };
-                let g = sofel_shape::shape_with_extents_mut(
+                let g = sofel_shape::shape_with_extents_mut_soa(
                     instance,
                     &Scale::unscaled(&font),
                     &plan,
@@ -473,7 +494,7 @@ pub fn adr0049_items(b: &mut Bench, testdata: &Path) {
                             let g = sofel_shape::shape_with_extents(
                                 instance, &scale, plan, u, &extents,
                             );
-                            sum = sum.wrapping_add(checksum(&g));
+                            sum = sum.wrapping_add(checksum_glyph(&g));
                             spare = Some(g.into_unicode());
                         }
                         sum

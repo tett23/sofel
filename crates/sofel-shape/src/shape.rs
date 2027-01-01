@@ -11,8 +11,8 @@ use sofel_font::{GlyphExtents, var::Instance};
 use sofel_unicode::GeneralCategory;
 
 use crate::buffer::{
-    ASCII_CMAP_MISS, Buffer, BufferFlags, ClusterLevel, GlyphBuffer, Info, Mask, SoaColumns,
-    UnicodeBuffer, gprops, scratch, uprops,
+    ASCII_CMAP_MISS, Buffer, BufferFlags, ClusterLevel, GlyphBuffer, Info, Mask, ShapedBuffer,
+    SoaColumns, UnicodeBuffer, gprops, scratch, uprops,
 };
 use crate::direction::Direction;
 use crate::fallback;
@@ -174,6 +174,18 @@ pub fn shape(
     plan: &ShapePlan<'_>,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
+    into_glyph_buffer(shape_core_entry(instance, *scale, plan, buffer, None, None))
+}
+
+/// [`shape`] returning a zero-copy SoA [`ShapedBuffer`] directly backed by
+/// the working buffer without copying to AoS [`GlyphBuffer`] vectors (root ADR 0489).
+#[inline]
+pub fn shape_soa(
+    instance: Instance<'_, '_, '_, '_>,
+    scale: &Scale,
+    plan: &ShapePlan<'_>,
+    buffer: UnicodeBuffer,
+) -> ShapedBuffer {
     shape_core_entry(instance, *scale, plan, buffer, None, None)
 }
 
@@ -201,6 +213,27 @@ pub fn shape_with_extents_mut(
     buffer: UnicodeBuffer,
     extents: &mut dyn FnMut(GlyphId) -> Option<GlyphExtents>,
 ) -> GlyphBuffer {
+    into_glyph_buffer(shape_core_entry(
+        instance,
+        *scale,
+        plan,
+        buffer,
+        Some(extents),
+        None,
+    ))
+}
+
+/// [`shape_with_extents_mut`] returning a zero-copy SoA [`ShapedBuffer`]
+/// directly backed by the working buffer without copying to AoS
+/// [`GlyphBuffer`] vectors (root ADR 0489).
+#[inline]
+pub fn shape_with_extents_mut_soa(
+    instance: Instance<'_, '_, '_, '_>,
+    scale: &Scale,
+    plan: &ShapePlan<'_>,
+    buffer: UnicodeBuffer,
+    extents: &mut dyn FnMut(GlyphId) -> Option<GlyphExtents>,
+) -> ShapedBuffer {
     shape_core_entry(instance, *scale, plan, buffer, Some(extents), None)
 }
 
@@ -212,7 +245,14 @@ pub fn shape_with_subfont<'f, 'a, 'l, 's>(
     plan: &ShapePlan<'_>,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
-    shape_core_entry(instance, subfont.scale(), plan, buffer, None, Some(subfont))
+    into_glyph_buffer(shape_core_entry(
+        instance,
+        subfont.scale(),
+        plan,
+        buffer,
+        None,
+        Some(subfont),
+    ))
 }
 
 fn shape_core_entry<'e, 'f, 'a, 'l, 's>(
@@ -222,12 +262,13 @@ fn shape_core_entry<'e, 'f, 'a, 'l, 's>(
     buffer: UnicodeBuffer,
     extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
     subfont: Option<&'f SubFont<'f>>,
-) -> GlyphBuffer {
+) -> ShapedBuffer {
     let mut buf = buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
     if buf.len == 0 {
-        return into_glyph_buffer::<false>(buf);
+        let direction = buf.direction;
+        return ShapedBuffer::from_buffer(buf, direction, GlyphFlags::UNSAFE_TO_BREAK.0);
     }
     let track_unsafe = buf.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
         || buf
@@ -248,7 +289,7 @@ fn shape_core<'e, 'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: b
     mut buf: Box<Buffer>,
     extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
     subfont: Option<&'f SubFont<'f>>,
-) -> GlyphBuffer {
+) -> ShapedBuffer {
     let adv_cache = if buf.recycled_advance_cache.is_some() {
         buf.recycled_advance_cache.take()
     } else {
@@ -265,7 +306,13 @@ fn shape_core<'e, 'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: b
         buf.recycled_advance_cache = taken;
     }
     buf.shape_count = buf.shape_count.saturating_add(1);
-    into_glyph_buffer::<TRACK_UNSAFE>(buf)
+    let direction = buf.direction;
+    let flag_mask = if TRACK_UNSAFE {
+        GlyphFlags::DEFINED.0
+    } else {
+        GlyphFlags::UNSAFE_TO_BREAK.0
+    };
+    ShapedBuffer::from_buffer(buf, direction, flag_mask)
 }
 
 fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
@@ -349,13 +396,11 @@ fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
 
 /// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
 /// reusing recycled output vectors when available.
-fn into_glyph_buffer<const TRACK_UNSAFE: bool>(mut buf: Box<Buffer>) -> GlyphBuffer {
+#[inline]
+fn into_glyph_buffer(shaped: ShapedBuffer) -> GlyphBuffer {
+    let mut buf = shaped.buf;
     let len = buf.len;
-    let flag_mask = if TRACK_UNSAFE {
-        GlyphFlags::DEFINED.0
-    } else {
-        GlyphFlags::UNSAFE_TO_BREAK.0
-    };
+    let flag_mask = shaped.flag_mask;
     let mut infos = core::mem::take(&mut buf.recycled_infos);
     infos.clear();
     if let (Some(cps), Some(cls), Some(masks)) = (
@@ -383,7 +428,7 @@ fn into_glyph_buffer<const TRACK_UNSAFE: bool>(mut buf: Box<Buffer>) -> GlyphBuf
     } else {
         positions.resize(len, GlyphPosition::default());
     }
-    let direction = buf.direction;
+    let direction = shaped.direction;
     buf.len = 0;
     GlyphBuffer {
         infos,
@@ -2185,7 +2230,11 @@ pub fn shape_fallback(
         let mut buf = buffer.buf;
         buf.direction = props.direction;
         buf.script = props.script;
-        return into_glyph_buffer::<false>(buf);
+        return into_glyph_buffer(ShapedBuffer::from_buffer(
+            buf,
+            props.direction,
+            GlyphFlags::UNSAFE_TO_BREAK.0,
+        ));
     }
     let mut extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
@@ -2205,7 +2254,11 @@ pub fn shape_fallback_with_subfont<'f>(
         let mut buf = buffer.buf;
         buf.direction = props.direction;
         buf.script = props.script;
-        return into_glyph_buffer::<false>(buf);
+        return into_glyph_buffer(ShapedBuffer::from_buffer(
+            buf,
+            props.direction,
+            GlyphFlags::UNSAFE_TO_BREAK.0,
+        ));
     }
     let mut extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
@@ -2265,7 +2318,11 @@ fn fallback_with_font(
     buf.clear_glyph_flags();
     buf.recycled_advance_cache = sf.take_advance_cache();
     buf.shape_count = buf.shape_count.saturating_add(1);
-    into_glyph_buffer::<false>(buf)
+    into_glyph_buffer(ShapedBuffer::from_buffer(
+        buf,
+        direction,
+        GlyphFlags::UNSAFE_TO_BREAK.0,
+    ))
 }
 
 #[cfg(test)]
