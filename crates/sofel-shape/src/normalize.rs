@@ -715,7 +715,7 @@ fn normalize_with_short_done(
     let might_short_circuit = mode != NormalizationMode::Decomposed
         && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit;
     let count = buffer.len;
-    let all_simple = true;
+    let (may_reorder, may_recompose) = (false, false);
     if done < count {
         buffer.clear_output();
         buffer.out_len = done;
@@ -725,7 +725,16 @@ fn normalize_with_short_done(
         }
         buffer.sync();
     }
-    reorder_and_recompose(plan, buffer, font, &c, mode, all_simple, nominal_glyph);
+    reorder_and_recompose(
+        plan,
+        buffer,
+        font,
+        &c,
+        mode,
+        may_reorder,
+        may_recompose,
+        nominal_glyph,
+    );
 }
 
 fn normalize_with(
@@ -746,7 +755,8 @@ fn normalize_with(
             && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit);
 
     // First round, decompose.
-    let mut all_simple = true;
+    let mut may_reorder = false;
+    let mut may_recompose = false;
     let count = buffer.len;
     if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0
         && mode != NormalizationMode::Decomposed
@@ -782,7 +792,6 @@ fn normalize_with(
         }
     } else {
         buffer.prepare_deferred_output();
-        buffer.skip_links.reset();
         loop {
             let mut end = buffer.idx.wrapping_add(1);
             while end < count && !buffer.soa.is_unicode_mark_at(end) {
@@ -813,34 +822,51 @@ fn normalize_with(
             if buffer.idx == count || !buffer.successful {
                 break;
             }
-            all_simple = false;
-            let mut end = buffer.idx.wrapping_add(1);
+            may_recompose = true;
+            let cluster_start = buffer.idx;
+            let mut end = cluster_start.wrapping_add(1);
             while end < count && buffer.soa.is_unicode_mark_at(end) {
                 end = end.wrapping_add(1);
             }
+            let mark_run_len = end
+                .saturating_sub(cluster_start)
+                .saturating_sub(usize::from(!buffer.soa.is_unicode_mark_at(cluster_start)));
+            may_reorder |= mark_run_len >= 2;
             decompose_multi_char_cluster(&c, buffer, end, always_short_circuit, &mut nominal_glyph);
             if !(buffer.idx < count && buffer.successful) {
                 break;
             }
         }
+        may_reorder |= buffer.have_output || (buffer.scratch_flags & scratch::HAS_CGJ != 0);
         buffer.sync();
     }
 
-    reorder_and_recompose(plan, buffer, font, &c, mode, all_simple, &mut nominal_glyph);
+    reorder_and_recompose(
+        plan,
+        buffer,
+        font,
+        &c,
+        mode,
+        may_reorder,
+        may_recompose,
+        &mut nominal_glyph,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reorder_and_recompose(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
     font: &ShapeFont<'_, '_, '_, '_>,
     c: &NormalizeContext<'_, '_, '_, '_, '_>,
     mode: NormalizationMode,
-    all_simple: bool,
+    may_reorder: bool,
+    may_recompose: bool,
     nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let funcs = plan.funcs();
     // Second round, reorder.
-    if !all_simple {
+    if may_reorder {
         let count = buffer.len;
         let mut i = 0usize;
         while i < count {
@@ -894,7 +920,7 @@ fn reorder_and_recompose(
         || (plan.shaper == Shaper::Hebrew
             && !plan.has_gpos_mark
             && buffer.scratch_flags & scratch::HAS_HEBREW_COMPOSABLE != 0);
-    if !all_simple
+    if may_recompose
         && need_compose
         && buffer.successful
         && matches!(

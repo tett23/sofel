@@ -22,7 +22,7 @@ use crate::layout::apply::apply_map;
 use crate::layout::gpos;
 use crate::layout::{GPOS, GSUB};
 use crate::normalize::{compute_unicode_props, map_ascii_miss, normalize, set_unicode_props};
-use crate::plan::{ShapePlan, Shaper, ZeroWidthMarks};
+use crate::plan::{NormalizationMode, ShapePlan, Shaper, ZeroWidthMarks};
 use crate::props::{ResolvedProperties, script_horizontal_direction};
 use crate::scale::Scale;
 use crate::unicode;
@@ -1201,16 +1201,75 @@ fn substitute_pre_short_cached(
     if ran_setup_masks {
         setup_masks(plan, font, buffer);
     }
+    let has_cont = (buffer.scratch_flags & scratch::HAS_CONTINUATIONS) != 0;
     let short_circuit = crate::normalize::might_short_circuit_plan(plan);
-    match (short_circuit, ran_setup_masks) {
-        (true, false) => substitute_pre_short_cached_inner::<true, false>(plan, font, buffer, gdef),
-        (true, true) => substitute_pre_short_cached_inner::<true, true>(plan, font, buffer, gdef),
-        (false, _) => substitute_pre_short_cached_inner::<false, true>(plan, font, buffer, gdef),
+    if has_cont {
+        if short_circuit {
+            substitute_pre_short_cached_inner::<true, true, true>(plan, font, buffer, gdef);
+        } else {
+            substitute_pre_short_cached_inner::<false, true, true>(plan, font, buffer, gdef);
+        }
+    } else {
+        match (short_circuit, ran_setup_masks) {
+            (true, false) => {
+                substitute_pre_short_cached_inner::<true, false, false>(plan, font, buffer, gdef)
+            }
+            (true, true) => {
+                substitute_pre_short_cached_inner::<true, true, false>(plan, font, buffer, gdef)
+            }
+            (false, _) => {
+                substitute_pre_short_cached_inner::<false, true, false>(plan, font, buffer, gdef)
+            }
+        }
     }
 }
 
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn allow_short_char<const SHORT_CIRCUIT: bool, const HAS_CONT: bool>(
+    plan: &ShapePlan<'_>,
+    orig_cp: u32,
+    ups: &[u16],
+    done: usize,
+    check_decompose: bool,
+    prev_mcc: &mut u8,
+    mcc_run_len: &mut usize,
+) -> bool {
+    if HAS_CONT {
+        if unicode::is_variation_selector(orig_cp)
+            || (check_decompose && crate::normalize::may_decompose_for_plan(plan, orig_cp))
+        {
+            return false;
+        }
+        let up = ups.get(done).copied().unwrap_or(0);
+        let cur_mcc = up.to_be_bytes()[0];
+        if cur_mcc == 0 {
+            *prev_mcc = 0;
+            *mcc_run_len = 0;
+        } else {
+            if cur_mcc < *prev_mcc {
+                return false;
+            }
+            *prev_mcc = cur_mcc;
+            *mcc_run_len = mcc_run_len.wrapping_add(1);
+            if (plan.shaper == Shaper::Arabic && *mcc_run_len >= 2)
+                || (plan.shaper == Shaper::Hebrew && *mcc_run_len >= 3)
+            {
+                return false;
+            }
+        }
+    } else if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp) {
+        return false;
+    }
+    true
+}
+
 #[inline(never)]
-fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_CP: bool>(
+fn substitute_pre_short_cached_inner<
+    const SHORT_CIRCUIT: bool,
+    const SAVE_ORIG_CP: bool,
+    const HAS_CONT: bool,
+>(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
@@ -1223,6 +1282,8 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
     } else {
         0
     };
+    let check_decompose = !SHORT_CIRCUIT
+        || (HAS_CONT && plan.funcs().normalization_preference != NormalizationMode::None);
     let lc = buffer
         .lazy_cache
         .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
@@ -1243,19 +1304,33 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
     let mut digest = crate::digest::Digest::default();
     let mut done = 0usize;
     let mut prop_or = 0u16;
+    let mut prev_mcc = 0u8;
+    let mut mcc_run_len = 0usize;
     if let (Some(cps), Some(gps), Some(colds)) = (
         soa.codepoints.get_mut(..len),
         soa.glyph_props.get_mut(..len),
         soa.cold.get_mut(..len),
     ) {
+        let ups = if HAS_CONT {
+            soa.unicode_props.get(..len).unwrap_or_default()
+        } else {
+            &[]
+        };
         if has_gdef_classes {
             if let Some(ci) = class_index {
                 if mark_index.is_none() && mark_def.is_none() {
                     for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
                     {
                         let orig_cp = *cp;
-                        if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp)
-                        {
+                        if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT>(
+                            plan,
+                            orig_cp,
+                            ups,
+                            done,
+                            check_decompose,
+                            &mut prev_mcc,
+                            &mut mcc_run_len,
+                        ) {
                             break;
                         }
                         let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
@@ -1286,8 +1361,15 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
                     for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
                     {
                         let orig_cp = *cp;
-                        if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp)
-                        {
+                        if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT>(
+                            plan,
+                            orig_cp,
+                            ups,
+                            done,
+                            check_decompose,
+                            &mut prev_mcc,
+                            &mut mcc_run_len,
+                        ) {
                             break;
                         }
                         let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
@@ -1326,7 +1408,15 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
             } else {
                 for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
                     let orig_cp = *cp;
-                    if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp) {
+                    if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT>(
+                        plan,
+                        orig_cp,
+                        ups,
+                        done,
+                        check_decompose,
+                        &mut prev_mcc,
+                        &mut mcc_run_len,
+                    ) {
                         break;
                     }
                     let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
@@ -1352,7 +1442,15 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
         } else {
             for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
                 let orig_cp = *cp;
-                if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp) {
+                if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT>(
+                    plan,
+                    orig_cp,
+                    ups,
+                    done,
+                    check_decompose,
+                    &mut prev_mcc,
+                    &mut mcc_run_len,
+                ) {
                     break;
                 }
                 let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
@@ -1374,10 +1472,10 @@ fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_
             }
         }
     }
-    if prop_or & gprops::MARK != 0 {
-        buffer.scratch_flags |= scratch::HAS_MARKS;
-    }
     if done == len {
+        if prop_or & gprops::MARK != 0 {
+            buffer.scratch_flags |= scratch::HAS_MARKS;
+        }
         buffer.digest = digest;
     } else {
         finish_substitute_pre_short_fallback(plan, font, buffer, gdef, done, SAVE_ORIG_CP);
@@ -1414,7 +1512,7 @@ fn finish_substitute_pre_short_fallback(
                 }
             }
         }
-        buffer.scratch_flags &= !scratch::SHAPER0;
+        buffer.scratch_flags &= !(scratch::SHAPER0 | scratch::HAS_BROKEN_SYLLABLE);
     } else if let (Some(cps), Some(colds)) = (
         buffer.soa.codepoints.get(..done),
         buffer.soa.cold.get_mut(..done),
@@ -1423,7 +1521,11 @@ fn finish_substitute_pre_short_fallback(
             cold.glyph_index = cp;
         }
     }
-    crate::normalize::normalize_from_done(plan, buffer, font, done);
+    if buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
+        crate::normalize::normalize(plan, buffer, font);
+    } else {
+        crate::normalize::normalize_from_done(plan, buffer, font, done);
+    }
     setup_masks(plan, font, buffer);
     if plan.fallback_mark_positioning && buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
         fallback::recategorize_marks(buffer);
@@ -1455,9 +1557,18 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         && !matches!(plan.shaper, Shaper::Hangul | Shaper::Thai)
         && buffer.len > 0
         && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 256)
-        && (buffer.scratch_flags & (scratch::HAS_CONTINUATIONS | scratch::HAS_CGJ) == 0)
+        && (buffer.scratch_flags & scratch::HAS_CGJ == 0)
         && crate::normalize::can_short_cached_plan(plan)
         && (buffer.scratch_flags & scratch::HAS_FRACTION_SLASH == 0 || !plan.has_frac)
+        && (buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0
+            || (!plan.fallback_glyph_classes
+                && !plan.fallback_mark_positioning
+                && (buffer.scratch_flags
+                    & (scratch::HAS_COMPOSABLE | scratch::HAS_DEFAULT_IGNORABLES)
+                    == 0)
+                && !(plan.shaper == Shaper::Hebrew
+                    && !plan.has_gpos_mark
+                    && (buffer.scratch_flags & scratch::HAS_HEBREW_COMPOSABLE != 0))))
     {
         substitute_pre_short_cached(plan, font, buffer, gdef);
     } else {
