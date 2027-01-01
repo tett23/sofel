@@ -666,6 +666,7 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
     true
 }
 
+#[cfg(test)]
 fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bool {
     match (positioning, ty) {
         (false, 1) => subtable_body_const::<false, 1>(data, rem),
@@ -687,6 +688,89 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bo
         (true, 9) => subtable_body_const::<true, 9>(data, rem),
         _ => false,
     }
+}
+
+type ExtHeader<'a> = (u16, Option<(&'a [u8], u32)>);
+
+#[inline(always)]
+fn ext_header_type(data: &[u8], b: [u8; 2], extension: u16) -> Option<ExtHeader<'_>> {
+    let off = u16::from_be_bytes(b);
+    if off == 0 {
+        return Some((0, None));
+    }
+    let d = data.get(usize::from(off)..)?;
+    if let Some(&[f0, f1, t0, t1, o0, o1, o2, o3]) = d.first_chunk::<8>() {
+        if [f0, f1] != [0, 1] {
+            return Some((0, None));
+        }
+        let inner = u16::from_be_bytes([t0, t1]);
+        if inner == 0 || inner == extension {
+            return None;
+        }
+        let inner_off = u32::from_be_bytes([o0, o1, o2, o3]);
+        return Some((inner, Some((d, inner_off))));
+    }
+    let fmt = be::u16_at(d, 0)?;
+    if fmt != 1 { Some((0, None)) } else { None }
+}
+
+#[inline(never)]
+fn check_ext_chunks<const POSITIONING: bool, const CUR: u16>(
+    data: &[u8],
+    first_body: Option<(&[u8], u32)>,
+    tail: &[[u8; 2]],
+    rem: &mut usize,
+) -> bool {
+    let extension = if POSITIONING {
+        gpos::EXTENSION
+    } else {
+        gsub::EXTENSION
+    };
+    let saved = *rem;
+    let mut local_rem = saved;
+    if let Some((d, inner_off)) = first_body
+        && !target(d, inner_off, |t| {
+            subtable_body_const::<POSITIONING, CUR>(t, &mut local_rem)
+        })
+    {
+        *rem = if tail
+            .iter()
+            .any(|&rb| ext_header_type(data, rb, extension).is_none_or(|(rc, _)| rc != CUR))
+        {
+            saved
+        } else {
+            local_rem
+        };
+        return false;
+    }
+    for (i, &b) in tail.iter().enumerate() {
+        let Some((cur, body)) = ext_header_type(data, b, extension) else {
+            *rem = saved;
+            return false;
+        };
+        if cur != CUR {
+            *rem = saved;
+            return false;
+        }
+        if let Some((d, inner_off)) = body
+            && !target(d, inner_off, |t| {
+                subtable_body_const::<POSITIONING, CUR>(t, &mut local_rem)
+            })
+        {
+            let rest = tail.get(i.saturating_add(1)..).unwrap_or(&[]);
+            *rem = if rest
+                .iter()
+                .any(|&rb| ext_header_type(data, rb, extension).is_none_or(|(rc, _)| rc != CUR))
+            {
+                saved
+            } else {
+                local_rem
+            };
+            return false;
+        }
+    }
+    *rem = local_rem;
+    true
 }
 
 #[inline(never)]
@@ -742,64 +826,35 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut u
     }
     let chunks = offsets.as_chunks::<2>().0;
     if ty == extension {
-        if n == 0 {
+        let Some((&first_b, tail)) = chunks.split_first() else {
             return true;
-        }
-        let saved = *rem;
-        let mut first: Option<u16> = None;
-        let mut known_first = false;
-        type ExtHeader<'a> = (u16, Option<(&'a [u8], u32)>);
-        let header_type = |b: [u8; 2]| -> Option<ExtHeader<'_>> {
-            let off = u16::from_be_bytes(b);
-            if off == 0 {
-                return Some((0, None));
-            }
-            let d = data.get(usize::from(off)..)?;
-            if let Some(&[f0, f1, t0, t1, o0, o1, o2, o3]) = d.first_chunk::<8>() {
-                if [f0, f1] != [0, 1] {
-                    return Some((0, None));
-                }
-                let inner = u16::from_be_bytes([t0, t1]);
-                if inner == 0 || inner == extension {
-                    return None;
-                }
-                let inner_off = u32::from_be_bytes([o0, o1, o2, o3]);
-                return Some((inner, Some((d, inner_off))));
-            }
-            let fmt = be::u16_at(d, 0)?;
-            if fmt != 1 { Some((0, None)) } else { None }
         };
-        for (i, &b) in chunks.iter().enumerate() {
-            let Some((cur, body)) = header_type(b) else {
-                *rem = saved;
-                return false;
-            };
-            match first {
-                None => {
-                    first = Some(cur);
-                    known_first = cur != 0 && known(cur, positioning);
-                }
-                Some(f) if cur != f => {
-                    *rem = saved;
-                    return false;
-                }
-                _ => {}
-            }
-            if known_first
-                && let Some((d, inner_off)) = body
-                && !target(d, inner_off, |t| subtable_body(t, cur, positioning, rem))
-            {
-                let rest = chunks.get(i.saturating_add(1)..).unwrap_or(&[]);
-                if rest
-                    .iter()
-                    .any(|&rb| header_type(rb).is_none_or(|(rc, _)| Some(rc) != first))
-                {
-                    *rem = saved;
-                }
-                return false;
-            }
+        let Some((first_cur, first_body)) = ext_header_type(data, first_b, extension) else {
+            return false;
+        };
+        if first_cur == 0 || !known(first_cur, positioning) {
+            return tail.iter().all(|&b| {
+                ext_header_type(data, b, extension).is_some_and(|(rc, _)| rc == first_cur)
+            });
         }
-        return true;
+        return match (positioning, first_cur) {
+            (false, 1) => check_ext_chunks::<false, 1>(data, first_body, tail, rem),
+            (false, 2) => check_ext_chunks::<false, 2>(data, first_body, tail, rem),
+            (false, 3) => check_ext_chunks::<false, 3>(data, first_body, tail, rem),
+            (false, 4) => check_ext_chunks::<false, 4>(data, first_body, tail, rem),
+            (false, 5) => check_ext_chunks::<false, 5>(data, first_body, tail, rem),
+            (false, 6) => check_ext_chunks::<false, 6>(data, first_body, tail, rem),
+            (false, 8) => check_ext_chunks::<false, 8>(data, first_body, tail, rem),
+            (true, 1) => check_ext_chunks::<true, 1>(data, first_body, tail, rem),
+            (true, 2) => check_ext_chunks::<true, 2>(data, first_body, tail, rem),
+            (true, 3) => check_ext_chunks::<true, 3>(data, first_body, tail, rem),
+            (true, 4) => check_ext_chunks::<true, 4>(data, first_body, tail, rem),
+            (true, 5) => check_ext_chunks::<true, 5>(data, first_body, tail, rem),
+            (true, 6) => check_ext_chunks::<true, 6>(data, first_body, tail, rem),
+            (true, 7) => check_ext_chunks::<true, 7>(data, first_body, tail, rem),
+            (true, 8) => check_ext_chunks::<true, 8>(data, first_body, tail, rem),
+            _ => false,
+        };
     }
     match (positioning, ty) {
         (false, 1) => check_chunks::<false, 1>(data, chunks, rem),
@@ -1290,5 +1345,206 @@ mod adr0477_tests {
             &mut rem_ctx_ok
         ));
         assert_eq!(rem_ctx_ok, 8);
+    }
+}
+
+#[cfg(test)]
+mod adr0481_tests {
+    use super::*;
+
+    fn ext_single_fail_bytes() -> [u8; 56] {
+        // Lookup (at 0): ty=7 (GSUB Extension), flag=0, subCount=3,
+        // off[0]=12, off[1]=32, off[2]=44
+        // Note: Lookup bytes cost in lookup_bytes is offsets_len*2 = 12 -> saved = 1_000_000 - 12 = 999_988.
+        #[rustfmt::skip]
+        let b: [u8; 56] = [
+            // Header (12B): ty=7, flag=0, count=3, offs=[12, 32, 44]
+            0, 7, 0, 0, 0, 3, 0, 12, 0, 32, 0, 44,
+            // Ext 0 (at 12, 8B): fmt=1, innerType=1 (Single), innerOff=8
+            0, 1, 0, 1, 0, 0, 0, 8,
+            // SingleSubst fmt=2 (at 20, 12B): fmt=2, covOff=6, glyphCount=2 -> coverage fails OOB
+            // coverage_rem + reference spends 2 (covOff) before failing coverage OOB? Let's make
+            // SingleSubst fmt=2 valid-ish Context or MultipleSubst, or wait:
+            // MultipleSubst (inner=2) with covOff=8 (valid cov=[1,2]) + seqCount=1, seqOff[0]=99 -> OOB!
+            // Here we use SingleSubst fmt=1 with valid Coverage at 6..12 and 2-glyph range?
+            // Simpler: SingleSubst fmt=2 covOff=6, count=2, subst[0]=10, subst[1]=11? No, 12B fits Coverage fmt=1(1 glyph)=6B:
+            // Let's use Context fmt=1? Even simpler: valid Ext 0 header, MultiSubst fmt=1 in 12B:
+            // fmt=1(2), covOff=6(2), count=1(2) -> cov at 6..12 (6B) -> spends cov(2) + seqOff(2)=4; wait covOff=6 needs offset past end:
+            // Put valid Coverage fmt=1 count=1 [5] (6B) at offset 6..12, seqOff[0]=99 (at 4..6? No, header is 6+2=8B).
+            // So put SingleSubst fmt=1 (covOff=6, delta=1) at 20..32 AND make Ext 0 valid! Wait: to fail Ext 0 AFTER spending rem:
+            // put innerType=6 (ChainContext) or 2 (MultiSubst) or check Ext 1 failing after Ext 0 succeeds!
+            0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 5,
+            // Ext 1 (at 32, 12B): fmt=1, innerType=1, innerOff=8 -> 4B truncated SingleSubst (fails!)
+            0, 1, 0, 1, 0, 0, 0, 8,
+            0, 1, 0, 99,
+            // Ext 2 (at 44, 12B): fmt=1, innerType=1, innerOff=8 -> valid 4B? Wait, innerOff=8 needs >=6B; pad?
+            // Wait: if innerType=2 (mismatch), check_ext_chunks skips inner body of Ext 2!
+            0, 1, 0, 1, 0, 0, 0, 8,
+            0, 1, 0, 6,
+        ];
+        b
+    }
+
+    #[test]
+    fn adr0481_i1_extension_large_budget_rem_restore_and_sentinel() {
+        // 1. Large budget (`1_000_000`): Ext 0 succeeds (spends Coverage 2B + ... -> rem < saved),
+        // Ext 1 fails inside subtable body, and `rest` (Ext 2):
+        //   - When Ext 2 mismatches type (innerType = 2), `*rem` MUST restore to `saved = 999_988`.
+        //   - When Ext 2 is null (off = 0) or non-fmt1 (fmt = 2), `*rem` MUST restore to `saved`.
+        //   - When Ext 2 matches innerType = 1, `*rem` MUST keep `local_rem < saved` (not restored).
+        let mut mismatch_tail = ext_single_fail_bytes();
+        // Make Ext 2 innerType = 2 (mismatch with CUR = 1). Ext 2 starts at offset 44: bytes 46..48.
+        if let Some(b) = mismatch_tail.get_mut(47) {
+            *b = 2;
+        }
+        let mut rem = 1_000_000usize;
+        let mut visited = 0usize;
+        assert!(!lookup_bytes(&mismatch_tail, false, &mut visited, &mut rem));
+        assert_eq!(rem, 1_000_000 - 12);
+
+        // Ext 2 null offset (off[2] = 0 -> bytes 10..12) also differs from CUR=1 -> restores saved.
+        let mut null_tail = ext_single_fail_bytes();
+        if let Some(s) = null_tail.get_mut(10..12) {
+            s.copy_from_slice(&[0, 0]);
+        }
+        let mut rem_null = 1_000_000usize;
+        let mut vis_null = 0usize;
+        assert!(!lookup_bytes(
+            &null_tail,
+            false,
+            &mut vis_null,
+            &mut rem_null
+        ));
+        assert_eq!(rem_null, 1_000_000 - 12);
+
+        // Ext 2 non-fmt1 (fmt = 2 -> sentinel 0 != CUR=1) -> restores saved.
+        let mut non_fmt1_tail = ext_single_fail_bytes();
+        if let Some(b) = non_fmt1_tail.get_mut(45) {
+            *b = 2;
+        }
+        let mut rem_nf = 1_000_000usize;
+        let mut vis_nf = 0usize;
+        assert!(!lookup_bytes(
+            &non_fmt1_tail,
+            false,
+            &mut vis_nf,
+            &mut rem_nf
+        ));
+        assert_eq!(rem_nf, 1_000_000 - 12);
+
+        // Ext 2 nested extension (innerType = 7 -> ext_header_type returns None) -> restores saved.
+        let mut ext_in_tail = ext_single_fail_bytes();
+        if let Some(s) = ext_in_tail.get_mut(46..48) {
+            s.copy_from_slice(&gsub::EXTENSION.to_be_bytes());
+        }
+        let mut rem_ext = 1_000_000usize;
+        let mut vis_ext = 0usize;
+        assert!(!lookup_bytes(
+            &ext_in_tail,
+            false,
+            &mut vis_ext,
+            &mut rem_ext
+        ));
+        assert_eq!(rem_ext, 1_000_000 - 12);
+
+        // When Ext 2 matches innerType = 1, spent budget from Ext 0 + Ext 1 is preserved (`< saved`).
+        let mut matching_tail = ext_single_fail_bytes();
+        let mut rem_match = 1_000_000usize;
+        let mut vis_match = 0usize;
+        assert!(!lookup_bytes(
+            &matching_tail,
+            false,
+            &mut vis_match,
+            &mut rem_match
+        ));
+        assert!(rem_match < 1_000_000 - 12);
+        // Also corrupt Ext 0 inner body when first_body fails directly:
+        if let Some(b) = matching_tail.get_mut(23) {
+            *b = 99;
+        }
+        let mut rem_first_fail = 1_000_000usize;
+        let mut vis_ff = 0usize;
+        assert!(!lookup_bytes(
+            &matching_tail,
+            false,
+            &mut vis_ff,
+            &mut rem_first_fail
+        ));
+        assert!(rem_first_fail < 1_000_000 - 12);
+        // Same first_body failure with mismatched Ext 2 -> restores saved!
+        if let Some(b) = matching_tail.get_mut(47) {
+            *b = 2;
+        }
+        let mut rem_first_mismatch = 1_000_000usize;
+        let mut vis_fm = 0usize;
+        assert!(!lookup_bytes(
+            &matching_tail,
+            false,
+            &mut vis_fm,
+            &mut rem_first_mismatch
+        ));
+        assert_eq!(rem_first_mismatch, 1_000_000 - 12);
+
+        // 2. Leading Option<u16> sentinel (0 for null or non-fmt1, plus unknown innerType):
+        // Subtable 0 = null (off=0 -> 0), Subtable 1 = non-fmt1 (fmt=2 -> 0) -> shares sentinel 0 -> Accepted, rem == saved.
+        #[rustfmt::skip]
+        let null_and_non_fmt1: [u8; 18] = [
+            0, 7, 0, 0, 0, 2, 0, 0, 0, 10,
+            0, 2, 0, 99, 0, 0, 0, 0,
+        ];
+        let mut rem_sent = 1_000_000usize;
+        let mut vis_sent = 0usize;
+        assert!(lookup_bytes(
+            &null_and_non_fmt1,
+            false,
+            &mut vis_sent,
+            &mut rem_sent
+        ));
+        assert_eq!(rem_sent, 1_000_000 - 8);
+
+        // Subtable 0 = null (0), Subtable 1 = fmt=1 innerType=1 -> sentinel mismatch -> Rejected, rem == saved.
+        let mut null_then_fmt1 = null_and_non_fmt1;
+        if let Some(s) = null_then_fmt1.get_mut(11..14) {
+            s.copy_from_slice(&[1, 0, 1]);
+        }
+        let mut rem_nf1 = 1_000_000usize;
+        let mut vis_nf1 = 0usize;
+        assert!(!lookup_bytes(
+            &null_then_fmt1,
+            false,
+            &mut vis_nf1,
+            &mut rem_nf1
+        ));
+        assert_eq!(rem_nf1, 1_000_000 - 8);
+
+        // Subtable 0 = fmt=1 unknown innerType=99, Subtable 1 = fmt=1 unknown innerType=99 -> Accepted;
+        // if Subtable 1 = innerType=98 -> Rejected.
+        #[rustfmt::skip]
+        let mut unknown_pair: [u8; 26] = [
+            0, 7, 0, 0, 0, 2, 0, 10, 0, 18,
+            0, 1, 0, 99, 0, 0, 0, 8,
+            0, 1, 0, 99, 0, 0, 0, 8,
+        ];
+        let mut rem_unk = 1_000_000usize;
+        let mut vis_unk = 0usize;
+        assert!(lookup_bytes(
+            &unknown_pair,
+            false,
+            &mut vis_unk,
+            &mut rem_unk
+        ));
+        assert_eq!(rem_unk, 1_000_000 - 8);
+        if let Some(b) = unknown_pair.get_mut(21) {
+            *b = 98;
+        }
+        let mut rem_unk_bad = 1_000_000usize;
+        let mut vis_unk_bad = 0usize;
+        assert!(!lookup_bytes(
+            &unknown_pair,
+            false,
+            &mut vis_unk_bad,
+            &mut rem_unk_bad
+        ));
+        assert_eq!(rem_unk_bad, 1_000_000 - 8);
     }
 }
