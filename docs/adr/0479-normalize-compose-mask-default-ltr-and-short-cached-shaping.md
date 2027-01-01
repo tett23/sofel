@@ -1,6 +1,6 @@
 # ADR 0479: 正規化遅延出力、合成ビット判定、既定 LTR 融合、および短縮整形拡張
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
