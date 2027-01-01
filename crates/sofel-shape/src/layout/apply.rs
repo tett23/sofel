@@ -993,8 +993,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let gdef_props = if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
             let props = if has_classes {
                 let gdef = &self.plan.layout.gdef;
-                lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
-                if lc.warm {
+                if !lc.tables_synced || lc.layout_serial() != self.plan.layout.font_serial {
+                    lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
+                }
+                if lc.warm && (lc.gdef_glyph_classes.is_none() || lc.gdef_mark_attach.is_none()) {
                     lc.ensure_gdef_classes(gdef);
                 }
                 lc.gdef_glyph_props(gdef, glyph)
@@ -1976,6 +1978,17 @@ fn scan_next_side<const DEEP: bool>(
     from: usize,
     len: usize,
 ) -> [Option<Side>; 2] {
+    if !DEEP && props == 0 && !has_di {
+        let n0 = if from < len {
+            Some(Side::Next(
+                0,
+                Some(GlyphId(soa.codepoints.get(from).copied().unwrap_or(0))),
+            ))
+        } else {
+            Some(Side::Next(0, None))
+        };
+        return [n0, None];
+    }
     const FAR: usize = 8;
     let limit = len.min(from.saturating_add(FAR));
     let all = len.saturating_sub(from) <= FAR;
@@ -2018,6 +2031,12 @@ fn scan_prev_side<const DEEP: bool>(
     soa: &SoaColumns,
     end: usize,
 ) -> [Option<Side>; 2] {
+    if !DEEP && props == 0 && !has_di {
+        let p0 = end
+            .checked_sub(1)
+            .map(|i| GlyphId(soa.codepoints.get(i).copied().unwrap_or(0)));
+        return [Some(Side::Prev(0, p0)), None];
+    }
     const FAR: usize = 8;
     let start = end.saturating_sub(FAR);
     let all = end <= FAR;
@@ -2404,21 +2423,80 @@ fn apply_by_rules<'a>(
     let mut masks = [rules::Mask::ALL; 4];
     if list.side_mask != 0 {
         c.prepare_mark_set_if_needed();
-        // The second glyphs are worth a look when there are many rules.
-        let sides = around(c, list.side_mask, list.len > 16);
-        let lc = c.buffer.lazy_cache.as_deref_mut()?;
-        let mut left = u64::MAX;
-        for (side, mask) in sides.into_iter().zip(&mut masks) {
-            let Some(side) = side else { continue };
-            *mask = match lc.rules.mask(list, side) {
-                Some(m) => m,
-                None => {
-                    add_rules_mask(plan, lc, table, subs.0, list, side).unwrap_or(rules::Mask::ALL)
-                }
+        if list.len <= 16 {
+            let need_next = (list.side_mask & (rules::SIDE_NEXT0 | rules::SIDE_NEXT1)) != 0;
+            let need_prev = (list.side_mask & (rules::SIDE_PREV0 | rules::SIDE_PREV1)) != 0;
+            let b = &*c.buffer;
+            let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+            let props = c.lookup_props;
+            let next_side = if need_next {
+                let lc = b.lazy_cache.as_deref()?;
+                scan_next_side::<false>(
+                    plan,
+                    lc,
+                    props,
+                    has_di,
+                    &b.soa,
+                    b.idx.wrapping_add(1),
+                    b.len,
+                )[0]
+            } else {
+                None
             };
-            left &= mask.bits;
-            if left == 0 {
-                return Some(false);
+            let prev_side = if need_prev {
+                let lc = b.lazy_cache.as_deref()?;
+                let (soa, end) = if !b.have_output {
+                    (&b.soa, b.idx)
+                } else if b.have_separate_output {
+                    (&b.out_soa, b.out_len)
+                } else {
+                    (&b.soa, b.out_len)
+                };
+                scan_prev_side::<false>(plan, lc, props, has_di, soa, end)[0]
+            } else {
+                None
+            };
+            let lc = c.buffer.lazy_cache.as_deref_mut()?;
+            let mut left = u64::MAX;
+            if let Some(side) = next_side {
+                let m = match lc.rules.mask(list, side) {
+                    Some(m) => m,
+                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
+                        .unwrap_or(rules::Mask::ALL),
+                };
+                left &= m.bits;
+                if left == 0 {
+                    return Some(false);
+                }
+                masks[0] = m;
+            }
+            if let Some(side) = prev_side {
+                let m = match lc.rules.mask(list, side) {
+                    Some(m) => m,
+                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
+                        .unwrap_or(rules::Mask::ALL),
+                };
+                if (left & m.bits) == 0 {
+                    return Some(false);
+                }
+                masks[1] = m;
+            }
+        } else {
+            // The second glyphs are worth a look when there are many rules.
+            let sides = around(c, list.side_mask, true);
+            let lc = c.buffer.lazy_cache.as_deref_mut()?;
+            let mut left = u64::MAX;
+            for (side, mask) in sides.into_iter().zip(&mut masks) {
+                let Some(side) = side else { continue };
+                *mask = match lc.rules.mask(list, side) {
+                    Some(m) => m,
+                    None => add_rules_mask(plan, lc, table, subs.0, list, side)
+                        .unwrap_or(rules::Mask::ALL),
+                };
+                left &= mask.bits;
+                if left == 0 {
+                    return Some(false);
+                }
             }
         }
     }
@@ -3151,6 +3229,90 @@ fn lookup_records_slice<'a>(
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
+fn lazy_sub_hit_at<const TRACK_UNSAFE: bool>(
+    lc: &LazyLayoutCache,
+    sc: &LazySubtableCache,
+    table_kind: usize,
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+    buffer_digest: &Digest,
+    pos: usize,
+    cur_cp: u32,
+    covered: bool,
+    check_sub_digest: bool,
+) -> Option<LazySubHit> {
+    let (chain_type, ctx_type) = if table_kind == GSUB {
+        (gsub_view::CHAIN_CONTEXT, gsub_view::CONTEXT)
+    } else {
+        (gpos_view::CHAIN_CONTEXT, gpos_view::CONTEXT)
+    };
+    if check_sub_digest && !sc.digest.may_have(cur_cp) {
+        return None;
+    }
+    if let Some(id) = sc.context_id {
+        if sc.effective_type == chain_type
+            && (sc.context_records_len != 0 || sc.context_records_off != 0)
+            && let Some((bt_slots, in_slots, la_slots, anchor_part, anchor_idx)) =
+                lc.context_chained_with_anchor(id)
+        {
+            let first = *in_slots.first()?;
+            if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                return None;
+            }
+            let in_len = in_slots.len();
+            let la_len = la_slots.len();
+            if !TRACK_UNSAFE
+                && !sc.digest_second.is_full()
+                && (in_len >= 2 || (in_len == 1 && la_len >= 1))
+                && !sc.digest_second.may_intersect(buffer_digest)
+            {
+                return None;
+            }
+            return Some(LazySubHit::Chain {
+                pos,
+                id,
+                bt_len: bt_slots.len(),
+                in_len,
+                la_len,
+                anchor_part,
+                anchor_idx,
+                records_off: sc.context_records_off,
+                records_len: sc.context_records_len,
+            });
+        }
+        if sc.effective_type == ctx_type
+            && (sc.context_records_len != 0 || sc.context_records_off != 0)
+            && let Some(slots) = lc.context_sequence(id)
+        {
+            let first = *slots.first()?;
+            if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                return None;
+            }
+            let count = slots.len();
+            if !TRACK_UNSAFE
+                && count >= 2
+                && !sc.digest_second.is_full()
+                && !sc.digest_second.may_intersect(buffer_digest)
+            {
+                return None;
+            }
+            return Some(LazySubHit::Context {
+                pos,
+                id,
+                count,
+                records_off: sc.context_records_off,
+                records_len: sc.context_records_len,
+            });
+        }
+    }
+    Some(LazySubHit::Other {
+        pos,
+        meta: LazySubMeta::from_cache(sc),
+    })
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
     lc: &LazyLayoutCache,
     table_kind: usize,
@@ -3161,86 +3323,27 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
     sub_len: usize,
     from_pos: usize,
     cur_cp: u32,
-    covered: bool,
 ) -> Option<LazySubHit> {
     let subs = lc
         .subtables
         .get(sub_start..sub_start.wrapping_add(sub_len))?;
-    let check_sub_digest = !covered && sub_len > 1;
-    let (chain_type, ctx_type) = if table_kind == GSUB {
-        (gsub_view::CHAIN_CONTEXT, gsub_view::CONTEXT)
-    } else {
-        (gpos_view::CHAIN_CONTEXT, gpos_view::CONTEXT)
-    };
+    let check_sub_digest = sub_len > 1;
     for (rel, sc) in subs.get(from_pos..)?.iter().enumerate() {
         let pos = from_pos.wrapping_add(rel);
-        if check_sub_digest && !sc.digest.may_have(cur_cp) {
-            continue;
-        }
-        if let Some(id) = sc.context_id {
-            if sc.effective_type == chain_type
-                && (sc.context_records_len != 0 || sc.context_records_off != 0)
-                && let Some((bt_slots, in_slots, la_slots, anchor_part, anchor_idx)) =
-                    lc.context_chained_with_anchor(id)
-            {
-                let Some(&first) = in_slots.first() else {
-                    continue;
-                };
-                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
-                    continue;
-                }
-                let in_len = in_slots.len();
-                let la_len = la_slots.len();
-                if !TRACK_UNSAFE
-                    && !sc.digest_second.is_full()
-                    && (in_len >= 2 || (in_len == 1 && la_len >= 1))
-                    && !sc.digest_second.may_intersect(buffer_digest)
-                {
-                    continue;
-                }
-                return Some(LazySubHit::Chain {
-                    pos,
-                    id,
-                    bt_len: bt_slots.len(),
-                    in_len,
-                    la_len,
-                    anchor_part,
-                    anchor_idx,
-                    records_off: sc.context_records_off,
-                    records_len: sc.context_records_len,
-                });
-            }
-            if sc.effective_type == ctx_type
-                && (sc.context_records_len != 0 || sc.context_records_off != 0)
-                && let Some(slots) = lc.context_sequence(id)
-            {
-                let Some(&first) = slots.first() else {
-                    continue;
-                };
-                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
-                    continue;
-                }
-                let count = slots.len();
-                if !TRACK_UNSAFE
-                    && count >= 2
-                    && !sc.digest_second.is_full()
-                    && !sc.digest_second.may_intersect(buffer_digest)
-                {
-                    continue;
-                }
-                return Some(LazySubHit::Context {
-                    pos,
-                    id,
-                    count,
-                    records_off: sc.context_records_off,
-                    records_len: sc.context_records_len,
-                });
-            }
-        }
-        return Some(LazySubHit::Other {
+        if let Some(hit) = lazy_sub_hit_at::<TRACK_UNSAFE>(
+            lc,
+            sc,
+            table_kind,
+            gsub_bytes,
+            gpos_bytes,
+            buffer_digest,
             pos,
-            meta: LazySubMeta::from_cache(sc),
-        });
+            cur_cp,
+            false,
+            check_sub_digest,
+        ) {
+            return Some(hit);
+        }
     }
     None
 }
@@ -3399,7 +3502,6 @@ fn apply_lazy_subtables_with_win<'p, 'a, const TRACK_UNSAFE: bool>(
             let Some(lc) = c.buffer.lazy_cache.as_deref() else {
                 break;
             };
-            let mut end = sub_len;
             if let Some((at, left)) = &mut list {
                 if *left == 0 {
                     break;
@@ -3416,20 +3518,52 @@ fn apply_lazy_subtables_with_win<'p, 'a, const TRACK_UNSAFE: bool>(
                     return true;
                 }
                 cov_index = Some(one.value);
-                end = from_pos.wrapping_add(1);
+                lc.subtables
+                    .get(sub_start.wrapping_add(from_pos))
+                    .and_then(|sc| {
+                        lazy_sub_hit_at::<TRACK_UNSAFE>(
+                            lc,
+                            sc,
+                            c.table,
+                            gsub_bytes,
+                            gpos_bytes,
+                            &c.buffer.digest,
+                            from_pos,
+                            cur_cp,
+                            true,
+                            false,
+                        )
+                    })
+            } else if only.is_some() {
+                lc.subtables
+                    .get(sub_start.wrapping_add(from_pos))
+                    .and_then(|sc| {
+                        lazy_sub_hit_at::<TRACK_UNSAFE>(
+                            lc,
+                            sc,
+                            c.table,
+                            gsub_bytes,
+                            gpos_bytes,
+                            &c.buffer.digest,
+                            from_pos,
+                            cur_cp,
+                            true,
+                            false,
+                        )
+                    })
+            } else {
+                next_lazy_sub_hit::<TRACK_UNSAFE>(
+                    lc,
+                    c.table,
+                    gsub_bytes,
+                    gpos_bytes,
+                    &c.buffer.digest,
+                    sub_start,
+                    sub_len,
+                    from_pos,
+                    cur_cp,
+                )
             }
-            next_lazy_sub_hit::<TRACK_UNSAFE>(
-                lc,
-                c.table,
-                gsub_bytes,
-                gpos_bytes,
-                &c.buffer.digest,
-                sub_start,
-                end,
-                from_pos,
-                cur_cp,
-                list.is_some() || only.is_some(),
-            )
         };
         let Some(hit) = hit else {
             if list.is_some() {
@@ -10032,12 +10166,14 @@ pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Bu
     let lc = buffer
         .lazy_cache
         .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
-    lc.sync_tables(
-        plan.layout.font_serial,
-        plan.layout.gsub.lookup_count(),
-        plan.layout.gpos.lookup_count(),
-        plan.layout.gdef.mark_set_count(),
-    );
+    if !lc.tables_synced || lc.layout_serial() != plan.layout.font_serial {
+        lc.sync_tables(
+            plan.layout.font_serial,
+            plan.layout.gsub.lookup_count(),
+            plan.layout.gpos.lookup_count(),
+            plan.layout.gdef.mark_set_count(),
+        );
+    }
     true
 }
 
@@ -10273,51 +10409,56 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     lookups: &[super::map::LookupMap],
 ) {
     if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
-        lc.present.clear();
+        if !lc.present.is_empty() {
+            lc.present.clear();
+        }
         lc.column_word = usize::MAX;
     }
-    if lookups.is_empty() && stages.iter().all(|s| s.pause.is_none()) {
+    let no_pause = stages.iter().all(|s| s.pause.is_none());
+    if lookups.is_empty() && no_pause {
         return;
     }
-    if stages.iter().all(|s| s.pause.is_none()) {
+    if no_pause {
         let buf_masks = buffer_mask_union(buffer);
         let buf_digest = buffer.digest;
         let has_default_ig = (buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
         let mut first_hit: Option<ShortWarmHit> = None;
-        for (pos, lookup) in lookups.iter().enumerate() {
-            if (buf_masks & lookup.mask) == 0 {
-                continue;
-            }
-            let index = usize::from(lookup.index);
-            let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
-                return;
-            };
-            let Some(mut entry) = ensure_lazy_gsub_entry(plan, Some(lc), index) else {
-                continue;
-            };
-            if !entry.digest.may_intersect(&buf_digest) {
-                continue;
-            }
-            if !entry.accel_built {
-                let Some(built) = ensure_lazy_lookup_accel(plan, lc, GSUB, index) else {
+        if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+            for (pos, lookup) in lookups.iter().enumerate() {
+                if (buf_masks & lookup.mask) == 0 {
+                    continue;
+                }
+                let index = usize::from(lookup.index);
+                let Some(mut entry) = ensure_lazy_gsub_entry(plan, Some(lc), index) else {
                     continue;
                 };
-                entry = built;
+                if !entry.digest.may_intersect(&buf_digest) {
+                    continue;
+                }
+                if !entry.accel_built {
+                    let Some(built) = ensure_lazy_lookup_accel(plan, lc, GSUB, index) else {
+                        continue;
+                    };
+                    entry = built;
+                }
+                if !TRACK_UNSAFE
+                    && !entry.digest_second.may_intersect(&buf_digest)
+                    && !has_default_ig
+                {
+                    continue;
+                }
+                first_hit = Some(ShortWarmHit {
+                    pos,
+                    index,
+                    props: entry.props,
+                    reverse: entry.reverse,
+                    digest: entry.digest,
+                    sub_start: entry.sub_start as usize,
+                    sub_len: entry.sub_len as usize,
+                    use_rules: entry.use_rules,
+                });
+                break;
             }
-            if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&buf_digest) && !has_default_ig {
-                continue;
-            }
-            first_hit = Some(ShortWarmHit {
-                pos,
-                index,
-                props: entry.props,
-                reverse: entry.reverse,
-                digest: entry.digest,
-                sub_start: entry.sub_start as usize,
-                sub_len: entry.sub_len as usize,
-                use_rules: entry.use_rules,
-            });
-            break;
         }
         let Some(hit) = first_hit else {
             return;
@@ -11586,6 +11727,53 @@ const WARM_RUN: usize = 128;
 
 const COLD_SUBTABLE_LIMIT: usize = 64;
 
+#[inline(never)]
+fn skip_gpos_short<const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'_>,
+    lc: &mut LazyLayoutCache,
+    soa: &crate::buffer::SoaColumns,
+    stages: &[super::map::StageMap],
+    lookups: &[super::map::LookupMap],
+    len: usize,
+) -> bool {
+    if !stages.iter().all(|s| s.pause.is_none()) {
+        return false;
+    }
+    if len == 0 {
+        return true;
+    }
+    if TRACK_UNSAFE {
+        return false;
+    }
+    let mask0 = soa.masks.first().copied().unwrap_or(0);
+    for lookup in lookups {
+        if (mask0 & lookup.mask) == 0 {
+            continue;
+        }
+        let idx = usize::from(lookup.index);
+        if idx >= 64 {
+            return false;
+        }
+        let bit = 1u64 << idx;
+        if (lc.gpos_len1_known & bit) == 0 {
+            lc.gpos_len1_known |= bit;
+            if matches!(
+                plan.layout
+                    .gpos
+                    .raw_lookup(idx)
+                    .map(|l| l.effective_type(gpos_view::EXTENSION)),
+                Some(gpos_view::SINGLE | gpos_view::CONTEXT | gpos_view::CHAIN_CONTEXT)
+            ) {
+                lc.gpos_len1_possible |= bit;
+            }
+        }
+        if (lc.gpos_len1_possible & bit) != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
 /// pauses between stages.
 pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
@@ -11594,7 +11782,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
-    let (Some(stages), Some(_lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
+    let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
         return;
     };
@@ -11602,6 +11790,8 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     buffer.skip_links.reset();
     if use_lazy {
         let warm = buffer.shape_count > 0 || buffer.len >= WARM_RUN;
+        let len = buffer.len;
+        let soa = &buffer.soa;
         if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
             lc.warm |= warm;
             if lc.warm {
@@ -11610,7 +11800,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                     lc.candidates.make_room();
                     lc.rules.make_room();
                 }
-            } else if buffer.len >= 64 {
+            } else if len >= 64 {
                 // Warmup lines >= 64 establish capacity so subsequent short runs allocate zero.
                 let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
                 let words = words.checked_div(stages.len().wrapping_add(1)).unwrap_or(0);
@@ -11621,12 +11811,18 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                 }
                 lc.present.reserve(words);
                 lc.row.reserve(words);
-                lc.column.reserve(buffer.len);
+                lc.column.reserve(len);
                 if lc.subtables.capacity() == 0 && (!lc.gsub.is_empty() || !lc.gpos.is_empty()) {
                     lc.subtables.reserve(64);
                 }
             }
             if table == GPOS {
+                if lc.warm
+                    && len <= 1
+                    && skip_gpos_short::<TRACK_UNSAFE>(plan, lc, soa, stages, lookups, len)
+                {
+                    return;
+                }
                 lc.pairs.bind(
                     font.font.serial(),
                     [font.x_scale(), font.y_scale()],
@@ -11636,8 +11832,8 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
             }
         }
         if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm) {
-            if table == GSUB && buffer.len <= SHORT_WARM_LIMIT && plan.fast_caps.short_warm_gsub {
-                apply_short_warm_gsub::<TRACK_UNSAFE>(plan, font, buffer, stages, _lookups);
+            if table == GSUB && len <= SHORT_WARM_LIMIT && plan.fast_caps.short_warm_gsub {
+                apply_short_warm_gsub::<TRACK_UNSAFE>(plan, font, buffer, stages, lookups);
                 return;
             }
             if collect_present(plan, table, buffer) {

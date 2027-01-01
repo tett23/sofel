@@ -42,6 +42,22 @@ pub(crate) trait Utf {
         }
         (units, count)
     }
+    /// Decodes up to `dst.len()` characters from `text` into `dst`, returning
+    /// the number of characters written.
+    #[inline]
+    fn add_context(text: &[Self::Unit], replacement: u32, dst: &mut [u32]) -> usize {
+        let mut units = 0usize;
+        let mut count = 0usize;
+        for slot in dst.iter_mut() {
+            let Some((u, n)) = text.get(units..).and_then(|t| Self::next(t, replacement)) else {
+                break;
+            };
+            *slot = u;
+            units = units.wrapping_add(n);
+            count = count.wrapping_add(1);
+        }
+        count
+    }
 }
 
 /// UTF-8 (`hb_utf8_t`).
@@ -183,6 +199,20 @@ impl Utf for Utf8 {
             }
         }
         (units, count)
+    }
+    #[inline]
+    fn add_context(text: &[u8], replacement: u32, dst: &mut [u32]) -> usize {
+        let mut rem = text;
+        let mut count = 0usize;
+        for slot in dst.iter_mut() {
+            let Some((u, _, next_rem)) = decode_utf8_step(rem, replacement) else {
+                break;
+            };
+            *slot = u;
+            rem = next_rem;
+            count = count.wrapping_add(1);
+        }
+        count
     }
     #[inline]
     fn next(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
