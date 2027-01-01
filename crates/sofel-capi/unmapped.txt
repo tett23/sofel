@@ -411,3 +411,4 @@ sofel_font::var::Instance::ft_gvar_deltas Internal FreeType gvar delta summation
 sofel_font::var::Instance::ft_gvar_deltas_points Internal FreeType gvar delta summation helper taking font-unit points directly for sofel-outline (root ADR 0433); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
 sofel_font::var::Instance::advances Batch horizontal advance helper for sofel-shape; C queries advances through sofel_font_h_advance or shaping (root ADR 0408).
+sofel_shape::shape_with_extents_mut Rust FnMut callback variant of shape_with_extents for caller-owned lazy glyph box initialization; C shapes through sofel_shape (root ADR 0488).

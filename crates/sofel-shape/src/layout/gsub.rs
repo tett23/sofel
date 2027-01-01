@@ -19,7 +19,7 @@ use crate::digest::Digest;
 
 /// Applies a subtable at the current glyph.
 pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
@@ -29,7 +29,7 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
 
 /// Applies a subtable with an optional pre-resolved primary coverage index and shared neighbor window.
 pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
@@ -42,7 +42,7 @@ pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
 /// Applies a subtable on the cold path when the current glyph is already
 /// known to be covered by the subtable's primary coverage, with an optional neighbor window.
 pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     win: Option<&mut NeighborWindow>,
 ) -> bool {
@@ -51,7 +51,7 @@ pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
 
 #[inline]
 fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
-    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
@@ -227,7 +227,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
 
 /// `Sequence::apply`.
 pub(crate) fn apply_sequence(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     seq: Option<GlyphArray<'_>>,
 ) -> bool {
     let Some(seq) = seq else {
@@ -279,7 +279,7 @@ pub(crate) fn apply_sequence(
 
 /// `AlternateSet::apply`.
 fn apply_alternates(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     set: Option<GlyphArray<'_>>,
 ) -> bool {
     let Some(set) = set else { return false };
@@ -311,7 +311,7 @@ fn apply_alternates(
 
 /// `Ligature::apply`.
 pub(super) fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     lig: &Ligature<'a>,
 ) -> bool {
     let count = lig.components.len().wrapping_add(1);
@@ -341,11 +341,11 @@ pub(super) fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
 /// `LigatureSet::apply`, with HarfBuzz's fast path for more than one
 /// ligature.
 fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     ligs: impl Iterator<Item = Ligature<'a>> + Clone,
     digest_second: Digest,
 ) -> bool {
-    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
+    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>| {
         ligs.clone().any(|l| apply_ligature::<TRACK_UNSAFE>(c, &l))
     };
     // The fast path depends on the number of readable ligatures, not on

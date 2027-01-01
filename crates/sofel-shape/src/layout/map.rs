@@ -37,7 +37,7 @@ pub(crate) mod flags {
 
 /// A pause between stages (`pause_func_t`): returns whether glyphs
 /// may have been added, so that the buffer digest is refreshed.
-pub(crate) type PauseFn = fn(&ShapePlan<'_>, &ShapeFont<'_, '_, '_, '_>, &mut Buffer) -> bool;
+pub(crate) type PauseFn = fn(&ShapePlan<'_>, &ShapeFont<'_, '_, '_, '_, '_>, &mut Buffer) -> bool;
 
 /// `feature_map_t`.
 #[derive(Clone, Copy, Debug)]

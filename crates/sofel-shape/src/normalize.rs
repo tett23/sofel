@@ -58,9 +58,9 @@ impl NominalGlyphCache {
 
 /// `hb_ot_shape_normalize_context_t`: what a shaper's `decompose` and
 /// `compose` see.
-pub(crate) struct NormalizeContext<'p, 'f, 'a, 'l, 's> {
+pub(crate) struct NormalizeContext<'p, 'e, 'f, 'a, 'l, 's> {
     pub(crate) plan: &'p ShapePlan<'a>,
-    pub(crate) font: &'f ShapeFont<'f, 'a, 'l, 's>,
+    pub(crate) font: &'f ShapeFont<'e, 'f, 'a, 'l, 's>,
 }
 
 /// `decompose_unicode`.
@@ -73,7 +73,7 @@ fn compose_unicode(a: u32, b: u32) -> Option<u32> {
     sofel_unicode::compose(a, b)
 }
 
-impl NormalizeContext<'_, '_, '_, '_, '_> {
+impl NormalizeContext<'_, '_, '_, '_, '_, '_> {
     fn decompose(&self, ab: u32) -> Option<(u32, u32)> {
         match self.plan.funcs().decompose {
             Some(f) => f(self, ab),
@@ -263,7 +263,7 @@ pub(crate) fn map_ascii_miss(
 }
 
 #[allow(dead_code)]
-pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_, '_>) {
     let len = buffer.len;
     if len == 0 {
         return;
@@ -407,11 +407,11 @@ fn next_char(buffer: &mut Buffer, glyph: u32) {
 
 /// `decompose`: the number of characters output.
 fn decompose(
-    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     shortest: bool,
     ab: u32,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) -> usize {
     let Some((a, b)) = c.decompose(ab) else {
         return 0;
@@ -454,10 +454,10 @@ fn decompose(
 
 /// `decompose_current_character`.
 fn decompose_current_character(
-    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     shortest: bool,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let u = buffer.soa.codepoint_at(buffer.idx);
     let not_found = buffer.not_found;
@@ -509,8 +509,8 @@ fn decompose_current_character(
 /// `set_glyph`.
 fn set_glyph(
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let idx = buffer.idx;
     let u = buffer.soa.codepoint_at(idx);
@@ -520,10 +520,10 @@ fn set_glyph(
 
 /// `handle_variation_selector_cluster`.
 fn handle_variation_selector_cluster(
-    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     end: usize,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let font = c.font;
     while buffer.idx < end.wrapping_sub(1) && buffer.successful {
@@ -568,11 +568,11 @@ fn handle_variation_selector_cluster(
 
 /// `decompose_multi_char_cluster`.
 fn decompose_multi_char_cluster(
-    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     end: usize,
     short_circuit: bool,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let has_vs =
         (buffer.idx..end).any(|i| unicode::is_variation_selector(buffer.soa.codepoint_at(i)));
@@ -619,7 +619,7 @@ pub(crate) fn may_decompose_for_plan(plan: &ShapePlan<'_>, cp: u32) -> bool {
 fn normalize_short_cached(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
 ) -> Option<usize> {
     let count = buffer.len;
     let lc = buffer
@@ -651,7 +651,7 @@ fn normalize_short_cached(
 pub(crate) fn normalize_from_done(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     done: usize,
 ) {
     let mut lc = buffer
@@ -669,7 +669,7 @@ pub(crate) fn normalize_from_done(
 pub(crate) fn normalize(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
 ) {
     if buffer.len == 0 {
         return;
@@ -703,9 +703,9 @@ pub(crate) fn normalize(
 fn normalize_with_short_done(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     done: usize,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let mut mode = plan.funcs().normalization_preference;
     if mode == NormalizationMode::Auto {
@@ -740,8 +740,8 @@ fn normalize_with_short_done(
 fn normalize_with(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
-    mut nominal_glyph: impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
+    mut nominal_glyph: impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let funcs = plan.funcs();
     let mut mode = funcs.normalization_preference;
@@ -857,12 +857,12 @@ fn normalize_with(
 fn reorder_and_recompose(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
-    font: &ShapeFont<'_, '_, '_, '_>,
-    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_, '_>,
     mode: NormalizationMode,
     may_reorder: bool,
     may_recompose: bool,
-    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let funcs = plan.funcs();
     // Second round, reorder.

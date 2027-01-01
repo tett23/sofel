@@ -392,7 +392,7 @@ impl<'p> SubFont<'p> {
     fn raw_glyph_extents(
         &self,
         glyph: u32,
-        base: &dyn Fn(Scale, u32) -> Option<GlyphExtents>,
+        base: &mut dyn FnMut(Scale, u32) -> Option<GlyphExtents>,
     ) -> Option<GlyphExtents> {
         if let Some(func) = &self.glyph_extents {
             func(glyph)
@@ -426,13 +426,13 @@ impl<'p> SubFont<'p> {
 
     /// Query the glyph box through this font's functions and synthetic settings.
     pub fn glyph_extents(&self, glyph: u32) -> Option<GlyphExtents> {
-        self.glyph_extents_with_base(glyph, &|_, _| None)
+        self.glyph_extents_with_base(glyph, &mut |_, _| None)
     }
 
     fn glyph_extents_with_base(
         &self,
         glyph: u32,
-        base: &dyn Fn(Scale, u32) -> Option<GlyphExtents>,
+        base: &mut dyn FnMut(Scale, u32) -> Option<GlyphExtents>,
     ) -> Option<GlyphExtents> {
         let raw = self.raw_glyph_extents(glyph, base);
         if self.slant == 0.0 && self.x_embolden == 0.0 && self.y_embolden == 0.0 {
@@ -557,11 +557,11 @@ fn parent_scale_distance(value: i32, parent: i32, child: i32) -> i32 {
 }
 
 /// A font with its scale and a source of glyph boxes in font units.
-pub(crate) struct ShapeFont<'f, 'a, 'l, 's> {
+pub(crate) struct ShapeFont<'e, 'f, 'a, 'l, 's> {
     pub(crate) instance: Instance<'f, 'a, 'l, 's>,
     pub(crate) font: &'f sofel_font::Font<'a>,
     pub(crate) scale: Scale,
-    extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+    extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
     advance_cache: Option<Box<RecycledAdvanceCache>>,
     pub(crate) varied: bool,
     subfont: Option<&'f SubFont<'f>>,
@@ -595,7 +595,7 @@ pub(crate) fn round_to_i32(v: f32) -> i32 {
     sofel_geom::float::hb_clamp_to_i32(sofel_geom::float::hb_roundf32(v))
 }
 
-impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
+impl<'e, 'f, 'a, 'l, 's> ShapeFont<'e, 'f, 'a, 'l, 's> {
     #[inline]
     pub(crate) fn has_subfont(&self) -> bool {
         self.subfont.is_some()
@@ -609,10 +609,10 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     pub(crate) fn new(
         instance: Instance<'f, 'a, 'l, 's>,
         scale: Scale,
-        extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+        extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
         subfont: Option<&'f SubFont<'f>>,
         mut advance_cache: Option<Box<RecycledAdvanceCache>>,
-    ) -> ShapeFont<'f, 'a, 'l, 's> {
+    ) -> ShapeFont<'e, 'f, 'a, 'l, 's> {
         let font = instance.font();
         let varied = instance.location().hb_nonzero();
         if varied && let Some(c) = advance_cache.as_deref_mut() {
@@ -1076,13 +1076,6 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         }
     }
 
-    fn raw_extents_unscaled(&self, g: GlyphId) -> Option<GlyphExtents> {
-        match self.extents {
-            Some(f) => f(g),
-            None => self.instance.glyf_extents(g),
-        }
-    }
-
     fn lookup_v_origin(
         &mut self,
         glyph: u32,
@@ -1092,13 +1085,13 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         let instance = self.instance;
         let font = self.font;
         let shape_scale = self.scale;
-        let extents = self.extents;
+        let mut extents = self.extents.as_deref_mut();
         let varied = self.varied;
         let advance_cache = &mut self.advance_cache;
         let mut base = |owner: Option<&SubFont>, glyph: u32| {
             let scale = owner.map_or(shape_scale, SubFont::scale);
-            let get_ext = |g: GlyphId| {
-                let raw = match extents {
+            let mut get_ext = |g: GlyphId| {
+                let raw = match extents.as_deref_mut() {
                     Some(f) => f(g),
                     None => instance.glyf_extents(g),
                 };
@@ -1130,12 +1123,12 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 return Some((x, y));
             }
             let (mut x, mut y) = if !varied {
-                instance.scaled_v_origin(&scale.scale, GlyphId(glyph), get_ext)
+                instance.scaled_v_origin(&scale.scale, GlyphId(glyph), &mut get_ext)
             } else if let Some(c) = advance_cache.as_deref_mut() {
                 instance.scaled_v_origin_with_scratch(
                     &scale.scale,
                     GlyphId(glyph),
-                    get_ext,
+                    &mut get_ext,
                     &mut c.scratch,
                 )
             } else {
@@ -1143,7 +1136,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 instance.scaled_v_origin_with_scratch(
                     &scale.scale,
                     GlyphId(glyph),
-                    get_ext,
+                    &mut get_ext,
                     scratch,
                 )
             };
@@ -1159,8 +1152,8 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                         subfont.synthetic_ascender(font_extents.ascender, scale.scale.y_scale());
                     let advance = i64::from(font_extents.ascender)
                         .saturating_sub(i64::from(font_extents.descender));
-                    let glyph_extents = subfont.glyph_extents_with_base(glyph, &|s, g| {
-                        let raw = match extents {
+                    let glyph_extents = subfont.glyph_extents_with_base(glyph, &mut |s, g| {
+                        let raw = match extents.as_deref_mut() {
                             Some(f) => f(GlyphId(g)),
                             None => instance.glyf_extents(GlyphId(g)),
                         };
@@ -1184,15 +1177,21 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
             .map(|origin| subfont.synthetic_origin(origin))
     }
     /// `get_glyph_extents`, scaled.
-    pub(crate) fn glyph_extents(&self, glyph: u32) -> Option<GlyphExtents> {
-        let base = |scale: Scale, glyph: u32| {
-            self.raw_extents_unscaled(GlyphId(glyph))
-                .map(|e| scale.scale.scale_glyph_extents(e))
+    pub(crate) fn glyph_extents(&mut self, glyph: u32) -> Option<GlyphExtents> {
+        let instance = self.instance;
+        let scale = self.scale;
+        let extents = &mut self.extents;
+        let mut base = |scale: Scale, glyph: u32| {
+            let raw = match extents.as_deref_mut() {
+                Some(f) => f(GlyphId(glyph)),
+                None => instance.glyf_extents(GlyphId(glyph)),
+            };
+            raw.map(|e| scale.scale.scale_glyph_extents(e))
         };
-        self.subfont.map_or_else(
-            || base(self.scale, glyph),
-            |subfont| subfont.glyph_extents_with_base(glyph, &base),
-        )
+        match self.subfont {
+            Some(subfont) => subfont.glyph_extents_with_base(glyph, &mut base),
+            None => base(scale, glyph),
+        }
     }
     pub(crate) fn x_device_delta(&self, device: Option<&Device<'_>>) -> i32 {
         self.instance

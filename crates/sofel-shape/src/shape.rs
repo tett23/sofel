@@ -187,6 +187,20 @@ pub fn shape_with_extents(
     buffer: UnicodeBuffer,
     extents: &dyn Fn(GlyphId) -> Option<GlyphExtents>,
 ) -> GlyphBuffer {
+    let mut f = |g| extents(g);
+    shape_with_extents_mut(instance, scale, plan, buffer, &mut f)
+}
+
+/// [`shape_with_extents`] taking a mutable glyph-box callback (`FnMut`) so
+/// callers can defer building expensive glyph-box tables until shaping
+/// actually queries glyph extents (root ADR 0488).
+pub fn shape_with_extents_mut(
+    instance: Instance<'_, '_, '_, '_>,
+    scale: &Scale,
+    plan: &ShapePlan<'_>,
+    buffer: UnicodeBuffer,
+    extents: &mut dyn FnMut(GlyphId) -> Option<GlyphExtents>,
+) -> GlyphBuffer {
     shape_core_entry(instance, *scale, plan, buffer, Some(extents), None)
 }
 
@@ -201,12 +215,12 @@ pub fn shape_with_subfont<'f, 'a, 'l, 's>(
     shape_core_entry(instance, subfont.scale(), plan, buffer, None, Some(subfont))
 }
 
-fn shape_core_entry<'f, 'a, 'l, 's>(
+fn shape_core_entry<'e, 'f, 'a, 'l, 's>(
     instance: Instance<'f, 'a, 'l, 's>,
     scale: Scale,
     plan: &ShapePlan<'_>,
     buffer: UnicodeBuffer,
-    extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+    extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
     subfont: Option<&'f SubFont<'f>>,
 ) -> GlyphBuffer {
     let mut buf = buffer.buf;
@@ -227,12 +241,12 @@ fn shape_core_entry<'f, 'a, 'l, 's>(
     }
 }
 
-fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+fn shape_core<'e, 'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     instance: Instance<'f, 'a, 'l, 's>,
     scale: Scale,
     plan: &ShapePlan<'_>,
     mut buf: Box<Buffer>,
-    extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+    extents: Option<&'e mut (dyn FnMut(GlyphId) -> Option<GlyphExtents> + 'e)>,
     subfont: Option<&'f SubFont<'f>>,
 ) -> GlyphBuffer {
     let adv_cache = if buf.recycled_advance_cache.is_some() {
@@ -256,7 +270,7 @@ fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>
 
 fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
     plan: &ShapePlan<'_>,
-    sf: &mut ShapeFont<'_, '_, '_, '_>,
+    sf: &mut ShapeFont<'_, '_, '_, '_, '_>,
     buf: &mut Buffer,
 ) -> bool {
     if HAS_SUBFONT
@@ -382,7 +396,7 @@ fn into_glyph_buffer<const TRACK_UNSAFE: bool>(mut buf: Box<Buffer>) -> GlyphBuf
 /// `hb_ot_shape_internal`.
 fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &mut ShapeFont<'_, '_, '_, '_>,
+    font: &mut ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     let target_direction = buffer.direction;
@@ -541,7 +555,7 @@ fn set_unicode_props_all(buffer: &mut Buffer, global_mask: Mask) -> bool {
 }
 
 /// `hb_insert_dotted_circle`.
-fn insert_dotted_circle(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+fn insert_dotted_circle(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_, '_>) {
     if buffer
         .flags
         .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
@@ -621,7 +635,7 @@ fn ensure_native_direction(buffer: &mut Buffer) {
 /// `hb_ot_rotate_chars`.
 fn rotate_chars(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     target: Direction,
 ) {
@@ -720,7 +734,7 @@ fn setup_masks_fraction(plan: &ShapePlan<'_>, buffer: &mut Buffer) {
 }
 
 /// `hb_ot_shape_setup_masks`.
-fn setup_masks(plan: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) {
+fn setup_masks(plan: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_, '_>, buffer: &mut Buffer) {
     setup_masks_fraction(plan, buffer);
     if let Some(f) = plan.funcs().setup_masks {
         f(plan, buffer, font);
@@ -758,7 +772,7 @@ fn ascii_gid_cached(
     cp: u32,
     up: &mut u16,
     ascii_cmap: &mut [u32; 128],
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     scratch_flags: &mut u32,
     invisible: u32,
     not_found: u32,
@@ -784,7 +798,7 @@ fn ascii_gid_cached(
 #[inline(always)]
 fn try_prepare_ascii_default_ltr(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) -> bool {
     let len = buffer.len;
@@ -800,7 +814,7 @@ fn try_prepare_ascii_default_ltr(
 
 fn substitute_pre_ascii_default<const INIT_PROPS_AND_MASK: bool>(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     let len = buffer.len;
@@ -1192,7 +1206,7 @@ fn finish_substitute_pre_glyphs(
 #[inline]
 fn substitute_pre_short_cached(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     gdef: &crate::layout::Gdef<'_>,
 ) {
@@ -1300,7 +1314,7 @@ fn substitute_pre_short_cached_inner<
     const HEBREW_SWAP: bool,
 >(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     gdef: &crate::layout::Gdef<'_>,
 ) {
@@ -1617,7 +1631,7 @@ fn substitute_pre_short_cached_inner<
 #[inline(never)]
 fn finish_substitute_pre_short_fallback(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     gdef: &crate::layout::Gdef<'_>,
     done: usize,
@@ -1667,7 +1681,7 @@ fn finish_substitute_pre_short_fallback(
 /// `hb_ot_substitute_pre`.
 fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     target: Direction,
     has_non_ascii: bool,
@@ -1717,7 +1731,7 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
 #[inline(always)]
 fn substitute_pre_tables<const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &ShapeFont<'_, '_, '_, '_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     let gdef = &plan.layout.gdef;
@@ -1814,7 +1828,7 @@ fn deal_with_variation_selectors(buffer: &mut Buffer) {
 }
 
 /// `hb_ot_hide_default_ignorables`.
-fn hide_default_ignorables(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+fn hide_default_ignorables(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_, '_>) {
     if buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
         || buffer
             .flags
@@ -1846,7 +1860,7 @@ fn hide_default_ignorables(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>
 /// `hb_ot_substitute_post`.
 fn substitute_post(
     plan: &ShapePlan<'_>,
-    font: &mut ShapeFont<'_, '_, '_, '_>,
+    font: &mut ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     if plan.morx.is_some() {
@@ -1909,7 +1923,7 @@ fn zero_width_default_ignorables(buffer: &mut Buffer) {
 }
 
 fn adjust_origins(
-    font: &mut ShapeFont<'_, '_, '_, '_>,
+    font: &mut ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     horizontal: bool,
     adjust: fn(i32, i32) -> i32,
@@ -1944,7 +1958,7 @@ fn adjust_origins(
 /// `hb_ot_position`.
 fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
-    font: &mut ShapeFont<'_, '_, '_, '_>,
+    font: &mut ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) {
     // hb_ot_position_default
@@ -2173,10 +2187,10 @@ pub fn shape_fallback(
         buf.script = props.script;
         return into_glyph_buffer::<false>(buf);
     }
-    let extents = |g: GlyphId| instance.glyf_extents(g);
+    let mut extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
     let adv_cache = buf.recycled_advance_cache.take();
-    let mut sf = ShapeFont::new(instance, *scale, Some(&extents), None, adv_cache);
+    let mut sf = ShapeFont::new(instance, *scale, Some(&mut extents), None, adv_cache);
     fallback_with_font(&mut sf, props, buf)
 }
 
@@ -2193,13 +2207,13 @@ pub fn shape_fallback_with_subfont<'f>(
         buf.script = props.script;
         return into_glyph_buffer::<false>(buf);
     }
-    let extents = |g: GlyphId| instance.glyf_extents(g);
+    let mut extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
     let adv_cache = buf.recycled_advance_cache.take();
     let mut sf = ShapeFont::new(
         instance,
         subfont.scale(),
-        Some(&extents),
+        Some(&mut extents),
         Some(subfont),
         adv_cache,
     );
@@ -2207,7 +2221,7 @@ pub fn shape_fallback_with_subfont<'f>(
 }
 
 fn fallback_with_font(
-    sf: &mut ShapeFont<'_, '_, '_, '_>,
+    sf: &mut ShapeFont<'_, '_, '_, '_, '_>,
     props: &ResolvedProperties,
     mut buf: Box<Buffer>,
 ) -> GlyphBuffer {

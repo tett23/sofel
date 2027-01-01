@@ -75,7 +75,8 @@ pub use serialize::{
     serialize_glyphs_range, serialize_invalid, serialize_unicode, serialize_unicode_range,
 };
 pub use shape::{
-    shape, shape_fallback, shape_fallback_with_subfont, shape_with_extents, shape_with_subfont,
+    shape, shape_fallback, shape_fallback_with_subfont, shape_with_extents, shape_with_extents_mut,
+    shape_with_subfont,
 };
 pub use sofel_unicode::Script;
 pub use tag::{
