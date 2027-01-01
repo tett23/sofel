@@ -1,7 +1,7 @@
 //! Traverse the LookupList before building shaping accelerators.
 use super::super::{Lookup, LookupList, counted, lookup_flag, uint};
 use super::{
-    children::{self, Budget},
+    children::{self, Budget, take_rem},
     target,
 };
 use crate::{be, gpos, gsub};
@@ -44,12 +44,17 @@ pub(super) fn coverage_cost(data: &[u8]) -> Cost {
 }
 
 #[inline(always)]
-pub(super) fn coverage(data: &[u8], budget: &mut Budget) -> bool {
+pub(super) fn coverage_rem(data: &[u8], rem: &mut usize) -> bool {
     match coverage_cost(data) {
         Cost::Invalid => false,
         Cost::Unknown => true,
-        Cost::Bytes(n) => budget.take(n),
+        Cost::Bytes(n) => take_rem(rem, n),
     }
+}
+
+#[inline(always)]
+pub(super) fn coverage(data: &[u8], budget: &mut Budget) -> bool {
+    coverage_rem(data, &mut budget.0)
 }
 
 #[inline(always)]
@@ -102,19 +107,24 @@ pub(super) fn class_bytes_cost(data: &[u8]) -> Cost {
 }
 
 #[inline(always)]
-pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
+pub(super) fn class_bytes_rem(data: &[u8], rem: &mut usize) -> bool {
     match class_bytes_cost(data) {
         Cost::Invalid => false,
         Cost::Unknown => true,
-        Cost::Bytes(n) => budget.take(n),
+        Cost::Bytes(n) => take_rem(rem, n),
     }
+}
+
+#[inline(always)]
+pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
+    class_bytes_rem(data, &mut budget.0)
 }
 
 fn known(ty: u16, positioning: bool) -> bool {
     (1..=if positioning { 9 } else { 8 }).contains(&ty)
 }
 
-fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -> bool {
+fn subtable_body(data: &[u8], ty: u16, positioning: bool, rem: &mut usize) -> bool {
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return false;
     };
@@ -134,7 +144,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     if data.len() < 6usize.saturating_add(size) {
                         return false;
                     }
-                    return children::single_coverage_budget(data, 2, size, budget);
+                    return children::single_coverage_budget(data, 2, size, rem);
                 }
                 3 => {
                     let at = 8usize;
@@ -145,7 +155,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     if data.len() < at.saturating_add(size) {
                         return false;
                     }
-                    return children::single_coverage_budget(data, 4, size, budget);
+                    return children::single_coverage_budget(data, 4, size, rem);
                 }
                 2 => {
                     let Some(hdr) = data.first_chunk::<8>() else {
@@ -155,7 +165,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                         crate::gpos::ValueFormat(u16::from_be_bytes([hdr[4], hdr[5]])).size();
                     let len =
                         usize::from(u16::from_be_bytes([hdr[6], hdr[7]])).saturating_mul(size);
-                    if data.len().saturating_sub(8) < len || !budget.take(len) {
+                    if data.len().saturating_sub(8) < len || !take_rem(rem, len) {
                         return false;
                     }
                 }
@@ -168,7 +178,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Ok((_, values)) = counted(data, at, 3, size) else {
                         return false;
                     };
-                    if !budget.take(values.len()) {
+                    if !take_rem(rem, values.len()) {
                         return false;
                     }
                 }
@@ -189,7 +199,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                         return false;
                     };
                     let stride = 2usize.saturating_add(f1).saturating_add(f2);
-                    if !budget.take(off_len) {
+                    if !take_rem(rem, off_len) {
                         return false;
                     }
                     let mut total = 0usize;
@@ -199,22 +209,22 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                             continue;
                         }
                         let Some(set_data) = data.get(usize::from(off)..) else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let Some(&[sc0, sc1]) = set_data.first_chunk::<2>() else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let len =
                             usize::from(u16::from_be_bytes([sc0, sc1])).saturating_mul(stride);
                         if set_data.len().saturating_sub(2) < len {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         }
                         total = total.saturating_add(len);
                     }
-                    if !budget.take(total) {
+                    if !take_rem(rem, total) {
                         return false;
                     }
                 }
@@ -229,14 +239,14 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                         return false;
                     };
                     let stride = 3usize.saturating_add(f1).saturating_add(f2);
-                    if !budget.take(offsets.len()) {
+                    if !take_rem(rem, offsets.len()) {
                         return false;
                     }
                     let ok = offsets.as_chunks::<3>().0.iter().all(|chunk| {
                         let off = be::u24(*chunk);
                         target(data, off, |set_data| {
                             counted(set_data, 0, 3, stride)
-                                .is_ok_and(|(_, recs)| budget.take(recs.len()))
+                                .is_ok_and(|(_, recs)| take_rem(rem, recs.len()))
                         })
                     });
                     if !ok {
@@ -254,7 +264,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let len = usize::from(c1)
                         .saturating_mul(usize::from(c2))
                         .saturating_mul(f1.saturating_add(f2));
-                    if data.len().saturating_sub(16) < len || !budget.take(len) {
+                    if data.len().saturating_sub(16) < len || !take_rem(rem, len) {
                         return false;
                     }
                     let cd1 = u16::from_be_bytes([hdr[8], hdr[9]]);
@@ -264,7 +274,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                             let Some(d) = data.get(usize::from(off)..) else {
                                 return false;
                             };
-                            if !class_bytes(d, budget) {
+                            if !class_bytes_rem(d, rem) {
                                 return false;
                             }
                         }
@@ -283,12 +293,12 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let len = usize::from(c1)
                         .saturating_mul(usize::from(c2))
                         .saturating_mul(f1.saturating_add(f2));
-                    if be::slice_at(data, at, len).is_none() || !budget.take(len) {
+                    if be::slice_at(data, at, len).is_none() || !take_rem(rem, len) {
                         return false;
                     }
                     let ok = [10usize, 14].into_iter().all(|field| {
                         uint(data, field, 4)
-                            .is_some_and(|off| target(data, off, |d| class_bytes(d, budget)))
+                            .is_some_and(|off| target(data, off, |d| class_bytes_rem(d, rem)))
                     });
                     if !ok {
                         return false;
@@ -302,7 +312,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                         return false;
                     };
                     let len = usize::from(u16::from_be_bytes([hdr[4], hdr[5]])).saturating_mul(4);
-                    if data.len().saturating_sub(6) < len || !budget.take(len) {
+                    if data.len().saturating_sub(6) < len || !take_rem(rem, len) {
                         return false;
                     }
                 }
@@ -313,7 +323,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Ok((_, records)) = counted(data, 6, 3, 6) else {
                         return false;
                     };
-                    if !budget.take(records.len()) {
+                    if !take_rem(rem, records.len()) {
                         return false;
                     }
                 }
@@ -345,12 +355,13 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     };
                     if let Some((lig_base, offs)) = lig_offsets {
                         mark_lig_ok = true;
-                        lig_ok = budget.take(offs.len())
+                        lig_ok = take_rem(rem, offs.len())
                             && offs.chunks_exact(w).all(|chunk| {
                                 uint(chunk, 0, w).is_some_and(|off| {
                                     target(lig_base, off, |m| {
                                         gpos::AnchorMatrix::new(m, classes, 2, w).is_ok_and(|mat| {
-                                            budget.take(
+                                            take_rem(
+                                                rem,
                                                 mat.rows()
                                                     .saturating_mul(usize::from(mat.cols()))
                                                     .saturating_mul(w),
@@ -359,7 +370,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                                     })
                                 })
                             });
-                    } else if !budget.take(0) {
+                    } else if !take_rem(rem, 0) {
                         lig_ok = false;
                     }
                     if !lig_ok {
@@ -367,12 +378,12 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     }
                 }
             }
-            gpos::CONTEXT => match children::context_body(data, fmt, budget) {
+            gpos::CONTEXT => match children::context_body(data, fmt, rem) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
             },
-            gpos::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget) {
+            gpos::CHAIN_CONTEXT => match children::chain_body(data, fmt, rem) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
@@ -387,14 +398,14 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     if data.len() < cw.saturating_add(dw).saturating_add(2) {
                         return false;
                     }
-                    return children::single_coverage_budget(data, cw, 0, budget);
+                    return children::single_coverage_budget(data, cw, 0, rem);
                 }
                 2 => {
                     let Some(&[_, _, _, _, c0, c1]) = data.first_chunk::<6>() else {
                         return false;
                     };
                     let len = usize::from(u16::from_be_bytes([c0, c1])).saturating_mul(2);
-                    if data.len().saturating_sub(6) < len || !budget.take(len) {
+                    if data.len().saturating_sub(6) < len || !take_rem(rem, len) {
                         return false;
                     }
                 }
@@ -405,7 +416,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Ok((_, subs)) = counted(data, 6, 3, 3) else {
                         return false;
                     };
-                    if !budget.take(subs.len()) {
+                    if !take_rem(rem, subs.len()) {
                         return false;
                     }
                 }
@@ -420,7 +431,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Some(offsets) = data.get(6..6usize.saturating_add(off_len)) else {
                         return false;
                     };
-                    if !budget.take(off_len) {
+                    if !take_rem(rem, off_len) {
                         return false;
                     }
                     let mut total = 0usize;
@@ -430,21 +441,21 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                             continue;
                         }
                         let Some(seq) = data.get(usize::from(off)..) else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let Some(&[sc0, sc1]) = seq.first_chunk::<2>() else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let len = usize::from(u16::from_be_bytes([sc0, sc1])).saturating_mul(2);
                         if seq.len().saturating_sub(2) < len {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         }
                         total = total.saturating_add(len);
                     }
-                    if !budget.take(total) {
+                    if !take_rem(rem, total) {
                         return false;
                     }
                 }
@@ -455,13 +466,13 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Ok((_, offsets)) = counted(data, 6, 3, 3) else {
                         return false;
                     };
-                    if !budget.take(offsets.len()) {
+                    if !take_rem(rem, offsets.len()) {
                         return false;
                     }
                     let ok = offsets.as_chunks::<3>().0.iter().all(|chunk| {
                         let off = be::u24(*chunk);
                         target(data, off, |seq| {
-                            counted(seq, 0, 2, 3).is_ok_and(|(_, g)| budget.take(g.len()))
+                            counted(seq, 0, 2, 3).is_ok_and(|(_, g)| take_rem(rem, g.len()))
                         })
                     });
                     if !ok {
@@ -479,7 +490,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Some(offsets) = data.get(6..6usize.saturating_add(off_len)) else {
                         return false;
                     };
-                    if !budget.take(off_len) {
+                    if !take_rem(rem, off_len) {
                         return false;
                     }
                     let mut total = 0usize;
@@ -489,17 +500,17 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                             continue;
                         }
                         let Some(set_data) = data.get(usize::from(off)..) else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let Some(&[rc0, rc1]) = set_data.first_chunk::<2>() else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         let r_len = usize::from(u16::from_be_bytes([rc0, rc1])).saturating_mul(2);
                         let Some(rule_offsets) = set_data.get(2..2usize.saturating_add(r_len))
                         else {
-                            budget.take(total);
+                            take_rem(rem, total);
                             return false;
                         };
                         total = total.saturating_add(r_len);
@@ -509,24 +520,24 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                                 continue;
                             }
                             let Some(lig) = set_data.get(usize::from(r_off)..) else {
-                                budget.take(total);
+                                take_rem(rem, total);
                                 return false;
                             };
                             let Some(&[_, _, cc0, cc1]) = lig.first_chunk::<4>() else {
-                                budget.take(total);
+                                take_rem(rem, total);
                                 return false;
                             };
                             let comp_bytes =
                                 usize::from(u16::from_be_bytes([cc0, cc1]).saturating_sub(1))
                                     .saturating_mul(2);
                             if lig.len().saturating_sub(4) < comp_bytes {
-                                budget.take(total);
+                                take_rem(rem, total);
                                 return false;
                             }
                             total = total.saturating_add(comp_bytes);
                         }
                     }
-                    if !budget.take(total) {
+                    if !take_rem(rem, total) {
                         return false;
                     }
                 }
@@ -537,8 +548,8 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                     let Ok((_, offsets)) = counted(data, 6, 3, 3) else {
                         return false;
                     };
-                    let ok = children::visit_sets(data, offsets, 3, 3, budget, |l, b| {
-                        children::ligature_components_len(l, 3).is_some_and(|n| b.take(n))
+                    let ok = children::visit_sets(data, offsets, 3, 3, rem, |l, b| {
+                        children::ligature_components_len(l, 3).is_some_and(|n| take_rem(b, n))
                     });
                     if !ok {
                         return false;
@@ -546,12 +557,12 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                 }
                 _ => return true,
             },
-            gsub::CONTEXT => match children::context_body(data, fmt, budget) {
+            gsub::CONTEXT => match children::context_body(data, fmt, rem) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
             },
-            gsub::CHAIN_CONTEXT => match children::chain_body(data, fmt, budget) {
+            gsub::CHAIN_CONTEXT => match children::chain_body(data, fmt, rem) {
                 Some(false) => return false,
                 Some(true) => {}
                 None => return true,
@@ -577,9 +588,9 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                 let Ok((_, subs)) = counted(data, at, gw, gw) else {
                     return false;
                 };
-                let ok = children::covers(data, backtrack, gw, budget)
-                    && children::covers(data, lookahead, gw, budget)
-                    && budget.take(subs.len());
+                let ok = children::covers(data, backtrack, gw, rem)
+                    && children::covers(data, lookahead, gw, rem)
+                    && take_rem(rem, subs.len());
                 if !ok {
                     return false;
                 }
@@ -606,7 +617,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
             let Some(d) = data.get(usize::from(cov_off)..) else {
                 return false;
             };
-            if !coverage(d, budget) {
+            if !coverage_rem(d, rem) {
                 return false;
             }
         }
@@ -614,7 +625,7 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
             let count = if ty == context.0 { 1 } else { 3 };
             return (1usize..=count).all(|i| {
                 be::u16_at(data, 2usize.saturating_add(i.saturating_mul(2)))
-                    .is_some_and(|off| target(data, u32::from(off), |d| class_bytes(d, budget)))
+                    .is_some_and(|off| target(data, u32::from(off), |d| class_bytes_rem(d, rem)))
             });
         }
         if positioning && matches!(ty, 4..=6) {
@@ -626,33 +637,37 @@ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -
                 let Some(d) = data.get(usize::from(cov2_off)..) else {
                     return false;
                 };
-                if !coverage(d, budget) {
+                if !coverage_rem(d, rem) {
                     return false;
                 }
             }
-            return marks(data, ty, false, mark_lig_ok, budget);
+            return marks(data, ty, false, mark_lig_ok, rem);
         }
         return true;
     }
-    let mut reference = |field: usize, check: fn(&[u8], &mut Budget) -> bool| {
-        uint(data, field, width).is_some_and(|off| target(data, off, |d| check(d, budget)))
+    let mut reference = |field: usize, check: fn(&[u8], &mut usize) -> bool| {
+        uint(data, field, width).is_some_and(|off| target(data, off, |d| check(d, rem)))
     };
-    if !reference(2, coverage) {
+    if !reference(2, coverage_rem) {
         return false;
     }
     if (ty == context.0 || ty == context.1) && matches!(fmt, 2 | 5) {
         let count = if ty == context.0 { 1 } else { 3 };
-        return (1usize..=count)
-            .all(|i| reference(2usize.saturating_add(i.saturating_mul(width)), class_bytes));
+        return (1usize..=count).all(|i| {
+            reference(
+                2usize.saturating_add(i.saturating_mul(width)),
+                class_bytes_rem,
+            )
+        });
     }
     if positioning && matches!(ty, 4..=6) {
-        return reference(2usize.saturating_add(width), coverage)
-            && marks(data, ty, wide, mark_lig_ok, budget);
+        return reference(2usize.saturating_add(width), coverage_rem)
+            && marks(data, ty, wide, mark_lig_ok, rem);
     }
     true
 }
 
-fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mut Budget) -> bool {
+fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut usize) -> bool {
     let Some(&[t0, t1, f0, f1, c0, c1]) = data.first_chunk::<6>() else {
         return false;
     };
@@ -682,7 +697,7 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
         gsub::EXTENSION
     };
     *visited = visited.saturating_add(n);
-    if !budget.take(offsets_len.saturating_mul(2)) || *visited >= 0x4000 {
+    if !take_rem(rem, offsets_len.saturating_mul(2)) || *visited >= 0x4000 {
         return false;
     }
     let chunks = offsets.as_chunks::<2>().0;
@@ -690,7 +705,7 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
         if n == 0 {
             return true;
         }
-        let saved = *budget;
+        let saved = *rem;
         let mut first: Option<u16> = None;
         let mut known_first = false;
         type ExtHeader<'a> = (u16, Option<(&'a [u8], u32)>);
@@ -716,7 +731,7 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
         };
         for (i, &b) in chunks.iter().enumerate() {
             let Some((cur, body)) = header_type(b) else {
-                *budget = saved;
+                *rem = saved;
                 return false;
             };
             match first {
@@ -725,21 +740,21 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
                     known_first = cur != 0 && known(cur, positioning);
                 }
                 Some(f) if cur != f => {
-                    *budget = saved;
+                    *rem = saved;
                     return false;
                 }
                 _ => {}
             }
             if known_first
                 && let Some((d, inner_off)) = body
-                && !target(d, inner_off, |t| subtable_body(t, cur, positioning, budget))
+                && !target(d, inner_off, |t| subtable_body(t, cur, positioning, rem))
             {
                 let rest = chunks.get(i.saturating_add(1)..).unwrap_or(&[]);
                 if rest
                     .iter()
                     .any(|&rb| header_type(rb).is_none_or(|(rc, _)| Some(rc) != first))
                 {
-                    *budget = saved;
+                    *rem = saved;
                 }
                 return false;
             }
@@ -752,12 +767,12 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, budget: &mu
             off == 0
                 || data
                     .get(usize::from(off)..)
-                    .is_some_and(|d| subtable_body(d, ty, positioning, budget))
+                    .is_some_and(|d| subtable_body(d, ty, positioning, rem))
         })
 }
 
-fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, budget: &mut Budget) -> bool {
-    lookup_bytes(value.data(), positioning, visited, budget)
+fn lookup(value: Lookup<'_>, positioning: bool, visited: &mut usize, rem: &mut usize) -> bool {
+    lookup_bytes(value.data(), positioning, visited, rem)
 }
 
 pub(super) fn inspect(
@@ -766,24 +781,29 @@ pub(super) fn inspect(
     budget: &mut Budget,
     visited: &mut usize,
 ) -> bool {
-    if !budget.take(list.offsets.len()) {
-        return false;
-    }
-    if !list.is_wide() {
-        return list.offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
-            let off = u16::from_be_bytes([a, b]);
-            off == 0
-                || list
-                    .data()
-                    .get(usize::from(off)..)
-                    .is_some_and(|d| lookup_bytes(d, positioning, visited, budget))
-        });
-    }
-    (0..list.len()).all(|i| match list.lookup(i) {
-        Ok(Some(value)) => lookup(value, positioning, visited, budget),
-        Ok(None) => true,
-        Err(_) => false,
-    })
+    let mut rem = budget.0;
+    let ok = 'check: {
+        if !take_rem(&mut rem, list.offsets.len()) {
+            break 'check false;
+        }
+        if !list.is_wide() {
+            break 'check list.offsets.as_chunks::<2>().0.iter().all(|&[a, b]| {
+                let off = u16::from_be_bytes([a, b]);
+                off == 0
+                    || list
+                        .data()
+                        .get(usize::from(off)..)
+                        .is_some_and(|d| lookup_bytes(d, positioning, visited, &mut rem))
+            });
+        }
+        (0..list.len()).all(|i| match list.lookup(i) {
+            Ok(Some(value)) => lookup(value, positioning, visited, &mut rem),
+            Ok(None) => true,
+            Err(_) => false,
+        })
+    };
+    budget.0 = rem;
+    ok
 }
 
 fn marks_fmt1(
@@ -791,12 +811,12 @@ fn marks_fmt1(
     ty: u16,
     hdr: &[u8; 12],
     mark_lig_ok: bool,
-    budget: &mut Budget,
+    budget_rem: &mut usize,
 ) -> bool {
     let count = u16::from_be_bytes([hdr[6], hdr[7]]);
     let marks_off = u16::from_be_bytes([hdr[8], hdr[9]]);
     let second_off = u16::from_be_bytes([hdr[10], hdr[11]]);
-    let mut rem = budget.0;
+    let mut rem = *budget_rem;
     let ok = 'check: {
         if marks_off != 0 {
             let Some(m) = data.get(usize::from(marks_off)..) else {
@@ -809,8 +829,7 @@ fn marks_fmt1(
             let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
                 break 'check false;
             };
-            rem = rem.saturating_sub(rows.len());
-            if rem == 0 {
+            if !take_rem(&mut rem, rows.len()) {
                 break 'check false;
             }
             for &[_, _, a0, a1] in rows.as_chunks::<4>().0 {
@@ -855,26 +874,22 @@ fn marks_fmt1(
             let len = usize::from(u16::from_be_bytes([rc0, rc1]))
                 .saturating_mul(usize::from(count))
                 .saturating_mul(2);
-            if t.len().saturating_sub(2) < len {
-                break 'check false;
-            }
-            rem = rem.saturating_sub(len);
-            if rem == 0 {
+            if t.len().saturating_sub(2) < len || !take_rem(&mut rem, len) {
                 break 'check false;
             }
         }
         true
     };
-    budget.0 = rem;
+    *budget_rem = rem;
     ok
 }
 
-fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budget) -> bool {
+fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, rem: &mut usize) -> bool {
     if !wide {
         let Some(hdr) = data.first_chunk::<12>() else {
             return false;
         };
-        return marks_fmt1(data, ty, hdr, mark_lig_ok, budget);
+        return marks_fmt1(data, ty, hdr, mark_lig_ok, rem);
     }
     let (cw, w, count_at, marks_at, second_at) = (4, 3, 10, 12, 16);
     let Some(count) = be::u16_at(data, count_at) else {
@@ -889,10 +904,10 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budge
             let Some(rows) = be::slice_at(m, w, n.saturating_mul(stride)) else {
                 return false;
             };
-            budget.take(rows.len())
+            take_rem(rem, rows.len())
                 && rows
                     .chunks_exact(stride)
-                    .all(|r| uint(r, 2, w).is_some_and(|off| target(m, off, |d| anchor(d, budget))))
+                    .all(|r| uint(r, 2, w).is_some_and(|off| target(m, off, |d| anchor(d, rem))))
         })
     }) && uint(data, second_at, cw).is_some_and(|off| {
         if ty == gpos::MARK_LIG {
@@ -901,7 +916,8 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, budget: &mut Budge
             target(data, off, |t| {
                 gpos::AnchorMatrix::new(t, count, if ty == gpos::MARK_BASE { w } else { 2 }, w)
                     .is_ok_and(|m| {
-                        budget.take(
+                        take_rem(
+                            rem,
                             m.rows()
                                 .saturating_mul(usize::from(count))
                                 .saturating_mul(w),
@@ -921,8 +937,7 @@ fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, us
                     if !matches!(v.delta_format(), 1..=3) {
                         return true;
                     }
-                    rem = rem.saturating_sub(v.data().len());
-                    rem > 0
+                    take_rem(&mut rem, v.data().len())
                 })
             })
     };
@@ -931,27 +946,27 @@ fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, us
     (ok, rem)
 }
 
-fn anchor_fmt3(data: &[u8], budget: &mut Budget) -> bool {
+fn anchor_fmt3(data: &[u8], rem: &mut usize) -> bool {
     let Some(hdr) = data.first_chunk::<10>() else {
         return false;
     };
     if hdr[6..10] == [0; 4] {
         return true;
     }
-    let (ok, new_rem) = anchor_fmt3_devices(data, hdr, budget.0);
-    budget.0 = new_rem;
+    let (ok, new_rem) = anchor_fmt3_devices(data, hdr, *rem);
+    *rem = new_rem;
     ok
 }
 
 #[inline(always)]
-fn anchor(data: &[u8], budget: &mut Budget) -> bool {
+fn anchor(data: &[u8], rem: &mut usize) -> bool {
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return false;
     };
     match u16::from_be_bytes([f0, f1]) {
         1 => data.len() >= 6,
         2 => data.len() >= 8,
-        3 => anchor_fmt3(data, budget),
+        3 => anchor_fmt3(data, rem),
         _ => true,
     }
 }
@@ -1034,7 +1049,7 @@ mod adr0474_tests {
         };
         // Cost: rows.len() = 12, anc3_dev1 device = 8, matrix = 2 * 1 * 2 = 4 -> total 24
         let mut b_ok = Budget(30);
-        assert!(marks_fmt1(table, gpos::MARK_BASE, hdr, true, &mut b_ok));
+        assert!(marks_fmt1(table, gpos::MARK_BASE, hdr, true, &mut b_ok.0));
         assert_eq!(b_ok.0, 6);
 
         // Exhaust inside anchor_fmt3_devices on row 1 (start with 20 -> 20 - 12 - 8 = 0)
@@ -1044,7 +1059,7 @@ mod adr0474_tests {
             gpos::MARK_BASE,
             hdr,
             true,
-            &mut b_dev_exhaust
+            &mut b_dev_exhaust.0
         ));
         assert_eq!(b_dev_exhaust.0, 0);
 
@@ -1055,7 +1070,7 @@ mod adr0474_tests {
             gpos::MARK_BASE,
             hdr,
             true,
-            &mut b_mat_exhaust
+            &mut b_mat_exhaust.0
         ));
         assert_eq!(b_mat_exhaust.0, 0);
 
@@ -1074,8 +1089,154 @@ mod adr0474_tests {
             gpos::MARK_BASE,
             bad_hdr,
             true,
-            &mut b_err
+            &mut b_err.0
         ));
         assert_eq!(b_err.0, 14);
+    }
+}
+
+#[cfg(test)]
+mod adr0477_tests {
+    use super::*;
+
+    #[test]
+    fn adr0477_i1_take_rem_and_extension_mismatch_budget_restore() {
+        let mut r = 10usize;
+        assert!(take_rem(&mut r, 4));
+        assert_eq!(r, 6);
+        assert!(!take_rem(&mut r, 6));
+        assert_eq!(r, 0);
+        assert!(!take_rem(&mut r, 1));
+        assert_eq!(r, 0);
+
+        // Build a narrow LookupList with 1 GSUB Extension lookup (type 7) containing 2 subtables:
+        // subtable 0: valid fmt=1 Extension wrapping valid SingleSubst fmt=1 (cost: 4 bytes coverage)
+        // subtable 1: mismatched inner type 2 (MultipleSubst) after spending 4 bytes on subtable 0.
+        // Lookup header: ty=7(2), flag=0(2), count=2(2), off0=10(2), off1=30(2) -> 10B;
+        // LookupList: count=1(2), off=4(2) -> 4B.
+        #[rustfmt::skip]
+        let list_bytes: [u8; 46] = [
+            // LookupList (at 0): count=1, off[0]=4
+            0, 1, 0, 4,
+            // Lookup (at 4): ty=7, flag=0, subCount=2, subOff[0]=10, subOff[1]=30
+            0, 7, 0, 0, 0, 2, 0, 10, 0, 30,
+            // Ext subtable 0 (at 14): fmt=1, innerType=1, innerOff=8
+            0, 1, 0, 1, 0, 0, 0, 8,
+            // SingleSubst fmt=1 (at 22, 12 bytes): fmt=1, covOff=6, delta=1; Coverage fmt=1 count=1 [1] (cost=2)
+            0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 1,
+            // Ext subtable 1 (at 34, 12 bytes): fmt=1, innerType=2, innerOff=8
+            0, 1, 0, 2, 0, 0, 0, 8,
+            // Dummy body (at 42, 4 bytes)
+            0, 1, 0, 4,
+        ];
+        let list = LookupList::new(&list_bytes, false);
+        assert!(list.is_ok());
+        if let Ok(list) = list {
+            // inspect takes list.offsets.len() = 2, lookup_bytes takes offsets_len*2 = 8 -> saved = 100 - 10 = 90.
+            // subtable 0 spends SingleSubst coverage 2 + 2 = 4 if no mismatch, then subtable 1 mismatches -> restores 90!
+            let mut budget = Budget(100);
+            let mut visited = 0usize;
+            assert!(!inspect(list, false, &mut budget, &mut visited));
+            assert_eq!(budget.0, 90);
+        }
+
+        // If subtable 0 fails inside SingleSubst AND subtable 1 still mismatches innerType=2,
+        // inspect still restores saved (90).
+        let mut bad_sub0 = list_bytes;
+        // Truncate innerOff of ext subtable 0 past end of slice so subtable 0 fails:
+        if let Some(b) = bad_sub0.get_mut(21) {
+            *b = 99;
+        }
+        let bad_list = LookupList::new(&bad_sub0, false);
+        assert!(bad_list.is_ok());
+        if let Ok(bad_list) = bad_list {
+            let mut b2 = Budget(100);
+            let mut v2 = 0usize;
+            assert!(!inspect(bad_list, false, &mut b2, &mut v2));
+            assert_eq!(b2.0, 90);
+        }
+
+        // If subtable 1 matches innerType=1 (instead of mismatching) when subtable 1 fails OOB,
+        // spent rem from subtable 0 is NOT rolled back.
+        let mut same_type = list_bytes;
+        if let Some(b) = same_type.get_mut(37) {
+            *b = 1;
+        }
+        if let Some(b) = same_type.get_mut(41) {
+            *b = 99;
+        }
+        let list_same = LookupList::new(&same_type, false);
+        assert!(list_same.is_ok());
+        if let Ok(list_same) = list_same {
+            let mut b3 = Budget(100);
+            let mut v3 = 0usize;
+            assert!(!inspect(list_same, false, &mut b3, &mut v3));
+            assert!(b3.0 < 90);
+        }
+    }
+
+    #[test]
+    fn adr0477_i2_subtable_rem_writeback_on_ok_and_exhaust() {
+        // GPOS Single fmt=2 (uses single_coverage_budget + covers):
+        // fmt=2(2), covOff=8(2), valFmt=0(2), glyphCount=2(2), Coverage fmt=1 count=2 [1, 2] (8B)
+        #[rustfmt::skip]
+        let single_gpos: [u8; 16] = [
+            0, 2, 0, 8, 0, 0, 0, 2,
+            0, 1, 0, 2, 0, 1, 0, 2,
+        ];
+        // single_coverage_budget cost: covOff(2) -> target -> Coverage(1): count=2 -> 2*2=4 bytes
+        let mut rem_ok = 20usize;
+        assert!(subtable_body(&single_gpos, gpos::SINGLE, true, &mut rem_ok));
+        assert_eq!(rem_ok, 16);
+
+        let mut rem_exact_exhaust = 4usize;
+        assert!(!subtable_body(
+            &single_gpos,
+            gpos::SINGLE,
+            true,
+            &mut rem_exact_exhaust
+        ));
+        assert_eq!(rem_exact_exhaust, 0);
+
+        // GSUB Context fmt=1 (uses visit_sets + context_body + covers):
+        // fmt=1(2), covOff=12(2), ruleSetCount=1(2), ruleSetOff[0]=18(2), spare=0(4)? Wait:
+        // header is 6 + 2 = 8 bytes: fmt=1(2), covOff=8(2), count=1(2), ruleSetOff[0]=14(2)
+        // Coverage (at 8, 6B): fmt=1, count=1, [1]
+        // RuleSet (at 14, 4B): ruleCount=1, ruleOff[0]=4
+        // Rule (at 18, 6B): glyphCount=2, substCount=1, input[0]=2, subst=(0, 0)
+        #[rustfmt::skip]
+        let ctx_sub: [u8; 24] = [
+            0, 1, 0, 8, 0, 1, 0, 14,
+            0, 1, 0, 1, 0, 1,
+            0, 1, 0, 4,
+            0, 2, 0, 1, 0, 2,
+        ];
+        // Invalid rule missing subst record (rule needs 4 + 2*(2-1) + 4*1 = 10B, only 6B present ->
+        // visit_sets deducts rule_set_offsets(2) + rule_offsets(2) = 4 before context_body fails -> 20 - 4 = 16).
+        let mut rem_ctx_err = 20usize;
+        assert!(!subtable_body(
+            &ctx_sub,
+            gsub::CONTEXT,
+            false,
+            &mut rem_ctx_err
+        ));
+        assert_eq!(rem_ctx_err, 16);
+
+        // Complete valid GSUB Context fmt=1 spends rule_set(2) + rule(2) + rule_bytes(6) + cov(2) = 12.
+        #[rustfmt::skip]
+        let ctx_ok: [u8; 28] = [
+            0, 1, 0, 8, 0, 1, 0, 14,
+            0, 1, 0, 1, 0, 1,
+            0, 1, 0, 4,
+            0, 2, 0, 1, 0, 2, 0, 0, 0, 0,
+        ];
+        let mut rem_ctx_ok = 20usize;
+        assert!(subtable_body(
+            &ctx_ok,
+            gsub::CONTEXT,
+            false,
+            &mut rem_ctx_ok
+        ));
+        assert_eq!(rem_ctx_ok, 8);
     }
 }
