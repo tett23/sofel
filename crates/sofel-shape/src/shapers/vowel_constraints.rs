@@ -24,31 +24,69 @@ fn output_with_dotted_circle(buffer: &mut Buffer) {
     let _ = buffer.next_glyph();
 }
 
+const fn first_mask(mut seqs: &[[u32; 3]]) -> u64 {
+    let mut mask = 0u64;
+    while let Some(([first, _, _], rest)) = seqs.split_first() {
+        mask |= 1u64 << (*first & 63);
+        seqs = rest;
+    }
+    mask
+}
+
+const FIRST_MASKS: [u64; VOWEL_CONSTRAINTS.len()] = {
+    let mut masks = [0u64; VOWEL_CONSTRAINTS.len()];
+    let mut entries = VOWEL_CONSTRAINTS.as_slice();
+    let mut out = masks.as_mut_slice();
+    while let (Some(((_, seqs), rest)), Some((slot, out_rest))) =
+        (entries.split_first(), out.split_first_mut())
+    {
+        *slot = first_mask(seqs);
+        entries = rest;
+        out = out_rest;
+    }
+    masks
+};
+
 /// `_hb_preprocess_text_vowel_constraints`: for the buffer's script,
 /// puts a dotted circle before the last character of each forbidden
 /// sequence. Nothing is done with
 /// [`BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE`].
 pub(crate) fn preprocess_vowel_constraints(buffer: &mut Buffer) {
-    if buffer
-        .flags
-        .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
+    if buffer.len < 2
+        || buffer
+            .flags
+            .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
     {
         return;
     }
     let Some(script) = buffer.script.map(|s| s.tag()) else {
         return;
     };
-    let Some((_, sequences)) = VOWEL_CONSTRAINTS.iter().find(|(s, _)| *s == script) else {
+    let Some(script_idx) = VOWEL_CONSTRAINTS.iter().position(|(s, _)| *s == script) else {
         return;
     };
+    let firsts = FIRST_MASKS.get(script_idx).copied().unwrap_or(0);
+    let sequences = VOWEL_CONSTRAINTS
+        .get(script_idx)
+        .map_or(&[][..], |(_, seqs)| *seqs);
     // Most text has none of the sequences and stays as it is.
-    let bit = |c: u32| 1u64 << (c & 63);
-    let firsts = sequences.iter().fold(0u64, |bits, s| bits | bit(s[0]));
     let text = buffer.soa.codepoints.get(..buffer.len).unwrap_or_default();
+    let check_len = text.len().saturating_sub(1);
+    let matches_at = |i: usize| {
+        let c0 = text.get(i).copied();
+        let c1 = text.get(i.wrapping_add(1)).copied();
+        let c2 = text.get(i.wrapping_add(2)).copied();
+        sequences.iter().any(|s| match *s {
+            [a, b, 0] => c0 == Some(a) && c1 == Some(b),
+            [a, b, c] => c0 == Some(a) && c1 == Some(b) && c2 == Some(c),
+        })
+    };
     if !text
+        .get(..check_len)
+        .unwrap_or_default()
         .iter()
         .enumerate()
-        .any(|(i, &c)| firsts & bit(c) != 0 && vowel_constraint_match(script, text, i).is_some())
+        .any(|(i, &c)| (firsts & (1u64 << (c & 63))) != 0 && matches_at(i))
     {
         return;
     }

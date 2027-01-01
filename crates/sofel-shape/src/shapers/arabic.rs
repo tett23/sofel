@@ -238,11 +238,13 @@ fn joining(buffer: &mut Buffer) {
     let mut prev: Option<usize> = None;
     let mut state = 0u8;
 
-    if let Some(&c) = buffer
-        .context
-        .first()
-        .and_then(|c| c.get(..buffer.context_len.first().copied().unwrap_or(0)))
-        .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+    let pre_len = buffer.context_len.first().copied().unwrap_or(0);
+    if pre_len > 0
+        && let Some(&c) = buffer
+            .context
+            .first()
+            .and_then(|c| c.get(..pre_len))
+            .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
     {
         state = entry(state, context_type(c)).2;
     }
@@ -278,11 +280,13 @@ fn joining(buffer: &mut Buffer) {
         state = next_state;
     }
 
-    let post = buffer.context.get(1).copied().unwrap_or_default();
     let post_len = buffer.context_len.get(1).copied().unwrap_or(0);
-    if let Some(&c) = post
-        .get(..post_len)
-        .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+    if post_len > 0
+        && let Some(&c) = buffer
+            .context
+            .get(1)
+            .and_then(|c| c.get(..post_len))
+            .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
     {
         let (prev_action, _, _) = entry(state, context_type(c));
         let len = buffer.len;
@@ -314,11 +318,13 @@ fn joining_with_masks(ap: &ArabicPlan, buffer: &mut Buffer) {
     let mut prev: Option<(usize, u8)> = None;
     let mut state = 0u8;
 
-    if let Some(&c) = buffer
-        .context
-        .first()
-        .and_then(|c| c.get(..buffer.context_len.first().copied().unwrap_or(0)))
-        .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+    let pre_len = buffer.context_len.first().copied().unwrap_or(0);
+    if pre_len > 0
+        && let Some(&c) = buffer
+            .context
+            .first()
+            .and_then(|c| c.get(..pre_len))
+            .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
     {
         state = entry(state, context_type(c)).2;
     }
@@ -363,11 +369,13 @@ fn joining_with_masks(ap: &ArabicPlan, buffer: &mut Buffer) {
 
     if let Some((p, p_act)) = prev {
         let mut final_act = p_act;
-        let post = buffer.context.get(1).copied().unwrap_or_default();
         let post_len = buffer.context_len.get(1).copied().unwrap_or(0);
-        if let Some(&c) = post
-            .get(..post_len)
-            .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
+        if post_len > 0
+            && let Some(&c) = buffer
+                .context
+                .get(1)
+                .and_then(|c| c.get(..post_len))
+                .and_then(|c| c.iter().find(|&&c| context_type(c) != jt::T))
         {
             let (prev_action, _, _) = entry(state, context_type(c));
             let len = buffer.len;

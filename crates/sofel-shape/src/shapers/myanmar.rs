@@ -84,10 +84,16 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
 /// `setup_masks_myanmar`: the category of each character, no masks.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
     let mut trigger = false;
-    for i in 0..buffer.len {
-        let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
-        buffer.soa.set_shaper_category_at(i, category);
-        trigger |= matches!(category, cat::H | cat::MR | cat::VPRE | cat::VBLW);
+    let len = buffer.len;
+    if let (Some(cps), Some(colds)) = (
+        buffer.soa.codepoints.get(..len),
+        buffer.soa.cold.get_mut(..len),
+    ) {
+        for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            let [category, _] = indic_categories(cp).to_le_bytes();
+            cold.shaper_category = category;
+            trigger |= matches!(category, cat::H | cat::MR | cat::VPRE | cat::VBLW);
+        }
     }
     if trigger {
         buffer.scratch_flags |= scratch::SHAPER0;
@@ -99,14 +105,13 @@ fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_,
 fn find_syllables(buffer: &mut Buffer) {
     let mut broken = false;
     let len = buffer.len;
-    for c in buffer.soa.cold.get_mut(..len).unwrap_or_default() {
-        c.shaper_position = c.shaper_category;
-    }
+    let cold = &buffer.soa.cold;
+    let syls = &mut buffer.soa.syllables;
     MYANMAR_MACHINE.syllables(
         len,
-        |i| buffer.soa.cold.get(i).map_or(cat::X, |c| c.shaper_position),
+        |i| cold.get(i).map_or(cat::X, |c| c.shaper_category),
         |i, s| {
-            if let Some(slot) = buffer.soa.syllables.get_mut(i) {
+            if let Some(slot) = syls.get_mut(i) {
                 *slot = s;
             }
             broken |= s & 0x0F == syllable::BROKEN;

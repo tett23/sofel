@@ -122,10 +122,16 @@ fn khmer_plan<'p>(plan: &'p ShapePlan<'_>) -> Option<&'p KhmerPlan> {
 /// set when reordering.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
     let mut trigger = false;
-    for i in 0..buffer.len {
-        let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
-        buffer.soa.set_shaper_category_at(i, category);
-        trigger |= matches!(category, cat::H | cat::VPRE);
+    let len = buffer.len;
+    if let (Some(cps), Some(colds)) = (
+        buffer.soa.codepoints.get(..len),
+        buffer.soa.cold.get_mut(..len),
+    ) {
+        for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            let [category, _] = indic_categories(cp).to_le_bytes();
+            cold.shaper_category = category;
+            trigger |= matches!(category, cat::H | cat::VPRE);
+        }
     }
     if trigger {
         buffer.scratch_flags |= scratch::SHAPER0;
