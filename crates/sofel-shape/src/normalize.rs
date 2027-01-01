@@ -7,7 +7,7 @@
 
 use crate::buffer::{ASCII_CMAP_MISS, Buffer, Info, LazyLayoutCache, SoaColumns, scratch, uprops};
 use crate::font::ShapeFont;
-use crate::plan::{NormalizationMode, ShapePlan};
+use crate::plan::{NormalizationMode, ShapePlan, Shaper};
 use crate::unicode;
 use alloc::boxed::Box;
 
@@ -91,6 +91,102 @@ impl NormalizeContext<'_, '_, '_, '_, '_> {
     }
 }
 
+/// Bitmask of U+0300..=0x0345 codepoints that appear as second component in `DM2`.
+const COMPOSE_0300_MASK: u128 = (1 << 0x00)
+    | (1 << 0x01)
+    | (1 << 0x02)
+    | (1 << 0x03)
+    | (1 << 0x04)
+    | (1 << 0x06)
+    | (1 << 0x07)
+    | (1 << 0x08)
+    | (1 << 0x09)
+    | (1 << 0x0A)
+    | (1 << 0x0B)
+    | (1 << 0x0C)
+    | (1 << 0x0F)
+    | (1 << 0x11)
+    | (1 << 0x13)
+    | (1 << 0x14)
+    | (1 << 0x1B)
+    | (1 << 0x23)
+    | (1 << 0x24)
+    | (1 << 0x25)
+    | (1 << 0x26)
+    | (1 << 0x27)
+    | (1 << 0x28)
+    | (1 << 0x2D)
+    | (1 << 0x2E)
+    | (1 << 0x30)
+    | (1 << 0x31)
+    | (1 << 0x38)
+    | (1 << 0x42)
+    | (1 << 0x45);
+
+#[inline(always)]
+fn mark_compose_flag(u: u32) -> u32 {
+    if u < 0x0300 {
+        return 0;
+    }
+    if u <= 0x0345 {
+        let bit = (COMPOSE_0300_MASK >> u.wrapping_sub(0x0300)) & 1;
+        return if bit != 0 { scratch::HAS_COMPOSABLE } else { 0 };
+    }
+    if u <= 0x06FF {
+        return match u {
+            0x05B4 | 0x05B7 | 0x05B8 | 0x05B9 | 0x05BC | 0x05BF | 0x05C1 | 0x05C2 => {
+                scratch::HAS_HEBREW_COMPOSABLE
+            }
+            0x0653..=0x0655 => scratch::HAS_COMPOSABLE,
+            _ => 0,
+        };
+    }
+    let composable = matches!(
+        u,
+        0x093C
+            | 0x09BC
+            | 0x09BE
+            | 0x09D7
+            | 0x0B3E
+            | 0x0B56
+            | 0x0B57
+            | 0x0BBE
+            | 0x0BD7
+            | 0x0C56
+            | 0x0CC2
+            | 0x0CD5
+            | 0x0CD6
+            | 0x0D3E
+            | 0x0D57
+            | 0x0DCA
+            | 0x0DCF
+            | 0x0DDF
+            | 0x102E
+            | 0x1B35
+            | 0x3099
+            | 0x309A
+            | 0x110BA
+            | 0x11127
+            | 0x1133E
+            | 0x11357
+            | 0x113B8
+            | 0x113BB
+            | 0x113C2
+            | 0x113C9
+            | 0x114B0
+            | 0x114BA
+            | 0x114BD
+            | 0x115AF
+            | 0x11930
+            | 0x1611E..=0x16120 | 0x16129 | 0x16D67
+    );
+    if composable {
+        scratch::HAS_COMPOSABLE
+    } else {
+        0
+    }
+}
+
 /// Computes `(GeneralCategory, unicode_props)` for `u` and updates `scratch_flags`.
 #[inline]
 pub(crate) fn compute_unicode_props(
@@ -124,7 +220,7 @@ pub(crate) fn compute_unicode_props(
             }
         }
         if unicode::is_mark_category(gc) {
-            *scratch_flags |= scratch::HAS_CONTINUATIONS;
+            *scratch_flags |= scratch::HAS_CONTINUATIONS | mark_compose_flag(u);
             props |= uprops::CONTINUATION;
             props |= u16::from(unicode::modified_combining_class(u)) << 8;
         }
@@ -283,7 +379,7 @@ pub(crate) fn set_unicode_props(info: &mut Info, scratch_flags: &mut u32) {
             }
         }
         if unicode::is_mark_category(gc) {
-            *scratch_flags |= scratch::HAS_CONTINUATIONS;
+            *scratch_flags |= scratch::HAS_CONTINUATIONS | mark_compose_flag(u);
             props |= uprops::CONTINUATION;
             props |= u16::from(unicode::modified_combining_class(u)) << 8;
         }
@@ -490,6 +586,15 @@ fn decompose_multi_char_cluster(
 }
 
 #[inline(always)]
+pub(crate) fn can_short_cached_plan(plan: &ShapePlan<'_>) -> bool {
+    let mut mode = plan.funcs().normalization_preference;
+    if mode == NormalizationMode::Auto {
+        mode = NormalizationMode::ComposedDiacritics;
+    }
+    mode != NormalizationMode::Decomposed
+}
+
+#[inline(always)]
 pub(crate) fn might_short_circuit_plan(plan: &ShapePlan<'_>) -> bool {
     let mut mode = plan.funcs().normalization_preference;
     if mode == NormalizationMode::Auto {
@@ -500,18 +605,37 @@ pub(crate) fn might_short_circuit_plan(plan: &ShapePlan<'_>) -> bool {
 }
 
 #[inline(always)]
-fn normalize_short_cached(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) -> Option<usize> {
+pub(crate) fn may_decompose_for_plan(plan: &ShapePlan<'_>, cp: u32) -> bool {
+    if plan.shaper == Shaper::Khmer && matches!(cp, 0x17BE | 0x17BF | 0x17C0 | 0x17C4 | 0x17C5) {
+        return true;
+    }
+    if plan.shaper == Shaper::Indic && matches!(cp, 0x0931 | 0x09DC | 0x09DD | 0x0B94) {
+        return false;
+    }
+    sofel_unicode::decompose(cp).is_some()
+}
+
+#[inline(always)]
+fn normalize_short_cached(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    font: &ShapeFont<'_, '_, '_, '_>,
+) -> Option<usize> {
     let count = buffer.len;
     let lc = buffer
         .lazy_cache
         .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
     lc.sync_cmap(font.font.serial());
+    let short_circuit = might_short_circuit_plan(plan);
     let mut done = 0usize;
     if let (Some(cps), Some(colds)) = (
         buffer.soa.codepoints.get(..count),
         buffer.soa.cold.get_mut(..count),
     ) {
         for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            if !short_circuit && may_decompose_for_plan(plan, cp) {
+                break;
+            }
             match lc.nominal_glyph(cp, |cp| font.nominal_glyph(cp)) {
                 Some(g) => cold.glyph_index = g,
                 None => break,
@@ -553,9 +677,8 @@ pub(crate) fn normalize(
     if !font.has_subfont()
         && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 256)
     {
-        if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 && might_short_circuit_plan(plan)
-        {
-            if let Some(done) = normalize_short_cached(buffer, font) {
+        if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 && can_short_cached_plan(plan) {
+            if let Some(done) = normalize_short_cached(plan, buffer, font) {
                 if done == buffer.len && buffer.scratch_flags & scratch::HAS_CGJ == 0 {
                     return;
                 }
@@ -592,6 +715,7 @@ fn normalize_with_short_done(
     let might_short_circuit = mode != NormalizationMode::Decomposed
         && mode != NormalizationMode::ComposedDiacriticsNoShortCircuit;
     let count = buffer.len;
+    let mut all_simple = true;
     if done < count {
         buffer.clear_output();
         buffer.out_len = done;
@@ -600,21 +724,11 @@ fn normalize_with_short_done(
             decompose_current_character(&c, buffer, might_short_circuit, nominal_glyph);
         }
         buffer.sync();
-    }
-    if buffer.scratch_flags & scratch::HAS_CGJ != 0 {
-        let count = buffer.len;
-        let mut i = 1usize;
-        while i.wrapping_add(1) < count {
-            let next_cc = buffer.soa.modified_combining_class_at(i.wrapping_add(1));
-            if buffer.soa.codepoint_at(i) == 0x034F
-                && (next_cc == 0
-                    || buffer.soa.modified_combining_class_at(i.wrapping_sub(1)) <= next_cc)
-            {
-                buffer.soa.unhide_at(i);
-            }
-            i = i.wrapping_add(1);
+        if buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
+            all_simple = false;
         }
     }
+    reorder_and_recompose(plan, buffer, font, &c, mode, all_simple, nominal_glyph);
 }
 
 fn normalize_with(
@@ -637,13 +751,18 @@ fn normalize_with(
     // First round, decompose.
     let mut all_simple = true;
     let count = buffer.len;
-    if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 && might_short_circuit {
+    if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0
+        && mode != NormalizationMode::Decomposed
+    {
         let mut done = 0usize;
         if let (Some(cps), Some(colds)) = (
             buffer.soa.codepoints.get(..count),
             buffer.soa.cold.get_mut(..count),
         ) {
             for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+                if !might_short_circuit && may_decompose_for_plan(plan, cp) {
+                    break;
+                }
                 match nominal_glyph(font, cp) {
                     Some(g) => cold.glyph_index = g,
                     None => break,
@@ -663,10 +782,13 @@ fn normalize_with(
                 decompose_current_character(&c, buffer, might_short_circuit, &mut nominal_glyph);
             }
             buffer.sync();
+            if buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
+                all_simple = false;
+            }
         }
     } else {
-        buffer.clear_output();
-        buffer.idx = 0;
+        buffer.prepare_deferred_output();
+        buffer.skip_links.reset();
         loop {
             let mut end = buffer.idx.wrapping_add(1);
             while end < count && !buffer.soa.is_unicode_mark_at(end) {
@@ -710,6 +832,19 @@ fn normalize_with(
         buffer.sync();
     }
 
+    reorder_and_recompose(plan, buffer, font, &c, mode, all_simple, &mut nominal_glyph);
+}
+
+fn reorder_and_recompose(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    c: &NormalizeContext<'_, '_, '_, '_, '_>,
+    mode: NormalizationMode,
+    all_simple: bool,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+) {
+    let funcs = plan.funcs();
     // Second round, reorder.
     if !all_simple {
         let count = buffer.len;
@@ -723,7 +858,8 @@ fn normalize_with(
             while end < count && buffer.soa.modified_combining_class_at(end) != 0 {
                 end = end.wrapping_add(1);
             }
-            if end.wrapping_sub(i) <= MAX_COMBINING_MARKS {
+            let run_len = end.wrapping_sub(i);
+            if (2..=MAX_COMBINING_MARKS).contains(&run_len) {
                 buffer.sort(i, end, |soa, a, b| {
                     let (x, y) = (
                         soa.modified_combining_class_at(a),
@@ -734,6 +870,11 @@ fn normalize_with(
                 if let Some(f) = funcs.reorder_marks {
                     f(plan, buffer, i, end);
                 }
+            } else if run_len == 1
+                && buffer.scratch_flags & scratch::HAS_CGJ != 0
+                && let Some(f) = funcs.reorder_marks
+            {
+                f(plan, buffer, i, end);
             }
             i = end.wrapping_add(1);
         }
@@ -755,7 +896,12 @@ fn normalize_with(
     }
 
     // Third round, recompose.
+    let need_compose = (buffer.scratch_flags & scratch::HAS_COMPOSABLE != 0)
+        || (plan.shaper == Shaper::Hebrew
+            && !plan.has_gpos_mark
+            && buffer.scratch_flags & scratch::HAS_HEBREW_COMPOSABLE != 0);
     if !all_simple
+        && need_compose
         && buffer.successful
         && matches!(
             mode,

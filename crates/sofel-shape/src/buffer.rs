@@ -182,6 +182,8 @@ pub(crate) mod scratch {
     #[allow(dead_code)] // Used by the shapers of ADR 0024 as they land.
     pub(crate) const HAS_BROKEN_SYLLABLE: u32 = 0x0000_0020;
     pub(crate) const HAS_MARKS: u32 = 0x0000_0100;
+    pub(crate) const HAS_COMPOSABLE: u32 = 0x0000_0200;
+    pub(crate) const HAS_HEBREW_COMPOSABLE: u32 = 0x0000_0400;
     /// The first flag a shaper may use (`HB_BUFFER_SCRATCH_FLAG_SHAPER0`).
     pub(crate) const SHAPER0: u32 = 0x0100_0000;
 }

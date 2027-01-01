@@ -213,7 +213,7 @@ fn shape_core_entry<'f, 'a, 'l, 's>(
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
     if buf.len == 0 {
-        return into_glyph_buffer(buf);
+        return into_glyph_buffer::<false>(buf);
     }
     let track_unsafe = buf.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
         || buf
@@ -244,7 +244,7 @@ fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>
     }
     buf.recycled_advance_cache = sf.take_advance_cache();
     buf.shape_count = buf.shape_count.saturating_add(1);
-    into_glyph_buffer(buf)
+    into_glyph_buffer::<TRACK_UNSAFE>(buf)
 }
 
 fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
@@ -328,8 +328,13 @@ fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
 
 /// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
 /// reusing recycled output vectors when available.
-fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
+fn into_glyph_buffer<const TRACK_UNSAFE: bool>(mut buf: Box<Buffer>) -> GlyphBuffer {
     let len = buf.len;
+    let flag_mask = if TRACK_UNSAFE {
+        GlyphFlags::DEFINED.0
+    } else {
+        GlyphFlags::UNSAFE_TO_BREAK.0
+    };
     let mut infos = core::mem::take(&mut buf.recycled_infos);
     infos.clear();
     if let (Some(cps), Some(cls), Some(masks)) = (
@@ -341,7 +346,7 @@ fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
             |((&glyph, &cluster), &mask)| GlyphInfo {
                 glyph,
                 cluster,
-                flags: GlyphFlags(mask & GlyphFlags::DEFINED.0),
+                flags: GlyphFlags(mask & flag_mask),
             },
         ));
     }
@@ -374,29 +379,39 @@ fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     buffer: &mut Buffer,
 ) {
     let target_direction = buffer.direction;
-    let has_non_ascii = set_unicode_props_all(buffer, plan.map.global_mask);
-    if has_non_ascii {
-        insert_dotted_circle(buffer, font);
-        form_clusters(buffer);
+    let fused_ascii = !HAS_SUBFONT
+        && plan.fast_caps.is_default_ltr
+        && !plan.has_frac
+        && !plan.fast_caps.has_range_user_features
+        && script_horizontal_direction(plan.props.script) != Some(Direction::Rtl)
+        && try_prepare_ascii_default_ltr(plan, font, buffer);
+    if fused_ascii {
+        substitute_pre_tables::<TRACK_UNSAFE>(plan, font, buffer);
+    } else {
+        let has_non_ascii = set_unicode_props_all(buffer, plan.map.global_mask);
+        if has_non_ascii {
+            insert_dotted_circle(buffer, font);
+            form_clusters(buffer);
+        }
+        ensure_native_direction(buffer);
+        let funcs = plan.funcs();
+        if funcs.preprocess_text.is_some()
+            || funcs.setup_masks.is_some()
+            || !matches!(plan.shaper, Shaper::Default | Shaper::Dumber)
+        {
+            buffer.shaper_dirty = true;
+        }
+        if let Some(f) = funcs.preprocess_text {
+            f(plan, buffer, font);
+        }
+        substitute_pre::<HAS_SUBFONT, TRACK_UNSAFE>(
+            plan,
+            font,
+            buffer,
+            target_direction,
+            has_non_ascii,
+        );
     }
-    ensure_native_direction(buffer);
-    let funcs = plan.funcs();
-    if funcs.preprocess_text.is_some()
-        || funcs.setup_masks.is_some()
-        || !matches!(plan.shaper, Shaper::Default | Shaper::Dumber)
-    {
-        buffer.shaper_dirty = true;
-    }
-    if let Some(f) = funcs.preprocess_text {
-        f(plan, buffer, font);
-    }
-    substitute_pre::<HAS_SUBFONT, TRACK_UNSAFE>(
-        plan,
-        font,
-        buffer,
-        target_direction,
-        has_non_ascii,
-    );
     position::<HAS_SUBFONT, TRACK_UNSAFE>(plan, font, buffer);
     substitute_post(plan, font, buffer);
     propagate_flags::<TRACK_UNSAFE>(buffer);
@@ -606,7 +621,14 @@ fn rotate_chars(
     let len = buffer.len;
     if target.is_backward() {
         let rtlm_mask = plan.rtlm_mask;
-        if let (Some(cps), Some(masks)) = (
+        if rtlm_mask == 0 {
+            for cp in buffer.soa.codepoints.get_mut(..len).unwrap_or_default() {
+                let m = sofel_unicode::mirroring(*cp);
+                if m != *cp && font.has_glyph(m) {
+                    *cp = m;
+                }
+            }
+        } else if let (Some(cps), Some(masks)) = (
             buffer.soa.codepoints.get_mut(..len),
             buffer.soa.masks.get_mut(..len),
         ) {
@@ -752,7 +774,24 @@ fn ascii_gid_cached(
     }
 }
 
-fn substitute_pre_ascii_default(
+#[inline(always)]
+fn try_prepare_ascii_default_ltr(
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+) -> bool {
+    let len = buffer.len;
+    let Some(cps) = buffer.soa.codepoints.get(..len) else {
+        return false;
+    };
+    if !cps.iter().all(|&cp| cp < 0x80) {
+        return false;
+    }
+    substitute_pre_ascii_default::<true>(plan, font, buffer);
+    true
+}
+
+fn substitute_pre_ascii_default<const INIT_PROPS_AND_MASK: bool>(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
@@ -760,12 +799,15 @@ fn substitute_pre_ascii_default(
     let len = buffer.len;
     let gdef = &plan.layout.gdef;
     let has_gdef_classes = !plan.fallback_glyph_classes && gdef.has_glyph_classes();
+    let default_gp = if plan.fallback_glyph_classes {
+        gprops::BASE_GLYPH
+    } else {
+        0
+    };
+    let global_mask = plan.map.global_mask;
     let mut digest = crate::digest::Digest::default();
     if len == 0 {
         buffer.digest = digest;
-        if plan.fallback_glyph_classes {
-            synthesize_glyph_classes(buffer);
-        }
         return;
     }
     let use_lc = buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16;
@@ -791,23 +833,36 @@ fn substitute_pre_ascii_default(
         let invisible = buffer.invisible;
         let not_found = buffer.not_found;
         let mut prop_or = 0u16;
-        if let (Some(cps), Some(gps), Some(colds), Some(ups)) = (
+        if let (Some(cps), Some(gps), Some(colds), Some(ups), Some(masks)) = (
             soa.codepoints.get_mut(..len),
             soa.glyph_props.get_mut(..len),
             soa.cold.get_mut(..len),
             soa.unicode_props.get_mut(..len),
+            soa.masks.get_mut(..len),
         ) {
             if has_gdef_classes {
                 if let Some(ci) = class_index {
                     if mark_index.is_none() && mark_def.is_none() {
-                        for (((cp, gp), cold), up) in cps
+                        for ((((cp, gp), cold), up), mask) in cps
                             .iter_mut()
                             .zip(gps.iter_mut())
                             .zip(colds.iter_mut())
                             .zip(ups.iter_mut())
+                            .zip(masks.iter_mut())
                         {
+                            let c = *cp;
+                            if INIT_PROPS_AND_MASK {
+                                *mask = global_mask;
+                                *up = u16::from(
+                                    ASCII_GC
+                                        .get(c as usize)
+                                        .copied()
+                                        .unwrap_or(GeneralCategory::Control)
+                                        as u8,
+                                );
+                            }
                             let g = ascii_gid_cached(
-                                *cp,
+                                c,
                                 up,
                                 ascii_cmap,
                                 font,
@@ -825,18 +880,29 @@ fn substitute_pre_ascii_default(
                             };
                             *gp = p;
                             prop_or |= p;
-                            cold.glyph_index = g;
                             cold.lig_props = 0;
                         }
                     } else {
-                        for (((cp, gp), cold), up) in cps
+                        for ((((cp, gp), cold), up), mask) in cps
                             .iter_mut()
                             .zip(gps.iter_mut())
                             .zip(colds.iter_mut())
                             .zip(ups.iter_mut())
+                            .zip(masks.iter_mut())
                         {
+                            let c = *cp;
+                            if INIT_PROPS_AND_MASK {
+                                *mask = global_mask;
+                                *up = u16::from(
+                                    ASCII_GC
+                                        .get(c as usize)
+                                        .copied()
+                                        .unwrap_or(GeneralCategory::Control)
+                                        as u8,
+                                );
+                            }
                             let g = ascii_gid_cached(
-                                *cp,
+                                c,
                                 up,
                                 ascii_cmap,
                                 font,
@@ -862,19 +928,30 @@ fn substitute_pre_ascii_default(
                             };
                             *gp = p;
                             prop_or |= p;
-                            cold.glyph_index = g;
                             cold.lig_props = 0;
                         }
                     }
                 } else {
-                    for (((cp, gp), cold), up) in cps
+                    for ((((cp, gp), cold), up), mask) in cps
                         .iter_mut()
                         .zip(gps.iter_mut())
                         .zip(colds.iter_mut())
                         .zip(ups.iter_mut())
+                        .zip(masks.iter_mut())
                     {
+                        let c = *cp;
+                        if INIT_PROPS_AND_MASK {
+                            *mask = global_mask;
+                            *up = u16::from(
+                                ASCII_GC
+                                    .get(c as usize)
+                                    .copied()
+                                    .unwrap_or(GeneralCategory::Control)
+                                    as u8,
+                            );
+                        }
                         let g = ascii_gid_cached(
-                            *cp,
+                            c,
                             up,
                             ascii_cmap,
                             font,
@@ -887,19 +964,30 @@ fn substitute_pre_ascii_default(
                         let p = gdef.glyph_props(g);
                         *gp = p;
                         prop_or |= p;
-                        cold.glyph_index = g;
                         cold.lig_props = 0;
                     }
                 }
             } else {
-                for (((cp, gp), cold), up) in cps
+                for ((((cp, gp), cold), up), mask) in cps
                     .iter_mut()
                     .zip(gps.iter_mut())
                     .zip(colds.iter_mut())
                     .zip(ups.iter_mut())
+                    .zip(masks.iter_mut())
                 {
+                    let c = *cp;
+                    if INIT_PROPS_AND_MASK {
+                        *mask = global_mask;
+                        *up = u16::from(
+                            ASCII_GC
+                                .get(c as usize)
+                                .copied()
+                                .unwrap_or(GeneralCategory::Control)
+                                as u8,
+                        );
+                    }
                     let g = ascii_gid_cached(
-                        *cp,
+                        c,
                         up,
                         ascii_cmap,
                         font,
@@ -909,8 +997,7 @@ fn substitute_pre_ascii_default(
                     );
                     *cp = g;
                     digest.add(g);
-                    *gp = 0;
-                    cold.glyph_index = g;
+                    *gp = default_gp;
                     cold.lig_props = 0;
                 }
             }
@@ -924,19 +1011,30 @@ fn substitute_pre_ascii_default(
         let invisible = buffer.invisible;
         let not_found = buffer.not_found;
         let mut prop_or = 0u16;
-        if let (Some(cps), Some(gps), Some(colds), Some(ups)) = (
+        if let (Some(cps), Some(gps), Some(colds), Some(ups), Some(masks)) = (
             soa.codepoints.get_mut(..len),
             soa.glyph_props.get_mut(..len),
             soa.cold.get_mut(..len),
             soa.unicode_props.get_mut(..len),
+            soa.masks.get_mut(..len),
         ) {
-            for (((cp, gp), cold), up) in cps
+            for ((((cp, gp), cold), up), mask) in cps
                 .iter_mut()
                 .zip(gps.iter_mut())
                 .zip(colds.iter_mut())
                 .zip(ups.iter_mut())
+                .zip(masks.iter_mut())
             {
                 let c = *cp;
+                if INIT_PROPS_AND_MASK {
+                    *mask = global_mask;
+                    *up = u16::from(
+                        ASCII_GC
+                            .get(c as usize)
+                            .copied()
+                            .unwrap_or(GeneralCategory::Control) as u8,
+                    );
+                }
                 let g = if let Some(g) = font.nominal_glyph(c) {
                     g
                 } else {
@@ -952,11 +1050,10 @@ fn substitute_pre_ascii_default(
                 let p = if has_gdef_classes {
                     gdef.glyph_props(g)
                 } else {
-                    0
+                    default_gp
                 };
                 *gp = p;
                 prop_or |= p;
-                cold.glyph_index = g;
                 cold.lig_props = 0;
             }
         }
@@ -965,9 +1062,6 @@ fn substitute_pre_ascii_default(
         }
     }
     buffer.digest = digest;
-    if plan.fallback_glyph_classes {
-        synthesize_glyph_classes(buffer);
-    }
 }
 
 #[inline(always)]
@@ -1089,8 +1183,28 @@ fn finish_substitute_pre_glyphs(
     }
 }
 
-#[inline(always)]
+#[inline]
 fn substitute_pre_short_cached(
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    gdef: &crate::layout::Gdef<'_>,
+) {
+    let ran_setup_masks =
+        plan.funcs().setup_masks.is_some() || plan.fast_caps.has_range_user_features;
+    if ran_setup_masks {
+        setup_masks(plan, font, buffer);
+    }
+    let short_circuit = crate::normalize::might_short_circuit_plan(plan);
+    match (short_circuit, ran_setup_masks) {
+        (true, false) => substitute_pre_short_cached_inner::<true, false>(plan, font, buffer, gdef),
+        (true, true) => substitute_pre_short_cached_inner::<true, true>(plan, font, buffer, gdef),
+        (false, _) => substitute_pre_short_cached_inner::<false, true>(plan, font, buffer, gdef),
+    }
+}
+
+#[inline(never)]
+fn substitute_pre_short_cached_inner<const SHORT_CIRCUIT: bool, const SAVE_ORIG_CP: bool>(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
@@ -1098,6 +1212,11 @@ fn substitute_pre_short_cached(
 ) {
     let len = buffer.len;
     let has_gdef_classes = !plan.fallback_glyph_classes && gdef.has_glyph_classes();
+    let default_gp = if plan.fallback_glyph_classes {
+        gprops::BASE_GLYPH
+    } else {
+        0
+    };
     let lc = buffer
         .lazy_cache
         .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
@@ -1129,10 +1248,15 @@ fn substitute_pre_short_cached(
                 if mark_index.is_none() && mark_def.is_none() {
                     for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
                     {
+                        let orig_cp = *cp;
+                        if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp)
+                        {
+                            break;
+                        }
                         let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
                             ascii_cmap,
                             wide_cmap,
-                            *cp,
+                            orig_cp,
                             |cp| font.nominal_glyph(cp),
                         ) else {
                             break;
@@ -1147,16 +1271,24 @@ fn substitute_pre_short_cached(
                         };
                         *gp = p;
                         prop_or |= p;
+                        if SAVE_ORIG_CP {
+                            cold.glyph_index = orig_cp;
+                        }
                         cold.lig_props = 0;
                         done = done.wrapping_add(1);
                     }
                 } else {
                     for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
                     {
+                        let orig_cp = *cp;
+                        if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp)
+                        {
+                            break;
+                        }
                         let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
                             ascii_cmap,
                             wide_cmap,
-                            *cp,
+                            orig_cp,
                             |cp| font.nominal_glyph(cp),
                         ) else {
                             break;
@@ -1179,16 +1311,23 @@ fn substitute_pre_short_cached(
                         };
                         *gp = p;
                         prop_or |= p;
+                        if SAVE_ORIG_CP {
+                            cold.glyph_index = orig_cp;
+                        }
                         cold.lig_props = 0;
                         done = done.wrapping_add(1);
                     }
                 }
             } else {
                 for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                    let orig_cp = *cp;
+                    if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp) {
+                        break;
+                    }
                     let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
                         ascii_cmap,
                         wide_cmap,
-                        *cp,
+                        orig_cp,
                         |cp| font.nominal_glyph(cp),
                     ) else {
                         break;
@@ -1198,23 +1337,33 @@ fn substitute_pre_short_cached(
                     let p = gdef.glyph_props(g);
                     *gp = p;
                     prop_or |= p;
+                    if SAVE_ORIG_CP {
+                        cold.glyph_index = orig_cp;
+                    }
                     cold.lig_props = 0;
                     done = done.wrapping_add(1);
                 }
             }
         } else {
             for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                let orig_cp = *cp;
+                if !SHORT_CIRCUIT && crate::normalize::may_decompose_for_plan(plan, orig_cp) {
+                    break;
+                }
                 let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
                     ascii_cmap,
                     wide_cmap,
-                    *cp,
+                    orig_cp,
                     |cp| font.nominal_glyph(cp),
                 ) else {
                     break;
                 };
                 *cp = g;
                 digest.add(g);
-                *gp = 0;
+                *gp = default_gp;
+                if SAVE_ORIG_CP {
+                    cold.glyph_index = orig_cp;
+                }
                 cold.lig_props = 0;
                 done = done.wrapping_add(1);
             }
@@ -1225,14 +1374,8 @@ fn substitute_pre_short_cached(
     }
     if done == len {
         buffer.digest = digest;
-        if plan.fast_caps.has_range_user_features {
-            setup_masks(plan, font, buffer);
-        }
-        if plan.fallback_glyph_classes {
-            synthesize_glyph_classes(buffer);
-        }
     } else {
-        finish_substitute_pre_short_fallback(plan, font, buffer, gdef, done);
+        finish_substitute_pre_short_fallback(plan, font, buffer, gdef, done, SAVE_ORIG_CP);
     }
 }
 
@@ -1244,8 +1387,30 @@ fn finish_substitute_pre_short_fallback(
     buffer: &mut Buffer,
     gdef: &crate::layout::Gdef<'_>,
     done: usize,
+    restore_masks_and_cps: bool,
 ) {
-    if let (Some(cps), Some(colds)) = (
+    if restore_masks_and_cps {
+        if let (Some(cps), Some(colds)) = (
+            buffer.soa.codepoints.get_mut(..done),
+            buffer.soa.cold.get_mut(..done),
+        ) {
+            for (cp, cold) in cps.iter_mut().zip(colds.iter_mut()) {
+                core::mem::swap(cp, &mut cold.glyph_index);
+            }
+        }
+        let len = buffer.len;
+        if let Some(masks) = buffer.soa.masks.get_mut(..len) {
+            let keep_rtlm = plan.rtlm_mask;
+            if keep_rtlm == 0 {
+                masks.fill(plan.map.global_mask);
+            } else {
+                for mask in masks.iter_mut() {
+                    *mask = plan.map.global_mask | (*mask & keep_rtlm);
+                }
+            }
+        }
+        buffer.scratch_flags &= !scratch::SHAPER0;
+    } else if let (Some(cps), Some(colds)) = (
         buffer.soa.codepoints.get(..done),
         buffer.soa.cold.get_mut(..done),
     ) {
@@ -1255,6 +1420,9 @@ fn finish_substitute_pre_short_fallback(
     }
     crate::normalize::normalize_from_done(plan, buffer, font, done);
     setup_masks(plan, font, buffer);
+    if plan.fallback_mark_positioning && buffer.scratch_flags & scratch::HAS_CONTINUATIONS != 0 {
+        fallback::recategorize_marks(buffer);
+    }
     finish_substitute_pre_glyphs(plan, buffer, gdef);
 }
 
@@ -1277,14 +1445,13 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         {
             fallback::recategorize_marks(buffer);
         }
-        substitute_pre_ascii_default(plan, font, buffer);
+        substitute_pre_ascii_default::<false>(plan, font, buffer);
     } else if !HAS_SUBFONT
+        && !matches!(plan.shaper, Shaper::Hangul | Shaper::Thai)
         && buffer.len > 0
         && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 256)
         && (buffer.scratch_flags & (scratch::HAS_CONTINUATIONS | scratch::HAS_CGJ) == 0)
-        && crate::normalize::might_short_circuit_plan(plan)
-        && plan.funcs().setup_masks.is_none()
-        && !plan.fallback_mark_positioning
+        && crate::normalize::can_short_cached_plan(plan)
         && (buffer.scratch_flags & scratch::HAS_FRACTION_SLASH == 0 || !plan.has_frac)
     {
         substitute_pre_short_cached(plan, font, buffer, gdef);
@@ -1297,6 +1464,16 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         }
         finish_substitute_pre_glyphs(plan, buffer, gdef);
     }
+    substitute_pre_tables::<TRACK_UNSAFE>(plan, font, buffer);
+}
+
+#[inline(always)]
+fn substitute_pre_tables<const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+) {
+    let gdef = &plan.layout.gdef;
     if let Some(chains) = &plan.morx {
         let mut digest = buffer.digest;
         let mut morx_marks = false;
@@ -1683,10 +1860,8 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
             .zip(next)
             .fold(false, |s, (a, b)| s | (a == b));
         if !shared {
-            // Every glyph is a cluster.
-            for m in masks {
-                *m &= !defined | and_mask;
-            }
+            // Every glyph is a cluster; when !TRACK_UNSAFE, UNSAFE_TO_CONCAT and
+            // SAFE_TO_INSERT_TATWEEL are never written into masks.
             return;
         }
     }
@@ -1736,7 +1911,7 @@ pub fn shape_fallback(
         let mut buf = buffer.buf;
         buf.direction = props.direction;
         buf.script = props.script;
-        return into_glyph_buffer(buf);
+        return into_glyph_buffer::<false>(buf);
     }
     let extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
@@ -1756,7 +1931,7 @@ pub fn shape_fallback_with_subfont<'f>(
         let mut buf = buffer.buf;
         buf.direction = props.direction;
         buf.script = props.script;
-        return into_glyph_buffer(buf);
+        return into_glyph_buffer::<false>(buf);
     }
     let extents = |g: GlyphId| instance.glyf_extents(g);
     let mut buf = buffer.buf;
@@ -1816,7 +1991,7 @@ fn fallback_with_font(
     buf.clear_glyph_flags();
     buf.recycled_advance_cache = sf.take_advance_cache();
     buf.shape_count = buf.shape_count.saturating_add(1);
-    into_glyph_buffer(buf)
+    into_glyph_buffer::<false>(buf)
 }
 
 #[cfg(test)]
