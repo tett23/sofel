@@ -14151,6 +14151,23 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
     }
 }
 
+#[inline(always)]
+fn buffer_mask_pair(buffer: &Buffer) -> (u32, u32) {
+    let Some(masks) = buffer.soa.masks.get(..buffer.len) else {
+        return (0, 0);
+    };
+    let Some((&first, rest)) = masks.split_first() else {
+        return (0, 0);
+    };
+    let mut or = first;
+    let mut and = first;
+    for &m in rest {
+        or |= m;
+        and &= m;
+    }
+    (or, and)
+}
+
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -14173,6 +14190,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
     let mut is_warm = buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm);
     let mut i = start_lookup;
     let mut handoff: Option<(usize, usize)> = None;
+    let (mut buf_or, mut buf_and) = buffer_mask_pair(buffer);
     'stages: for (stage_idx, stage) in stages.iter().enumerate().skip(start_stage) {
         {
             let mut c = ApplyContext::new(table, plan, font, buffer);
@@ -14181,6 +14199,9 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                 let lookup_pos = i;
                 let Some(lookup) = lookups.get(i) else { break };
                 i = i.wrapping_add(1);
+                if (buf_or & lookup.mask) == 0 {
+                    continue;
+                }
                 let index = usize::from(lookup.index);
                 let (props, reverse, digest, mut digest_second, mut accel_built) = if table == GSUB
                 {
@@ -14213,8 +14234,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                             if !is_warm {
                                 let len = c.buffer.len;
                                 if len <= N {
-                                    let active_mask =
-                                        active_mask_cold::<M, N>(c.buffer, lookup.mask);
+                                    let active_mask = if (buf_and & lookup.mask) != 0 {
+                                        M::range_mask(0, len)
+                                    } else {
+                                        active_mask_cold::<M, N>(c.buffer, lookup.mask)
+                                    };
                                     if active_mask.is_zero() {
                                         continue;
                                     }
@@ -14233,9 +14257,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                         active_mask,
                                         cold_scratch.gsub_mut(),
                                         &mut cold_unique,
-                                    ) && let Some(u) = cold_unique.as_mut()
-                                    {
-                                        u.invalidate();
+                                    ) {
+                                        if let Some(u) = cold_unique.as_mut() {
+                                            u.invalidate();
+                                        }
+                                        (buf_or, buf_and) = buffer_mask_pair(c.buffer);
                                     }
                                     continue;
                                 }
@@ -14249,17 +14275,6 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                     lc.warm = true;
                                     lc.make_room_seq = c.buffer.shape_count;
                                     is_warm = true;
-                                }
-                                if !c
-                                    .buffer
-                                    .soa
-                                    .masks
-                                    .get(..len)
-                                    .unwrap_or_default()
-                                    .iter()
-                                    .any(|&m| m & lookup.mask != 0)
-                                {
-                                    continue;
                                 }
                             }
                             let Some(entry) = ensure_lazy_gsub_entry(
@@ -14278,7 +14293,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                             )
                         }
                     } else if c.buffer.len <= N {
-                        let active_mask = active_mask_cold::<M, N>(c.buffer, lookup.mask);
+                        let active_mask = if (buf_and & lookup.mask) != 0 {
+                            M::range_mask(0, c.buffer.len)
+                        } else {
+                            active_mask_cold::<M, N>(c.buffer, lookup.mask)
+                        };
                         if active_mask.is_zero() {
                             continue;
                         }
@@ -14297,9 +14316,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                             active_mask,
                             cold_scratch.gsub_mut(),
                             &mut cold_unique,
-                        ) && let Some(u) = cold_unique.as_mut()
-                        {
-                            u.invalidate();
+                        ) {
+                            if let Some(u) = cold_unique.as_mut() {
+                                u.invalidate();
+                            }
+                            (buf_or, buf_and) = buffer_mask_pair(c.buffer);
                         }
                         continue;
                     } else {
@@ -14307,17 +14328,6 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         if N == 32 && !is_warm && len <= 128 {
                             handoff = Some((stage_idx, lookup_pos));
                             break 'stages;
-                        }
-                        if !c
-                            .buffer
-                            .soa
-                            .masks
-                            .get(..len)
-                            .unwrap_or_default()
-                            .iter()
-                            .any(|&m| m & lookup.mask != 0)
-                        {
-                            continue;
                         }
                         let Some(raw) = plan.layout.gsub.raw_lookup(index) else {
                             continue;
@@ -14350,7 +14360,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         if !is_warm {
                             let len = c.buffer.len;
                             if len <= N {
-                                let active_mask = active_mask_cold::<M, N>(c.buffer, lookup.mask);
+                                let active_mask = if (buf_and & lookup.mask) != 0 {
+                                    M::range_mask(0, len)
+                                } else {
+                                    active_mask_cold::<M, N>(c.buffer, lookup.mask)
+                                };
                                 if active_mask.is_zero() {
                                     continue;
                                 }
@@ -14371,16 +14385,6 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                                     &mut cold_unique,
                                 );
                                 continue;
-                            } else if !c
-                                .buffer
-                                .soa
-                                .masks
-                                .get(..len)
-                                .unwrap_or_default()
-                                .iter()
-                                .any(|&m| m & lookup.mask != 0)
-                            {
-                                continue;
                             }
                         }
                         let Some(entry) =
@@ -14397,7 +14401,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                         )
                     }
                 } else if c.buffer.len <= N {
-                    let active_mask = active_mask_cold::<M, N>(c.buffer, lookup.mask);
+                    let active_mask = if (buf_and & lookup.mask) != 0 {
+                        M::range_mask(0, c.buffer.len)
+                    } else {
+                        active_mask_cold::<M, N>(c.buffer, lookup.mask)
+                    };
                     if active_mask.is_zero() {
                         continue;
                     }
@@ -14419,18 +14427,6 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                     );
                     continue;
                 } else {
-                    let len = c.buffer.len;
-                    if !c
-                        .buffer
-                        .soa
-                        .masks
-                        .get(..len)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|&m| m & lookup.mask != 0)
-                    {
-                        continue;
-                    }
                     let Some(raw) = plan.layout.gpos.raw_lookup(index) else {
                         continue;
                     };
@@ -14468,9 +14464,11 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                 c.per_syllable = lookup.per_syllable;
                 if apply_string::<TRACK_UNSAFE, false>(&mut c, index, props, reverse, digest, None)
                     && table == GSUB
-                    && let Some(u) = cold_unique.as_mut()
                 {
-                    u.invalidate();
+                    if let Some(u) = cold_unique.as_mut() {
+                        u.invalidate();
+                    }
+                    (buf_or, buf_and) = buffer_mask_pair(c.buffer);
                 }
             }
         }
@@ -14481,6 +14479,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
             if let Some(u) = cold_unique.as_mut() {
                 u.invalidate();
             }
+            (buf_or, buf_and) = buffer_mask_pair(buffer);
         }
     }
     if let Some((next_stage, next_lookup)) = handoff {

@@ -837,6 +837,26 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut u
                 ext_header_type(data, b, extension).is_some_and(|(rc, _)| rc == first_cur)
             });
         }
+        if tail.is_empty()
+            && matches!(
+                (positioning, first_cur),
+                (false, 1 | 4 | 6) | (true, 1 | 2 | 4 | 8)
+            )
+        {
+            let Some((d, inner_off)) = first_body else {
+                return true;
+            };
+            return target(d, inner_off, |t| match (positioning, first_cur) {
+                (false, 1) => subtable_body_const::<false, 1>(t, rem),
+                (false, 4) => subtable_body_const::<false, 4>(t, rem),
+                (false, 6) => subtable_body_const::<false, 6>(t, rem),
+                (true, 1) => subtable_body_const::<true, 1>(t, rem),
+                (true, 2) => subtable_body_const::<true, 2>(t, rem),
+                (true, 4) => subtable_body_const::<true, 4>(t, rem),
+                (true, 8) => subtable_body_const::<true, 8>(t, rem),
+                _ => false,
+            });
+        }
         return match (positioning, first_cur) {
             (false, 1) => check_ext_chunks::<false, 1>(data, first_body, tail, rem),
             (false, 2) => check_ext_chunks::<false, 2>(data, first_body, tail, rem),
@@ -854,6 +874,30 @@ fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut u
             (true, 7) => check_ext_chunks::<true, 7>(data, first_body, tail, rem),
             (true, 8) => check_ext_chunks::<true, 8>(data, first_body, tail, rem),
             _ => false,
+        };
+    }
+    if let &[b] = chunks
+        && matches!(
+            (positioning, ty),
+            (false, 1 | 4 | 6) | (true, 1 | 2 | 4 | 8)
+        )
+    {
+        let off = u16::from_be_bytes(b);
+        if off == 0 {
+            return true;
+        }
+        let Some(d) = data.get(usize::from(off)..) else {
+            return false;
+        };
+        return match (positioning, ty) {
+            (false, 1) => subtable_body_const::<false, 1>(d, rem),
+            (false, 4) => subtable_body_const::<false, 4>(d, rem),
+            (false, 6) => subtable_body_const::<false, 6>(d, rem),
+            (true, 1) => subtable_body_const::<true, 1>(d, rem),
+            (true, 2) => subtable_body_const::<true, 2>(d, rem),
+            (true, 4) => subtable_body_const::<true, 4>(d, rem),
+            (true, 8) => subtable_body_const::<true, 8>(d, rem),
+            _ => true,
         };
     }
     match (positioning, ty) {
