@@ -1,6 +1,6 @@
 # ADR 0470: Indic 子音位置遅延、冷縦書き 1 パス、`MapBuilder` 特徴表再利用、および正規化段階 3 遅延出力
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
