@@ -1,6 +1,6 @@
 # ADR 0504: 連鎖文脈の早期長不足足切り、既知筆記接続高速ループ、およびライフタイムパラメータを持たない ParsedSubCache
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-03
 
 ## 背景
