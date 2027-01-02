@@ -589,8 +589,13 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
     }
 
     /// `set_lookup_props`.
+    #[inline(always)]
     pub(crate) fn set_lookup_props(&mut self, props: u32) {
-        self.lookup_props = self.plan.layout.gdef.sanitize_lookup_props(props);
+        self.lookup_props = if props == 0 {
+            0
+        } else {
+            self.plan.layout.gdef.sanitize_lookup_props(props)
+        };
         self.iter_input_synced = false;
         self.iter_context_synced = false;
     }
@@ -11656,8 +11661,22 @@ fn cold_lig_comp(cold: &[crate::buffer::ColdInfo], i: usize) -> u8 {
 
 #[inline(always)]
 fn marks_go_together_cold(cold: &[crate::buffer::ColdInfo], mark: usize, on: usize) -> bool {
-    let (id1, id2) = (cold_lig_id(cold, mark), cold_lig_id(cold, on));
-    let (comp1, comp2) = (cold_lig_comp(cold, mark), cold_lig_comp(cold, on));
+    let lp1 = cold.get(mark).map_or(0, |c| c.lig_props);
+    let lp2 = cold.get(on).map_or(0, |c| c.lig_props);
+    if (lp1 | lp2) == 0 {
+        return true;
+    }
+    let (id1, id2) = (lp1 >> 5, lp2 >> 5);
+    let comp1 = if lp1 & crate::buffer::IS_LIG_BASE != 0 {
+        0
+    } else {
+        lp1 & 0x0F
+    };
+    let comp2 = if lp2 & crate::buffer::IS_LIG_BASE != 0 {
+        0
+    } else {
+        lp2 & 0x0F
+    };
     if id1 == id2 {
         id1 == 0 || comp1 == comp2
     } else {
@@ -11718,28 +11737,6 @@ fn apply_known_marks(
     let Some(column) = lc.column.get(ahead..col_len) else {
         return (ret, KNOWN_FALLBACK);
     };
-    let avail = len
-        .min(column.len())
-        .min(cps.len())
-        .min(gps.len())
-        .min(cold.len())
-        .min(clusters.len())
-        .min(masks.len())
-        .min(pos.len());
-    if avail != len {
-        return (ret, KNOWN_FALLBACK);
-    }
-    let (Some(column), Some(cps), Some(gps), Some(cold), Some(clusters), Some(masks), Some(pos)) = (
-        column.get(..avail),
-        cps.get(..avail),
-        gps.get(..avail),
-        cold.get(..avail),
-        clusters.get(..avail),
-        masks.get_mut(..avail),
-        pos.get_mut(..avail),
-    ) else {
-        return (ret, KNOWN_FALLBACK);
-    };
     const UNSAFE_MARK_FLAGS: Mask = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
     const IGNORE_FLAGS_LOCAL: u32 = 0x000E;
     let mark_slots = lc.pairs.raw_mark_slots();
@@ -11798,6 +11795,9 @@ fn apply_known_marks(
                 while at > 0 {
                     at = at.wrapping_sub(1);
                     let gp_at = gps.get(at).copied().unwrap_or(0);
+                    if (gp_at & gprops::MARK) == 0 {
+                        break;
+                    }
                     let cp_at = cps.get(at).copied().unwrap_or(0);
                     if check_glyph_property_soa_ready(plan, lc, cp_at, gp_at, props) {
                         if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
@@ -11924,36 +11924,33 @@ fn apply_known_marks(
                         (clusters.get(on..=j), masks.get_mut(on..=j))
                         && let (Some(&first_c), Some(&last_c)) = (c_slice.first(), c_slice.last())
                     {
-                        let min_c = if cluster_level == ClusterLevel::Characters {
-                            c_slice.iter().fold(u32::MAX, |acc, &c| acc.min(c))
-                        } else {
-                            first_c.min(last_c)
-                        };
-                        if cluster_level == ClusterLevel::Characters
-                            || (min_c != first_c && min_c != last_c)
-                        {
+                        if cluster_level == ClusterLevel::Characters {
+                            let min_c = c_slice.iter().fold(u32::MAX, |acc, &c| acc.min(c));
                             for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
                                 if c != min_c {
                                     *m |= UNSAFE_MARK_FLAGS;
                                 }
                             }
-                        } else if min_c == first_c {
-                            let mut k = c_slice.len();
-                            while k > 0 {
-                                k = k.wrapping_sub(1);
-                                if c_slice.get(k).copied() == Some(first_c) {
-                                    break;
+                        } else if first_c != last_c {
+                            let min_c = first_c.min(last_c);
+                            if min_c == first_c {
+                                let mut k = c_slice.len();
+                                while k > 0 {
+                                    k = k.wrapping_sub(1);
+                                    if c_slice.get(k).copied() == Some(first_c) {
+                                        break;
+                                    }
+                                    if let Some(m) = m_slice.get_mut(k) {
+                                        *m |= UNSAFE_MARK_FLAGS;
+                                    }
                                 }
-                                if let Some(m) = m_slice.get_mut(k) {
+                            } else {
+                                for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                                    if c == last_c {
+                                        break;
+                                    }
                                     *m |= UNSAFE_MARK_FLAGS;
                                 }
-                            }
-                        } else {
-                            for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
-                                if c == last_c {
-                                    break;
-                                }
-                                *m |= UNSAFE_MARK_FLAGS;
                             }
                         }
                     }
@@ -12433,14 +12430,14 @@ fn apply_pairs(
 }
 
 /// `apply_forward`.
-fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
+fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool, const IS_GPOS: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     digest: Digest,
     mut lazy_subs: Option<(usize, usize, bool)>,
 ) -> bool {
-    if lazy_subs.is_none() {
-        let has_eager = if c.table == GSUB {
+    if !USE_PRESENT && lazy_subs.is_none() {
+        let has_eager = if !IS_GPOS {
             c.plan.layout.gsub.lookup(index).is_some()
         } else {
             c.plan.layout.gpos.lookup(index).is_some()
@@ -12459,8 +12456,7 @@ fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
         }
     }
     let has_lazy = lazy_subs.is_some() || c.buffer.lazy_cache.is_some();
-    if !TRACK_UNSAFE && c.table == GPOS && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
-    {
+    if IS_GPOS && !TRACK_UNSAFE && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm) {
         match kept(c, index) {
             Kept::Unknown | Kept::Nothing => {}
             Kept::Pairs => return apply_pairs(c, index, digest),
@@ -12477,7 +12473,7 @@ fn apply_forward<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
                     let Some(pair) = ensure_lazy_subs_for_apply(
                         c.plan,
                         c.buffer.lazy_cache.as_deref_mut(),
-                        c.table,
+                        if IS_GPOS { GPOS } else { GSUB },
                         index,
                     ) else {
                         break;
@@ -12556,7 +12552,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
 
 /// `apply_string`.
 #[inline]
-fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
+fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool, const IS_GPOS: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     props: u32,
@@ -12569,17 +12565,16 @@ fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool>(
     }
     c.set_lookup_props(props);
     if !reverse {
-        let in_place = c.table == GPOS;
-        if !in_place {
+        if !IS_GPOS {
             c.buffer.prepare_deferred_output();
+            let ret =
+                apply_forward::<TRACK_UNSAFE, USE_PRESENT, false>(c, index, digest, lazy_subs);
+            c.buffer.sync_with_links(ret);
+            ret
         } else {
             c.buffer.idx = 0;
+            apply_forward::<TRACK_UNSAFE, USE_PRESENT, true>(c, index, digest, lazy_subs)
         }
-        let ret = apply_forward::<TRACK_UNSAFE, USE_PRESENT>(c, index, digest, lazy_subs);
-        if !in_place {
-            c.buffer.sync_with_links(ret);
-        }
-        ret
     } else {
         c.buffer.skip_links.reset();
         c.buffer.idx = c.buffer.len.wrapping_sub(1);
@@ -12804,22 +12799,17 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                 }
                 let first = before;
                 before = before.wrapping_add(stage_bits.count_ones() as usize);
-                let mut present = c
+                let (mut present, col_word) = c
                     .buffer
                     .lazy_cache
                     .as_deref()
-                    .and_then(|lc| lc.present.get(w))
-                    .copied()
-                    .unwrap_or(0);
+                    .map_or((0, usize::MAX), |lc| {
+                        (lc.present.get(w).copied().unwrap_or(0), lc.column_word)
+                    });
                 if stage_bits & present == 0 {
                     continue;
                 }
-                if (TABLE == GSUB || words > 1)
-                    && c.buffer
-                        .lazy_cache
-                        .as_deref()
-                        .is_some_and(|lc| lc.column_word != w)
-                {
+                if (TABLE == GSUB || words > 1) && col_word != w {
                     load_column(TABLE, w, c.buffer);
                     present = c
                         .buffer
@@ -12832,18 +12822,14 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                         continue;
                     }
                 }
+                let mut col_dirty = false;
                 let mut after = u64::MAX;
                 loop {
                     let left = stage_bits & after & present;
                     if left == 0 {
                         break;
                     }
-                    if TABLE == GSUB
-                        && c.buffer
-                            .lazy_cache
-                            .as_deref()
-                            .is_some_and(|lc| lc.column_word != w)
-                    {
+                    if TABLE == GSUB && col_dirty {
                         load_column(TABLE, w, c.buffer);
                         present = c
                             .buffer
@@ -12852,6 +12838,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                             .and_then(|lc| lc.present.get(w))
                             .copied()
                             .unwrap_or(0);
+                        col_dirty = false;
                         continue;
                     }
                     let bit = left.trailing_zeros();
@@ -12862,6 +12849,9 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                     else {
                         continue;
                     };
+                    if lookup.mask == 0 || c.buffer.len == 0 {
+                        continue;
+                    }
                     let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
                         return;
                     };
@@ -12901,20 +12891,32 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                     c.random = lookup.random;
                     c.per_syllable = lookup.per_syllable;
                     c.buffer.clean_tail = c.buffer.len;
-                    let applied = apply_string::<TRACK_UNSAFE, true>(
-                        &mut c,
-                        index,
-                        props,
-                        reverse,
-                        digest,
-                        Some(subs),
-                    );
+                    let applied = if TABLE == GSUB {
+                        apply_string::<TRACK_UNSAFE, true, false>(
+                            &mut c,
+                            index,
+                            props,
+                            reverse,
+                            digest,
+                            Some(subs),
+                        )
+                    } else {
+                        apply_string::<TRACK_UNSAFE, true, true>(
+                            &mut c,
+                            index,
+                            props,
+                            reverse,
+                            digest,
+                            Some(subs),
+                        )
+                    };
                     if applied
                         && TABLE == GSUB
                         && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
                     {
                         if lc.column_word != w || lc.column_len != c.buffer.len {
                             lc.column_word = usize::MAX;
+                            col_dirty = true;
                         }
                         present = lc.present.get(w).copied().unwrap_or(0);
                     }
@@ -13291,7 +13293,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             }
             c.set_lookup_props(props);
             if !reverse {
-                let ret = apply_forward::<TRACK_UNSAFE, false>(c, index, digest, Some(subs));
+                let ret = apply_forward::<TRACK_UNSAFE, false, false>(c, index, digest, Some(subs));
                 if ret || c.buffer.have_output || !c.buffer.successful {
                     c.buffer.sync_with_links(ret);
                     c.buffer.clean_tail = c.buffer.len;
@@ -13346,12 +13348,36 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
                 continue;
             }
-            let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
-            let subs = (
+            let (simple_type, props, reverse, digest, digest_second, sub_start, sub_len, use_rules) = (
+                entry.simple_type,
+                entry.props,
+                entry.reverse,
+                entry.digest,
+                entry.digest_second,
                 entry.sub_start as usize,
                 entry.sub_len as usize,
                 entry.use_rules,
             );
+            if !TRACK_UNSAFE
+                && simple_type == 3
+                && props == 0
+                && !reverse
+                && sub_len == 1
+                && !lookup.per_syllable
+                && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+                && apply_short_ligature_soa(
+                    plan,
+                    c.buffer,
+                    sub_start,
+                    lookup.mask,
+                    digest,
+                    digest_second,
+                )
+                .is_some()
+            {
+                continue;
+            }
+            let subs = (sub_start, sub_len, use_rules);
             c.lookup_index = index;
             c.set_lookup_mask(lookup.mask);
             c.auto_zwj = lookup.auto_zwj;
@@ -13391,12 +13417,36 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
                 continue;
             }
-            let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
-            let subs = (
+            let (simple_type, props, reverse, digest, digest_second, sub_start, sub_len, use_rules) = (
+                entry.simple_type,
+                entry.props,
+                entry.reverse,
+                entry.digest,
+                entry.digest_second,
                 entry.sub_start as usize,
                 entry.sub_len as usize,
                 entry.use_rules,
             );
+            if !TRACK_UNSAFE
+                && simple_type == 3
+                && props == 0
+                && !reverse
+                && sub_len == 1
+                && !lookup.per_syllable
+                && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+                && apply_short_ligature_soa(
+                    plan,
+                    c.buffer,
+                    sub_start,
+                    lookup.mask,
+                    digest,
+                    digest_second,
+                )
+                .is_some()
+            {
+                continue;
+            }
+            let subs = (sub_start, sub_len, use_rules);
             c.lookup_index = index;
             c.set_lookup_mask(lookup.mask);
             c.auto_zwj = lookup.auto_zwj;
@@ -13404,7 +13454,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             c.random = lookup.random;
             c.per_syllable = lookup.per_syllable;
             c.buffer.clean_tail = c.buffer.len;
-            let _ = apply_string::<TRACK_UNSAFE, false>(
+            let _ = apply_string::<TRACK_UNSAFE, false, false>(
                 &mut c,
                 index,
                 props,
@@ -15268,9 +15318,16 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                 c.auto_zwnj = lookup.auto_zwnj;
                 c.random = lookup.random;
                 c.per_syllable = lookup.per_syllable;
-                if apply_string::<TRACK_UNSAFE, false>(&mut c, index, props, reverse, digest, None)
-                    && table == GSUB
-                {
+                let applied_str = if table == GSUB {
+                    apply_string::<TRACK_UNSAFE, false, false>(
+                        &mut c, index, props, reverse, digest, None,
+                    )
+                } else {
+                    apply_string::<TRACK_UNSAFE, false, true>(
+                        &mut c, index, props, reverse, digest, None,
+                    )
+                };
+                if applied_str && table == GSUB {
                     if let Some(u) = cold_unique.as_mut() {
                         u.invalidate();
                     }
@@ -16094,6 +16151,514 @@ mod class_cache_tests {
         };
         assert_eq!(a1, a2);
         assert_eq!(b_ho_known.pos.v.get(..2), b_ho_slow.pos.v.get(..2));
+        Ok(())
+    }
+
+    #[test]
+    fn adr0493_i3_apply_present_col_dirty_and_zero_mask_parity() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+
+        // GSUB with 66 SingleSubst lookups (words == 2):
+        // Lookup 0: 10 -> 15 (run with mask = 0, must skip cleanly)
+        // Lookup 1: 10 -> 11 (mutates glyph 0 in [10, 11], setting col_dirty)
+        // Lookup 2: 11 -> 12 (present before lookup 1 due to glyph 1; must reload column via col_dirty for glyph 0 too)
+        // Lookups 3..65: empty 0-subtable lookups (span into word 1)
+        // Lookup 65 (word 1, bit 1): 12 -> 13 (exercises `words > 1` col_word load and cross-word present)
+        let sub0 = [0u8, 2, 0, 8, 0, 1, 0, 15, 0, 1, 0, 1, 0, 10]; // cov=8, count=1, [15], Cov[10] (14B)
+        let sub1 = [0u8, 2, 0, 8, 0, 1, 0, 11, 0, 1, 0, 1, 0, 10];
+        let sub2 = [0u8, 2, 0, 8, 0, 1, 0, 12, 0, 1, 0, 1, 0, 11];
+        let sub65 = [0u8, 2, 0, 8, 0, 1, 0, 13, 0, 1, 0, 1, 0, 12];
+        let mut gsub_vec = Vec::new();
+        // Header (10): ScriptList@10, FeatureList@30, LookupList@50
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 50]);
+        // @10 ScriptList (20B): DFLT -> LangSys(feat=0)
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gsub_vec.extend([0, 4, 0, 0]);
+        gsub_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+        // @30 FeatureList (20B): ccmp -> 4 active lookups (0, 1, 2, 65)
+        gsub_vec.extend([0, 1, b'c', b'c', b'm', b'p', 0, 8]);
+        gsub_vec.extend([0, 0, 0, 4, 0, 0, 0, 1, 0, 2, 0, 65]);
+        // @50 LookupList: count=66 -> header = 2 + 66*2 = 134 bytes
+        let llist_hdr = 2usize.saturating_add(66usize.saturating_mul(2));
+        let mut lbody = Vec::new();
+        let mut loffs = Vec::with_capacity(66);
+        for sub in [&sub0, &sub1, &sub2] {
+            loffs.push(u16::try_from(llist_hdr.saturating_add(lbody.len())).map_err(|_| "loff")?);
+            lbody.extend([0, 1, 0, 0, 0, 1, 0, 8]);
+            lbody.extend(sub);
+        }
+        for _ in 3..65 {
+            loffs.push(u16::try_from(llist_hdr.saturating_add(lbody.len())).map_err(|_| "loff")?);
+            lbody.extend([0, 1, 0, 0, 0, 0]);
+        }
+        loffs.push(u16::try_from(llist_hdr.saturating_add(lbody.len())).map_err(|_| "loff")?);
+        lbody.extend([0, 1, 0, 0, 0, 1, 0, 8]);
+        lbody.extend(&sub65);
+        gsub_vec.extend(66u16.to_be_bytes());
+        for o in loffs {
+            gsub_vec.extend(o.to_be_bytes());
+        }
+        gsub_vec.extend_from_slice(&lbody);
+
+        // GPOS with 1 SinglePos fmt 1 lookup (10, 11 -> xPlacement=20, xAdvance=100).
+        let gpos_sub = [
+            0u8, 1, 0, 10, 0, 5, 0, 20, 0,
+            100, // fmt=1, covOff=10, valFmt=0x0005, xPos=20, xAdv=100
+            0, 1, 0, 2, 0, 10, 0, 11, // Coverage fmt1: 2 glyphs [10, 11]
+        ];
+        let mut gpos_vec = Vec::new();
+        gpos_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        gpos_vec.extend([
+            0, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+        ]);
+        gpos_vec.extend([0, 1, b'k', b'e', b'r', b'n', 0, 8, 0, 0, 0, 1, 0, 0]);
+        gpos_vec.extend([0, 1, 0, 4]);
+        gpos_vec.extend([0, 1, 0, 0, 0, 1, 0, 8]);
+        gpos_vec.extend(&gpos_sub);
+
+        let tables: [(&[u8; 4], &[u8]); 6] = [
+            (b"GPOS", &gpos_vec),
+            (b"GSUB", &gsub_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(6u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 32]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end.saturating_add(body.len()))
+                    .map_err(|_| "off")?
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() & 3 != 0 {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        let mk_lookup = |index: u16, mask: Mask| super::super::map::LookupMap {
+            index,
+            auto_zwnj: true,
+            auto_zwj: true,
+            random: false,
+            per_syllable: false,
+            mask,
+            feature_tag: sofel_font::read::Tag::new(b"ccmp"),
+        };
+        let stages = [super::super::map::StageMap {
+            last_lookup: 4,
+            pause: None,
+        }];
+        let lookups = [
+            mk_lookup(0, 0),
+            mk_lookup(1, 0x80),
+            mk_lookup(2, 0x80),
+            mk_lookup(65, 0x80),
+        ];
+        // words = 2: all = [w0, w1], stage0 = [w0, w1]
+        let all = [0b111u64, 0b10u64, 0b111u64, 0b10u64];
+
+        let mk_buf = |table: usize, cps_in: &[u32], has_marks: bool| -> Buffer {
+            let mut buf = Buffer::new();
+            assert!(buf.ensure(cps_in.len()));
+            buf.len = cps_in.len();
+            if let Some(cps) = buf.soa.codepoints.get_mut(..cps_in.len()) {
+                cps.copy_from_slice(cps_in);
+            }
+            if let Some(masks) = buf.soa.masks.get_mut(..cps_in.len()) {
+                masks.fill(0x80);
+            }
+            if has_marks {
+                buf.scratch_flags |= scratch::HAS_MARKS;
+            }
+            buf.clean_tail = cps_in.len();
+            buf.update_digest();
+            let mut lc = LazyLayoutCache::new();
+            lc.warm = true;
+            lc.sync_tables(
+                plan.layout.font_serial,
+                plan.layout.gsub.lookup_count(),
+                plan.layout.gpos.lookup_count(),
+                plan.layout.gdef.mark_set_count(),
+            );
+            buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+            collect_present(&plan, table, &mut buf);
+            buf
+        };
+
+        // 1. words > 1 + mask==0 skip + col_dirty delayed reload + cross-word lookup 65.
+        let mut b_fast = mk_buf(GSUB, &[10, 11], false);
+        let mut b_unsafe = mk_buf(GSUB, &[10, 11], false);
+        apply_present_inner::<GSUB, false>(
+            &plan,
+            &sf,
+            &mut b_fast,
+            &stages,
+            &lookups,
+            &all,
+            2,
+            None,
+        );
+        apply_present_inner::<GSUB, true>(
+            &plan,
+            &sf,
+            &mut b_unsafe,
+            &stages,
+            &lookups,
+            &all,
+            2,
+            None,
+        );
+        assert_eq!(b_fast.soa.codepoints.get(..2), Some(&[13, 13][..]));
+        assert_eq!(
+            b_fast.soa.codepoints.get(..2),
+            b_unsafe.soa.codepoints.get(..2)
+        );
+        assert_eq!(b_fast.soa.masks.get(..2), b_unsafe.soa.masks.get(..2));
+
+        // 2. Stage pause (`changed == true` -> re-collect present + digest; `reordered == true` fallback).
+        fn pause_bump(
+            _plan: &ShapePlan<'_>,
+            _font: &ShapeFont<'_, '_, '_, '_, '_>,
+            buf: &mut Buffer,
+        ) -> bool {
+            if let Some(cps) = buf.soa.codepoints.get_mut(..buf.len) {
+                for cp in cps.iter_mut() {
+                    if *cp == 11 {
+                        *cp = 12;
+                    }
+                }
+            }
+            true
+        }
+        fn pause_reorder(
+            _plan: &ShapePlan<'_>,
+            _font: &ShapeFont<'_, '_, '_, '_, '_>,
+            buf: &mut Buffer,
+        ) -> bool {
+            if let Some(cps) = buf.soa.codepoints.get_mut(..2) {
+                cps.swap(0, 1);
+            }
+            buf.soa.reordered = true;
+            false
+        }
+        let p_stages = [
+            super::super::map::StageMap {
+                last_lookup: 2,
+                pause: Some(pause_bump),
+            },
+            super::super::map::StageMap {
+                last_lookup: 3,
+                pause: Some(pause_reorder),
+            },
+        ];
+        let p_lookups = [mk_lookup(0, 0), mk_lookup(1, 0x80), mk_lookup(65, 0x80)];
+        // words = 2: all=[0b11, 0b10], stage0=[0b11, 0], stage1=[0, 0b10]
+        let p_all = [0b11u64, 0b10u64, 0b11u64, 0u64, 0u64, 0b10u64];
+        let mut p_fast = mk_buf(GSUB, &[10, 11], false);
+        let mut p_unsafe = mk_buf(GSUB, &[10, 11], false);
+        apply_present_inner::<GSUB, false>(
+            &plan,
+            &sf,
+            &mut p_fast,
+            &p_stages,
+            &p_lookups,
+            &p_all,
+            2,
+            None,
+        );
+        apply_present_inner::<GSUB, true>(
+            &plan,
+            &sf,
+            &mut p_unsafe,
+            &p_stages,
+            &p_lookups,
+            &p_all,
+            2,
+            None,
+        );
+        assert_eq!(p_fast.soa.codepoints.get(..2), Some(&[13, 13][..]));
+        assert_eq!(
+            p_fast.soa.codepoints.get(..2),
+            p_unsafe.soa.codepoints.get(..2)
+        );
+        assert_eq!(
+            p_fast.lazy_cache.as_deref().map(|lc| lc.column_word),
+            Some(usize::MAX)
+        );
+
+        // 3. IS_GPOS = true parity (both gpos_no_marks = true and false).
+        let gpos_stages = [super::super::map::StageMap {
+            last_lookup: 1,
+            pause: None,
+        }];
+        let gpos_lookups = [super::super::map::LookupMap {
+            index: 0,
+            auto_zwnj: true,
+            auto_zwj: true,
+            random: false,
+            per_syllable: false,
+            mask: 0x80,
+            feature_tag: sofel_font::read::Tag::new(b"kern"),
+        }];
+        let gpos_all = [0b1u64, 0b1u64];
+        for has_marks in [false, true] {
+            let mut g_fast = mk_buf(GPOS, &[10, 11], has_marks);
+            let mut g_unsafe = mk_buf(GPOS, &[10, 11], has_marks);
+            apply_present_inner::<GPOS, false>(
+                &plan,
+                &sf,
+                &mut g_fast,
+                &gpos_stages,
+                &gpos_lookups,
+                &gpos_all,
+                1,
+                None,
+            );
+            apply_present_inner::<GPOS, true>(
+                &plan,
+                &sf,
+                &mut g_unsafe,
+                &gpos_stages,
+                &gpos_lookups,
+                &gpos_all,
+                1,
+                None,
+            );
+            assert_eq!(g_fast.pos.v.get(..2), g_unsafe.pos.v.get(..2));
+            assert_eq!(g_fast.pos.v.first().map(|p| p.x_offset), Some(20));
+            assert_eq!(g_fast.pos.v.get(1).map(|p| p.x_advance), Some(100));
+        }
+
+        // 4. Empty buffer must cleanly hit `c.buffer.len == 0` guard without panic.
+        let mut b_empty = mk_buf(GSUB, &[], false);
+        apply_present_inner::<GSUB, false>(
+            &plan,
+            &sf,
+            &mut b_empty,
+            &stages,
+            &lookups,
+            &all,
+            2,
+            None,
+        );
+        assert_eq!(b_empty.len, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0493_i4_short_warm_later_ligature_max_ops_parity() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+
+        // Multi-lookup GSUB: Lookup 0 SingleSubst (10 -> 15), Lookup 1 LigatureSubst ([15, 11] -> 25).
+        let sub0 = [0u8, 2, 0, 8, 0, 1, 0, 15, 0, 1, 0, 1, 0, 10];
+        let mut sub1 = Vec::new();
+        // LigatureSubstFmt1: fmt=1, covOff=8, count=1, setOff=14; Cov(15); Set(count=1, off=4); Lig(25, 2, 11)
+        sub1.extend([0, 1, 0, 8, 0, 1, 0, 14]);
+        sub1.extend([0, 1, 0, 1, 0, 15]);
+        sub1.extend([0, 1, 0, 4]);
+        sub1.extend([0, 25, 0, 2, 0, 11]);
+
+        let mut gsub_vec = Vec::new();
+        // Header (10): ScriptList@10, FeatureList@32, LookupList@60
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 32, 0, 60]);
+        // @10 ScriptList (22B): DFLT -> LangSys(feat=0, feat=1)
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gsub_vec.extend([0, 4, 0, 0]);
+        gsub_vec.extend([0, 0, 255, 255, 0, 2, 0, 0, 0, 1]); // 22B (@10..32)
+        // @32 FeatureList (28B): `ccmp` -> [0], `dlig` -> [1]
+        gsub_vec.extend([
+            0, 2, b'c', b'c', b'm', b'p', 0, 14, b'd', b'l', b'i', b'g', 0, 20,
+        ]);
+        gsub_vec.extend([0, 0, 0, 1, 0, 0]); // @46
+        gsub_vec.extend([0, 0, 0, 1, 0, 1]); // @52
+        // Wait: padded to @60 (2 zero bytes)
+        gsub_vec.extend([0, 0]);
+        // @60 LookupList (6B): count=2, offs=[6, 28]
+        gsub_vec.extend([0, 2, 0, 6, 0, 28]);
+        // Lookup 0 @66 (22B: 8 + 14)
+        gsub_vec.extend([0, 1, 0, 0, 0, 1, 0, 8]);
+        gsub_vec.extend(&sub0);
+        // Lookup 1 @88 (28B: 8 + 20)
+        gsub_vec.extend([0, 4, 0, 0, 0, 1, 0, 8]);
+        gsub_vec.extend(&sub1);
+
+        let tables: [(&[u8; 4], &[u8]); 5] = [
+            (b"GSUB", &gsub_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(5u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 16]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end.saturating_add(body.len()))
+                    .map_err(|_| "off")?
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() & 3 != 0 {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        let mask = plan.map.global_mask;
+        let lookups = [
+            super::super::map::LookupMap {
+                index: 0,
+                auto_zwnj: true,
+                auto_zwj: true,
+                random: false,
+                per_syllable: false,
+                mask,
+                feature_tag: sofel_font::read::Tag::new(b"ccmp"),
+            },
+            super::super::map::LookupMap {
+                index: 1,
+                auto_zwnj: true,
+                auto_zwj: true,
+                random: false,
+                per_syllable: false,
+                mask,
+                feature_tag: sofel_font::read::Tag::new(b"dlig"),
+            },
+        ];
+        let no_pause_stages = [super::super::map::StageMap {
+            last_lookup: 2,
+            pause: None,
+        }];
+        fn noop_pause(
+            _: &ShapePlan<'_>,
+            _: &ShapeFont<'_, '_, '_, '_, '_>,
+            _: &mut Buffer,
+        ) -> bool {
+            false
+        }
+        let paused_stages = [
+            super::super::map::StageMap {
+                last_lookup: 1,
+                pause: Some(noop_pause),
+            },
+            super::super::map::StageMap {
+                last_lookup: 2,
+                pause: None,
+            },
+        ];
+
+        for staged in [false, true] {
+            let stages: &[super::super::map::StageMap] = if staged {
+                &paused_stages
+            } else {
+                &no_pause_stages
+            };
+            for initial_ops in -1..=6i32 {
+                let setup = |max_ops: i32| -> Buffer {
+                    let mut b = Buffer::new();
+                    assert!(b.ensure(6));
+                    b.len = 6;
+                    if let Some(cps) = b.soa.codepoints.get_mut(..6) {
+                        cps.copy_from_slice(&[10, 11, 10, 11, 10, 11]);
+                    }
+                    if let Some(cls) = b.soa.clusters.get_mut(..6) {
+                        cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+                    }
+                    if let Some(masks) = b.soa.masks.get_mut(..6) {
+                        masks.fill(mask);
+                    }
+                    b.digest.add_range(10, 12);
+                    b.clean_tail = 6;
+                    b.max_ops = max_ops;
+                    let mut lc = LazyLayoutCache::new();
+                    lc.warm = true;
+                    lc.sync_tables(
+                        plan.layout.font_serial,
+                        plan.layout.gsub.lookup_count(),
+                        plan.layout.gpos.lookup_count(),
+                        plan.layout.gdef.mark_set_count(),
+                    );
+                    b.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                    b
+                };
+                let mut b_fast = setup(initial_ops);
+                let mut b_slow = setup(initial_ops);
+                apply_short_warm_gsub::<false>(&plan, &sf, &mut b_fast, stages, &lookups);
+                apply_short_warm_gsub::<true>(&plan, &sf, &mut b_slow, stages, &lookups);
+                assert_eq!(
+                    b_fast.successful, b_slow.successful,
+                    "staged={staged} ops={initial_ops}"
+                );
+                assert_eq!(
+                    b_fast.max_ops, b_slow.max_ops,
+                    "staged={staged} ops={initial_ops}"
+                );
+                assert_eq!(b_fast.len, b_slow.len, "staged={staged} ops={initial_ops}");
+                assert_eq!(
+                    b_fast.soa.codepoints.get(..b_fast.len),
+                    b_slow.soa.codepoints.get(..b_slow.len),
+                    "staged={staged} ops={initial_ops}"
+                );
+                assert_eq!(
+                    b_fast.soa.clusters.get(..b_fast.len),
+                    b_slow.soa.clusters.get(..b_slow.len),
+                    "staged={staged} ops={initial_ops}"
+                );
+            }
+        }
         Ok(())
     }
 }

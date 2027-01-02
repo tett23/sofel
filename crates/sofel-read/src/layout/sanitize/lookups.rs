@@ -1079,8 +1079,9 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, rem: &mut usize) -
     })
 }
 
+#[cold]
 #[inline(never)]
-fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, usize) {
+fn anchor_fmt3_hinting_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, usize) {
     let x_off = u16::from_be_bytes([hdr[6], hdr[7]]);
     let y_off = u16::from_be_bytes([hdr[8], hdr[9]]);
     let mut x_cost = 0usize;
@@ -1127,6 +1128,37 @@ fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, us
                     return (false, rem);
                 }
             }
+        }
+    }
+    (true, rem)
+}
+
+#[inline(always)]
+fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], rem: usize) -> (bool, usize) {
+    let x_off = u16::from_be_bytes([hdr[6], hdr[7]]);
+    let y_off = u16::from_be_bytes([hdr[8], hdr[9]]);
+    if x_off != 0 {
+        let Some(dev) = data
+            .get(usize::from(x_off)..)
+            .and_then(|d| d.first_chunk::<6>())
+        else {
+            return (false, rem);
+        };
+        let fmt = u16::from_be_bytes([dev[4], dev[5]]);
+        if (1..=3).contains(&fmt) {
+            return anchor_fmt3_hinting_devices(data, hdr, rem);
+        }
+    }
+    if y_off != 0 && y_off != x_off {
+        let Some(dev) = data
+            .get(usize::from(y_off)..)
+            .and_then(|d| d.first_chunk::<6>())
+        else {
+            return (false, rem);
+        };
+        let fmt = u16::from_be_bytes([dev[4], dev[5]]);
+        if (1..=3).contains(&fmt) {
+            return anchor_fmt3_hinting_devices(data, hdr, rem);
         }
     }
     (true, rem)
@@ -1719,5 +1751,129 @@ mod adr0492_tests {
             assert!(!ok);
             assert_eq!(rem, 10);
         }
+    }
+}
+
+#[cfg(test)]
+mod adr0493_tests {
+    use super::*;
+
+    #[test]
+    fn adr0493_i1_anchor_fmt3_variation_and_mixed_hinting_devices() {
+        // 1. Both x_off and y_off point to distinct VariationIndex (0x8000): 6B check only, cost 0.
+        #[rustfmt::skip]
+        let both_var: [u8; 22] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 16,
+            0, 0, 0, 1, 0x80, 0x00,
+            0, 2, 0, 3, 0x80, 0x00,
+        ];
+        let hdr: &[u8; 10] = both_var.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&both_var, hdr, 1);
+        assert!(ok);
+        assert_eq!(rem, 1);
+        // Truncated y VariationIndex (< 6B) must still fail cleanly without budget deduction.
+        let (ok, rem) = anchor_fmt3_devices(&both_var[..21], hdr, 10);
+        assert!(!ok);
+        assert_eq!(rem, 10);
+
+        // 2. x_off = VariationIndex (0x8000), y_off = hinting Device fmt=1 (cost 8B).
+        #[rustfmt::skip]
+        let var_then_dev: [u8; 24] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 16,
+            0, 0, 0, 1, 0x80, 0x00,
+            0, 10, 0, 12, 0, 1, 0x12, 0x34,
+        ];
+        let hdr_vd: &[u8; 10] = var_then_dev.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&var_then_dev, hdr_vd, 9);
+        assert!(ok);
+        assert_eq!(rem, 1);
+        let (ok, rem) = anchor_fmt3_devices(&var_then_dev, hdr_vd, 8);
+        assert!(!ok);
+        assert_eq!(rem, 0);
+        let (ok, _) = anchor_fmt3_devices(&var_then_dev[..23], hdr_vd, 100);
+        assert!(!ok);
+
+        // 3. x_off = hinting Device fmt=2 (start=10, end=12 -> needed=8B), y_off = VariationIndex (0x8000).
+        #[rustfmt::skip]
+        let dev_then_var: [u8; 24] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 18,
+            0, 10, 0, 12, 0, 2, 0x12, 0x34,
+            0, 1, 0, 2, 0x80, 0x00,
+        ];
+        let hdr_dv: &[u8; 10] = dev_then_var.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&dev_then_var, hdr_dv, 9);
+        assert!(ok);
+        assert_eq!(rem, 1);
+        let (ok, _) = anchor_fmt3_devices(&dev_then_var[..23], hdr_dv, 100);
+        assert!(!ok);
+
+        // 4. u16::MAX y_off past slice end must return (false, rem).
+        #[rustfmt::skip]
+        let max_off: [u8; 16] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0xFF, 0xFF,
+            0, 0, 0, 1, 0x80, 0x00,
+        ];
+        let hdr_max: &[u8; 10] = max_off.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&max_off, hdr_max, 50);
+        assert!(!ok);
+        assert_eq!(rem, 50);
+
+        // 5. same_xy (x_off == y_off != 0): VariationIndex (cost 0) and hinting Device fmt=3 (deducts twice).
+        #[rustfmt::skip]
+        let same_var: [u8; 16] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 10,
+            0, 1, 0, 2, 0x80, 0x00,
+        ];
+        let hdr_sv: &[u8; 10] = same_var.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&same_var, hdr_sv, 1);
+        assert!(ok);
+        assert_eq!(rem, 1);
+
+        // Device fmt=3 (8-bit deltas): start=10, end=12 (3ppem -> 2 words = 4B + 6B = 10B).
+        // Shared x_off == y_off must deduct 10 twice (20 total).
+        #[rustfmt::skip]
+        let same_fmt3: [u8; 20] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 10,
+            0, 10, 0, 12, 0, 3, 1, 2, 3, 0,
+        ];
+        let hdr_sf3: &[u8; 10] = same_fmt3.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&same_fmt3, hdr_sf3, 21);
+        assert!(ok);
+        assert_eq!(rem, 1);
+        let (ok, rem) = anchor_fmt3_devices(&same_fmt3, hdr_sf3, 20);
+        assert!(!ok);
+        assert_eq!(rem, 0);
+        let (ok, _) = anchor_fmt3_devices(&same_fmt3[..19], hdr_sf3, 100);
+        assert!(!ok);
+
+        // 6. Truncated x_off (< 6B) must fail without budget deduction.
+        let hdr_tx: &[u8; 10] = same_var.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&same_var[..15], hdr_tx, 10);
+        assert!(!ok);
+        assert_eq!(rem, 10);
+
+        // 7. Reserved formats (0, 4, 0xFFFF): 6B boundary check only, cost 0.
+        for fmt in [0u16, 4, 0xFFFF] {
+            let [f0, f1] = fmt.to_be_bytes();
+            let reserved: [u8; 16] = [0, 3, 0, 0, 0, 0, 0, 10, 0, 10, 0, 10, 0, 20, f0, f1];
+            let hdr_r: &[u8; 10] = reserved.first_chunk::<10>().unwrap_or(&[0; 10]);
+            let (ok, rem) = anchor_fmt3_devices(&reserved, hdr_r, 1);
+            assert!(ok, "reserved fmt={fmt:#x} must pass with 6B");
+            assert_eq!(rem, 1);
+            let (ok, rem) = anchor_fmt3_devices(&reserved[..15], hdr_r, 10);
+            assert!(!ok, "reserved fmt={fmt:#x} < 6B must fail");
+            assert_eq!(rem, 10);
+        }
+
+        // 8. x_off = VariationIndex (0x8000), y_off = out-of-bounds: fails without budget deduction.
+        #[rustfmt::skip]
+        let var_oob_y: [u8; 16] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 40,
+            0, 0, 0, 1, 0x80, 0x00,
+        ];
+        let hdr_vy: &[u8; 10] = var_oob_y.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&var_oob_y, hdr_vy, 50);
+        assert!(!ok);
+        assert_eq!(rem, 50);
     }
 }
