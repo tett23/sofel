@@ -14,7 +14,7 @@ use super::apply::{
     match_backtrack_win, match_input, match_lookahead_win,
 };
 use super::map::MAX_VALUE;
-use crate::buffer::gprops;
+use crate::buffer::{Buffer, gprops, scratch};
 use crate::digest::Digest;
 
 /// Applies a subtable at the current glyph.
@@ -225,6 +225,17 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     }
 }
 
+#[inline(always)]
+fn set_sequence_component_lig_props(buffer: &mut Buffer, idx: usize, lig_id: u8, i: usize) {
+    if lig_id == 0 {
+        let comp = u8::try_from(i & 0x0F).unwrap_or(0);
+        buffer.soa.set_lig_props_for_component_at(idx, comp);
+        if comp != 0 {
+            buffer.scratch_flags |= scratch::HAS_LIG_PROPS;
+        }
+    }
+}
+
 /// `Sequence::apply`.
 pub(crate) fn apply_sequence(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
@@ -258,18 +269,12 @@ pub(crate) fn apply_sequence(
     if seq.width() == 2 {
         let (chunks, _) = seq.data().as_chunks::<2>();
         for (i, &bytes) in chunks.iter().enumerate() {
-            if lig_id == 0 {
-                let comp = u8::try_from(i & 0x0F).unwrap_or(0);
-                c.buffer.soa.set_lig_props_for_component_at(idx, comp);
-            }
+            set_sequence_component_lig_props(c.buffer, idx, lig_id, i);
             c.output_glyph_for_component_synced(u32::from(u16::from_be_bytes(bytes)), base_props);
         }
     } else {
         for i in 0..count {
-            if lig_id == 0 {
-                let comp = u8::try_from(i & 0x0F).unwrap_or(0);
-                c.buffer.soa.set_lig_props_for_component_at(idx, comp);
-            }
+            set_sequence_component_lig_props(c.buffer, idx, lig_id, i);
             let g = seq.get(i).unwrap_or(0);
             c.output_glyph_for_component_synced(g, base_props);
         }
@@ -393,4 +398,138 @@ fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
         c.buffer.unsafe_to_concat(idx, unsafe_to);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use sofel_font::read::gsub::{SubstSubtable, parse as parse_gsub_subtable};
+
+    use super::*;
+    use crate::Direction;
+    use crate::font::ShapeFont;
+    use crate::layout::GSUB;
+    use crate::plan::ShapePlan;
+    use crate::props::ResolvedProperties;
+
+    fn minimal_font_bytes() -> Result<Vec<u8>, &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+        let tables: [(&[u8; 4], &[u8]); 4] = [
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(4u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 0]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            let off = u32::try_from(dir_end.saturating_add(body.len())).map_err(|_| "offset")?;
+            let len = u32::try_from(data.len()).map_err(|_| "len")?;
+            sfnt.extend(off.to_be_bytes());
+            sfnt.extend(len.to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+        Ok(sfnt)
+    }
+
+    #[test]
+    fn adr0502_i2_apply_sequence_comp_zero_keeps_has_lig_props_clear() -> Result<(), &'static str> {
+        // 1. Direct check on `set_sequence_component_lig_props`: `i == 0` and `i == 16`
+        // (`comp == 0`) keep `HAS_LIG_PROPS == 0`, while `i == 1` (`comp == 1`) sets it.
+        let mut buf = Buffer::new();
+        buf.add(15, 0);
+        set_sequence_component_lig_props(&mut buf, 0, 0, 0);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        assert_eq!(buf.soa.lig_props_at(0), 0);
+
+        set_sequence_component_lig_props(&mut buf, 0, 0, 16);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        assert_eq!(buf.soa.lig_props_at(0), 0);
+
+        set_sequence_component_lig_props(&mut buf, 0, 0, 1);
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        assert_eq!(buf.soa.lig_props_at(0), 1);
+
+        // 2. Real `apply_sequence` calls: `count == 1` takes the early return without
+        // touching `HAS_LIG_PROPS`, while `count == 2` outputs `comp == 0` (`lig_props == 0`)
+        // on `i == 0` and sets `HAS_LIG_PROPS` on `i == 1` (`comp == 1`).
+        let sfnt = minimal_font_bytes()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        // MultipleSubstFormat1 (`count == 1`: gid 14 -> [13]).
+        let single_seq_data = [
+            0, 1, 0, 8, 0, 1, 0, 14, // fmt=1, covOff=8, seqCount=1, seqOff[0]=14
+            0, 1, 0, 1, 0, 14, // CoverageFormat1: gid 14
+            0, 1, 0, 13, // Sequence: count=1, [13]
+        ];
+        let sub_single = parse_gsub_subtable(2, &single_seq_data).map_err(|_| "parse1")?;
+        let SubstSubtable::Multiple { sequences, .. } = sub_single else {
+            return Err("expected multiple 1");
+        };
+        let mut buf_single = Buffer::new();
+        buf_single.add(14, 0);
+        buf_single.clear_output();
+        {
+            let mut ctx = ApplyContext::new(GSUB, &plan, &sf, &mut buf_single);
+            assert!(apply_sequence(
+                &mut ctx,
+                sequences.get(0).map_err(|_| "seq1")?
+            ));
+        }
+        assert_eq!(buf_single.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        assert_eq!(buf_single.out_soa().lig_props_at(0), 0);
+
+        // MultipleSubstFormat1 (`count == 2`: gid 15 -> [11, 12]).
+        let multi_seq_data = [
+            0, 1, 0, 8, 0, 1, 0, 14, // fmt=1, covOff=8, seqCount=1, seqOff[0]=14
+            0, 1, 0, 1, 0, 15, // CoverageFormat1: gid 15
+            0, 2, 0, 11, 0, 12, // Sequence: count=2, [11, 12]
+        ];
+        let sub_multi = parse_gsub_subtable(2, &multi_seq_data).map_err(|_| "parse2")?;
+        let SubstSubtable::Multiple { sequences, .. } = sub_multi else {
+            return Err("expected multiple 2");
+        };
+        let mut buf_multi = Buffer::new();
+        buf_multi.add(15, 0);
+        buf_multi.clear_output();
+        {
+            let mut ctx = ApplyContext::new(GSUB, &plan, &sf, &mut buf_multi);
+            assert!(apply_sequence(
+                &mut ctx,
+                sequences.get(0).map_err(|_| "seq2")?
+            ));
+        }
+        assert_eq!(buf_multi.out_len, 2);
+        assert_eq!(buf_multi.out_soa().lig_props_at(0), 0);
+        assert_eq!(buf_multi.out_soa().lig_props_at(1), 1);
+        assert_ne!(buf_multi.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        Ok(())
+    }
 }
