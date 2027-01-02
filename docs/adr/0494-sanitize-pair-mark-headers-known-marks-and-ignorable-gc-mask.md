@@ -1,6 +1,6 @@
 # ADR 0494: 構文検査のヘッダ統合とクラス重複共有、`apply_known_marks` 巻き上げ、および既定無視文字の文字種別マスク
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, read, gpos, sanitize, normalize, performance
 
