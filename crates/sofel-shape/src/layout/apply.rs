@@ -5347,9 +5347,12 @@ fn apply_rule_classes_units<'a>(
     if lprops != 0 {
         c.prepare_mark_set_if_needed();
     }
-    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let flags = c.buffer.scratch_flags;
+    let has_di = flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let has_in_di =
+        has_di && (table == GPOS || c.auto_zwj || (flags & scratch::HAS_GSUB_SKIP_DI) != 0);
     let per_syl = c.table == GSUB && c.per_syllable;
-    let simple_fast = lprops == 0 && !has_di && !per_syl;
+    let simple_fast = lprops == 0 && !has_in_di && !per_syl;
     if !simple_fast {
         c.ensure_iter_context();
     }
@@ -5444,7 +5447,7 @@ fn apply_rule_classes_units<'a>(
                     if !cache.ensure_fore(
                         in_n,
                         simple_fast,
-                        has_di,
+                        has_in_di,
                         lprops,
                         in_mask,
                         in_ignore_zwnj,
@@ -5509,7 +5512,7 @@ fn apply_rule_classes_units<'a>(
                                 if !cache.ensure_fore(
                                     w_idx.wrapping_add(1),
                                     simple_fast,
-                                    has_di,
+                                    has_in_di,
                                     lprops,
                                     in_mask,
                                     in_ignore_zwnj,
@@ -8148,9 +8151,12 @@ pub(crate) fn match_input<'p>(
         first_lp & 0x0F
     };
     c.ensure_iter_input();
-    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let flags = c.buffer.scratch_flags;
+    let has_di = flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let has_in_di =
+        has_di && (c.table == GPOS || c.auto_zwj || (flags & scratch::HAS_GSUB_SKIP_DI) != 0);
     let lprops = c.iter_input.lookup_props;
-    if !has_di && lprops == 0 {
+    if !has_in_di && lprops == 0 {
         let syl_limit = if c.iter_input.per_syllable && c.iter_input.syllable != 0 {
             c.iter_input.syllable_end.min(c.iter_input.end)
         } else {
@@ -8182,7 +8188,7 @@ pub(crate) fn match_input<'p>(
             }
         });
     }
-    if !has_di && first_lig_id == 0 && lprops & !IGNORE_FLAGS == 0 {
+    if !has_in_di && first_lig_id == 0 && lprops & !IGNORE_FLAGS == 0 {
         let syl_limit = if c.iter_input.per_syllable && c.iter_input.syllable != 0 {
             c.iter_input.syllable_end.min(c.iter_input.end)
         } else {
@@ -8217,7 +8223,7 @@ pub(crate) fn match_input<'p>(
         let iter_input = &mut c.iter_input;
         return with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
             match_input_general_with(
-                has_di, idx, count, lprops, syl_limit, gdef, mark_pages, soa, links, positions,
+                has_in_di, idx, count, lprops, syl_limit, gdef, mark_pages, soa, links, positions,
                 iter_input, pred,
             )
         });
@@ -20435,6 +20441,270 @@ mod class_cache_tests {
         apply_map::<false>(GSUB, &plan2, &sf2, &mut buf);
         assert_eq!(buf.soa.codepoints.get(..3), Some([21, 6, 7].as_slice()));
 
+        Ok(())
+    }
+
+    #[test]
+    fn ad1_has_gsub_skip_di_flags_and_input_parity() -> Result<(), &'static str> {
+        use crate::normalize::compute_unicode_props;
+
+        // 1. Flag classification checks
+        for &cp in &[
+            0x200Cu32, 0x200D, 0x034F, 0x180B, 0x180C, 0x180D, 0x180F, 0xE0020,
+        ] {
+            let mut flags = 0u32;
+            let (_, props) = compute_unicode_props(cp, &mut flags);
+            assert_ne!(props & crate::buffer::uprops::IGNORABLE, 0);
+            assert_ne!(flags & scratch::HAS_DEFAULT_IGNORABLES, 0);
+            assert_eq!(
+                flags & scratch::HAS_GSUB_SKIP_DI,
+                0,
+                "U+{cp:04X} must not set HAS_GSUB_SKIP_DI"
+            );
+        }
+        for &cp in &[0x200Bu32, 0x2060, 0xFE00] {
+            let mut flags = 0u32;
+            let (_, props) = compute_unicode_props(cp, &mut flags);
+            assert_ne!(props & crate::buffer::uprops::IGNORABLE, 0);
+            assert_ne!(flags & scratch::HAS_DEFAULT_IGNORABLES, 0);
+            assert_ne!(
+                flags & scratch::HAS_GSUB_SKIP_DI,
+                0,
+                "U+{cp:04X} must set HAS_GSUB_SKIP_DI"
+            );
+        }
+
+        // 2. Build a font with:
+        //    - cmap: 0x0066 ('f')->10, 0x0069 ('i')->11, 0x034F->12, 0x200B->13, 0x200C->14, 0x200D->15,
+        //            ligature glyph fi->20, single sub 10->21, 11->22
+        //    - GSUB:
+        //      lookup 0: SingleSubst 10 -> 21
+        //      lookup 1: SingleSubst 11 -> 22
+        //      lookup 2: LigatureSubst 10 + 11 -> 20
+        //      lookup 3: ContextSubst format 2 (10, 11 -> lookup 0 at 0)
+        //      lookup 4: ChainContextSubst format 2 (input [10], lookahead [11] -> lookup 0 at 0)
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 32];
+
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&3u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&12u32.to_be_bytes());
+        let cps = [0x0066u16, 0x0069, 0x034F, 0x200B, 0x200C, 0x200D, 0xFFFF];
+        let gids = [10i16, 11, 12, 13, 14, 15, 0];
+        let seg_count = u16::try_from(cps.len()).unwrap_or(0);
+        let sub_len = u16::try_from(16usize.wrapping_add(usize::from(seg_count).wrapping_mul(8)))
+            .unwrap_or(0);
+        let mut sub_cmap = Vec::new();
+        sub_cmap.extend_from_slice(&4u16.to_be_bytes());
+        sub_cmap.extend_from_slice(&sub_len.to_be_bytes());
+        sub_cmap.extend_from_slice(&0u16.to_be_bytes());
+        sub_cmap.extend_from_slice(&seg_count.wrapping_mul(2).to_be_bytes());
+        sub_cmap.extend_from_slice(&8u16.to_be_bytes());
+        sub_cmap.extend_from_slice(&2u16.to_be_bytes());
+        sub_cmap.extend_from_slice(&6u16.to_be_bytes());
+        for c in cps {
+            sub_cmap.extend_from_slice(&c.to_be_bytes());
+        }
+        sub_cmap.extend_from_slice(&0u16.to_be_bytes());
+        for c in cps {
+            sub_cmap.extend_from_slice(&c.to_be_bytes());
+        }
+        for (c, g) in cps.iter().zip(gids.iter()) {
+            let d = if *c == 0xFFFF {
+                1i16
+            } else {
+                #[allow(clippy::cast_possible_wrap)]
+                {
+                    g.wrapping_sub(*c as i16)
+                }
+            };
+            sub_cmap.extend_from_slice(&d.to_be_bytes());
+        }
+        for _ in cps {
+            sub_cmap.extend_from_slice(&0u16.to_be_bytes());
+        }
+        cmap.extend_from_slice(&sub_cmap);
+
+        // lookup 0: SingleSubst 10 -> 21
+        let sub0 = [0u8, 2, 0, 8, 0, 1, 0, 21, 0, 1, 0, 1, 0, 10];
+        let lkp0 = [0u8, 1, 0, 0, 0, 1, 0, 8]
+            .into_iter()
+            .chain(sub0)
+            .collect::<Vec<_>>();
+        // lookup 1: SingleSubst 11 -> 22
+        let sub1 = [0u8, 2, 0, 8, 0, 1, 0, 22, 0, 1, 0, 1, 0, 11];
+        let lkp1 = [0u8, 1, 0, 0, 0, 1, 0, 8]
+            .into_iter()
+            .chain(sub1)
+            .collect::<Vec<_>>();
+        // lookup 2: LigatureSubst 10 + 11 -> 20
+        // format=1, covOff=6, ligSetCount=1, ligSetOff=12 ->
+        // cov (6..12): [1, 1, 10], ligSet (12..16): [1, 4], lig (16..22): [20, 2, 11]
+        let sub2 = [
+            0u8, 1, 0, 6, 0, 1, 0, 12, 0, 1, 0, 1, 0, 10, 0, 1, 0, 4, 0, 20, 0, 2, 0, 11,
+        ];
+        let lkp2 = [0u8, 4, 0, 0, 0, 1, 0, 8]
+            .into_iter()
+            .chain(sub2)
+            .collect::<Vec<_>>();
+        // lookup 3: ContextSubst format 2 (10 class 1, 11 class 2; rule: [2], lookup (0, 0))
+        // header: format=2(2), covOff=12(2), classDefOff=18(2), subClassSetCount=2(2), off[0]=0(2), off[1]=28(2)
+        // cov (12..18): [1, 1, 10]
+        // classDef (18..28): format=1, startGlyph=10, glyphCount=2, [1, 2]
+        // subClassSet[1] (28..32): count=1, ruleOff=4 -> rule (32..42): glyphCount=2, substCount=1, class=[2], rec=(0,0)
+        let sub3 = [
+            0u8, 2, 0, 12, 0, 18, 0, 2, 0, 0, 0, 28, // header (12 bytes)
+            0, 1, 0, 1, 0, 10, // cov (6 bytes)
+            0, 1, 0, 10, 0, 2, 0, 1, 0, 2, // classDef (10 bytes)
+            0, 1, 0, 4, // subClassSet[1] (4 bytes)
+            0, 2, 0, 1, 0, 2, 0, 0, 0, 0, // rule (10 bytes)
+        ];
+        let lkp3 = [0u8, 5, 0, 0, 0, 1, 0, 8]
+            .into_iter()
+            .chain(sub3)
+            .collect::<Vec<_>>();
+        // lookup 4: ChainContextSubst format 2 (input [10] class 1, lookahead [11] class 2 -> lookup (0, 0))
+        let sub4 = make_chain2_subtable(
+            &[10],
+            &[(10, 10, 1), (11, 11, 2)],
+            &[None, Some(&[(&[], &[], &[2], &[(0, 0)])])],
+        );
+        let lkp4 = [0u8, 6, 0, 0, 0, 1, 0, 8]
+            .into_iter()
+            .chain(sub4)
+            .collect::<Vec<_>>();
+
+        // Features: liga -> [2], calt -> [3], rlig -> [4]
+        let sl = [
+            0u8, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 3, 0, 0, 0, 1, 0,
+            2,
+        ];
+        let mut fl = Vec::new();
+        fl.extend_from_slice(&3u16.to_be_bytes());
+        let f_records: [(&[u8; 4], u16); 3] = [(b"calt", 3), (b"liga", 2), (b"rlig", 4)];
+        let f_off_base = 2usize.saturating_add(3usize.saturating_mul(6));
+        for (i, (tag, _)) in f_records.iter().enumerate() {
+            fl.extend_from_slice(*tag);
+            fl.extend_from_slice(
+                &u16::try_from(f_off_base.saturating_add(i.wrapping_mul(6)))
+                    .unwrap_or(0)
+                    .to_be_bytes(),
+            );
+        }
+        for (_, lkp) in f_records {
+            fl.extend_from_slice(&0u16.to_be_bytes());
+            fl.extend_from_slice(&1u16.to_be_bytes());
+            fl.extend_from_slice(&lkp.to_be_bytes());
+        }
+        let lkps: [&[u8]; 5] = [&lkp0, &lkp1, &lkp2, &lkp3, &lkp4];
+        let llh = 2usize.saturating_add(2usize.saturating_mul(lkps.len()));
+        let mut ll_body = Vec::new();
+        let mut ll = Vec::new();
+        ll.extend_from_slice(&u16::try_from(lkps.len()).unwrap_or(0).to_be_bytes());
+        for l in lkps {
+            let off = llh.saturating_add(ll_body.len());
+            ll.extend_from_slice(&u16::try_from(off).unwrap_or(0).to_be_bytes());
+            ll_body.extend_from_slice(l);
+        }
+        ll.extend_from_slice(&ll_body);
+        let s_off = 10usize;
+        let f_off = s_off.saturating_add(sl.len());
+        let l_off = f_off.saturating_add(fl.len());
+        let mut gsub = Vec::new();
+        gsub.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        gsub.extend_from_slice(&u16::try_from(s_off).unwrap_or(0).to_be_bytes());
+        gsub.extend_from_slice(&u16::try_from(f_off).unwrap_or(0).to_be_bytes());
+        gsub.extend_from_slice(&u16::try_from(l_off).unwrap_or(0).to_be_bytes());
+        gsub.extend_from_slice(&sl);
+        gsub.extend_from_slice(&fl);
+        gsub.extend_from_slice(&ll);
+
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&6u16.to_be_bytes());
+        sfnt.extend_from_slice(&64u16.to_be_bytes());
+        sfnt.extend_from_slice(&2u16.to_be_bytes());
+        sfnt.extend_from_slice(&32u16.to_be_bytes());
+        let records = [
+            (b"GSUB", gsub.as_slice()),
+            (b"cmap", cmap.as_slice()),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut off = 12usize.saturating_add(records.len().saturating_mul(16));
+        let mut offs = [0usize; 6];
+        for (i, (_, data)) in records.iter().enumerate() {
+            if let Some(slot) = offs.get_mut(i) {
+                *slot = off;
+            }
+            off = off.saturating_add((data.len().wrapping_add(3)) & !3);
+        }
+        for ((tag, data), &table_off) in records.iter().zip(offs.iter()) {
+            sfnt.extend_from_slice(*tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(table_off).unwrap_or(0).to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+        }
+        for ((_, data), &table_off) in records.iter().zip(offs.iter()) {
+            while sfnt.len() < table_off {
+                sfnt.push(0);
+            }
+            sfnt.extend_from_slice(data);
+        }
+        while sfnt.len() < off {
+            sfnt.push(0);
+        }
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "font")?;
+        let inst = font.default_instance();
+        for tag in [b"Latn", b"Arab"] {
+            let props = crate::ResolvedProperties {
+                direction: if tag == b"Arab" {
+                    crate::Direction::Rtl
+                } else {
+                    crate::Direction::Ltr
+                },
+                script: crate::Script::from_iso15924(tag),
+                language: None,
+            };
+            let plan = crate::ShapePlan::new(inst, props.clone(), &[]);
+            let plan_eager = plan.clone().with_eager_lookups();
+            // Test all 3 features across ZWNJ, ZWJ, CGJ (hidden and unhidden), and 0x200B.
+            let cases: [&[u32]; 5] = [
+                &[0x0066, 0x200C, 0x0069],         // ZWNJ between f and i
+                &[0x0066, 0x200D, 0x0069], // ZWJ between f and i (Latn !auto_zwj vs Arab auto_zwj)
+                &[0x0066, 0x034F, 0x0069], // CGJ (unhidden in normalize!)
+                &[0x0066, 0x200B, 0x0069], // Skippable DI
+                &[0x0066, 0x200D, 0x200C, 0x0069], // ZWJ + ZWNJ
+            ];
+            let mut warm_ub = crate::UnicodeBuffer::new();
+            for &case in &cases {
+                warm_ub.clear();
+                let mut eager_ub = crate::UnicodeBuffer::new();
+                for (i, &cp) in case.iter().enumerate() {
+                    warm_ub.push(cp, u32::try_from(i).unwrap_or(0));
+                    eager_ub.push(cp, u32::try_from(i).unwrap_or(0));
+                }
+                let out_fast = crate::shape(inst, &crate::Scale::unscaled(&font), &plan, warm_ub);
+                let out_eager =
+                    crate::shape(inst, &crate::Scale::unscaled(&font), &plan_eager, eager_ub);
+                assert_eq!(out_fast.glyph_infos(), out_eager.glyph_infos());
+                assert_eq!(out_fast.glyph_positions(), out_eager.glyph_positions());
+                warm_ub = out_fast.into_unicode();
+            }
+        }
         Ok(())
     }
 }

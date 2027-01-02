@@ -228,6 +228,8 @@ pub(crate) fn compute_unicode_props(
             } else if u == 0x034F {
                 *scratch_flags |= scratch::HAS_CGJ;
                 props |= uprops::HIDDEN;
+            } else {
+                *scratch_flags |= scratch::HAS_GSUB_SKIP_DI;
             }
         }
         if unicode::is_mark_category(gc) {
@@ -385,6 +387,8 @@ pub(crate) fn set_unicode_props(info: &mut Info, scratch_flags: &mut u32) {
             } else if u == 0x034F {
                 *scratch_flags |= scratch::HAS_CGJ;
                 props |= uprops::HIDDEN;
+            } else {
+                *scratch_flags |= scratch::HAS_GSUB_SKIP_DI;
             }
         }
         if unicode::is_mark_category(gc) {
@@ -930,6 +934,7 @@ fn reorder_and_recompose(
                     || buffer.soa.modified_combining_class_at(i.wrapping_sub(1)) <= next_cc)
             {
                 buffer.soa.unhide_at(i);
+                buffer.scratch_flags |= scratch::HAS_GSUB_SKIP_DI;
             }
             i = i.wrapping_add(1);
         }
@@ -1104,6 +1109,8 @@ mod tests {
                     } else if u == 0x034F {
                         *scratch_flags |= scratch::HAS_CGJ;
                         props |= uprops::HIDDEN;
+                    } else {
+                        *scratch_flags |= scratch::HAS_GSUB_SKIP_DI;
                     }
                 }
                 if unicode::is_mark_category(gc) {

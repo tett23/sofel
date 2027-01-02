@@ -185,6 +185,7 @@ pub(crate) mod scratch {
     pub(crate) const HAS_COMPOSABLE: u32 = 0x0000_0200;
     pub(crate) const HAS_HEBREW_COMPOSABLE: u32 = 0x0000_0400;
     pub(crate) const HAS_LIG_PROPS: u32 = 0x0000_0800;
+    pub(crate) const HAS_GSUB_SKIP_DI: u32 = 0x0000_1000;
     /// The first flag a shaper may use (`HB_BUFFER_SCRATCH_FLAG_SHAPER0`).
     pub(crate) const SHAPER0: u32 = 0x0100_0000;
 }
