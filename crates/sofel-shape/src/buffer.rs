@@ -25,7 +25,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
-use sofel_font::read::{GlyphId, layout::ClassDef};
+use sofel_font::read::{
+    GlyphId,
+    layout::{ClassDef, Coverage},
+};
 use sofel_font::var::Instance;
 use sofel_unicode::{GeneralCategory, Script};
 
@@ -1530,6 +1533,405 @@ pub(crate) struct RuleClassMeta {
     pub(crate) la_cd_idx: Option<u16>,
 }
 
+pub(crate) const PARSED_SUB_BUDGET_BYTES: usize = 512 * 1024;
+pub(crate) const PARSED_SUB_UNSET: u32 = u32::MAX;
+pub(crate) const PARSED_SUB_FALLBACK: u32 = u32::MAX - 1;
+pub(crate) const PARSED_SUB_INVALID: u32 = u32::MAX - 2;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RawSlice {
+    pub(crate) off: u32,
+    pub(crate) len: u32,
+}
+
+impl RawSlice {
+    #[inline(always)]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            off: u32::MAX,
+            len: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn from_slice(base: &[u8], slice: &[u8]) -> Option<Self> {
+        let off = slice.as_ptr().addr().checked_sub(base.as_ptr().addr())?;
+        if off.saturating_add(slice.len()) <= base.len() {
+            Some(Self {
+                off: u32::try_from(off).ok()?,
+                len: u32::try_from(slice.len()).ok()?,
+            })
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(self, raw: &[u8]) -> Option<&[u8]> {
+        if self.off == u32::MAX {
+            return None;
+        }
+        let off = usize::try_from(self.off).ok()?;
+        let len = usize::try_from(self.len).ok()?;
+        let end = off.checked_add(len)?;
+        raw.get(off..end)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RawCov {
+    pub(crate) data: RawSlice,
+    pub(crate) records: RawSlice,
+    pub(crate) format: u16,
+}
+
+impl RawCov {
+    #[inline(always)]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            data: RawSlice::empty(),
+            records: RawSlice::empty(),
+            format: 0,
+        }
+    }
+
+    pub(crate) fn from_coverage(raw: &[u8], cov: &Coverage<'_>) -> Self {
+        let format = cov.format();
+        if format == 0 {
+            return Self::empty();
+        }
+        let Some(data) = RawSlice::from_slice(raw, cov.data()) else {
+            return Self::empty();
+        };
+        let Some(records) = RawSlice::from_slice(raw, cov.records_bytes()) else {
+            return Self::empty();
+        };
+        Self {
+            data,
+            records,
+            format,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, raw: &[u8], glyph: u32) -> Option<u32> {
+        match self.format {
+            1 => {
+                let g16 = u16::try_from(glyph).ok()?;
+                let rec = self.records.get(raw)?;
+                let chunks = rec.as_chunks::<2>().0;
+                if let [only] = chunks {
+                    return (u16::from_be_bytes(*only) == g16).then_some(0);
+                }
+                let (mut lo, mut hi) = (0usize, chunks.len());
+                while lo < hi {
+                    let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                    let &b = chunks.get(mid)?;
+                    match g16.cmp(&u16::from_be_bytes(b)) {
+                        core::cmp::Ordering::Less => hi = mid,
+                        core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
+                        core::cmp::Ordering::Equal => return u32::try_from(mid).ok(),
+                    }
+                }
+                None
+            }
+            2 => {
+                let g16 = u16::try_from(glyph).ok()?;
+                let rec = self.records.get(raw)?;
+                let chunks = rec.as_chunks::<6>().0;
+                if let [[a, b, c, d, e, f]] = chunks {
+                    let first = u16::from_be_bytes([*a, *b]);
+                    let last = u16::from_be_bytes([*c, *d]);
+                    if g16 >= first && g16 <= last {
+                        let start = u32::from(u16::from_be_bytes([*e, *f]));
+                        return Some(start.wrapping_add(u32::from(g16.wrapping_sub(first))));
+                    }
+                    return None;
+                }
+                let (mut lo, mut hi) = (0usize, chunks.len());
+                while lo < hi {
+                    let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                    let &[a, b, c, d, e, f] = chunks.get(mid)?;
+                    let first = u16::from_be_bytes([a, b]);
+                    let last = u16::from_be_bytes([c, d]);
+                    if g16 < first {
+                        hi = mid;
+                    } else if g16 > last {
+                        lo = mid.wrapping_add(1);
+                    } else if first <= last {
+                        let start = u32::from(u16::from_be_bytes([e, f]));
+                        return Some(start.wrapping_add(u32::from(g16.wrapping_sub(first))));
+                    } else {
+                        return None;
+                    }
+                }
+                None
+            }
+            3 | 4 => self
+                .data
+                .get(raw)
+                .and_then(|d| Coverage::new(d).ok())
+                .and_then(|c| c.get(GlyphId(glyph))),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RawClassDef {
+    pub(crate) data: RawSlice,
+    pub(crate) records: RawSlice,
+    pub(crate) start: u32,
+    pub(crate) format: u16,
+}
+
+impl RawClassDef {
+    #[inline(always)]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            data: RawSlice::empty(),
+            records: RawSlice::empty(),
+            start: 0,
+            format: 0,
+        }
+    }
+
+    pub(crate) fn from_class_def(raw: &[u8], cd: &ClassDef<'_>) -> Self {
+        let format = cd.format();
+        if format == 0 {
+            return Self::empty();
+        }
+        let Some(data) = RawSlice::from_slice(raw, cd.data()) else {
+            return Self::empty();
+        };
+        let start = cd.start_glyph().0;
+        let records = match format {
+            1 => RawSlice {
+                off: data.off.saturating_add(6),
+                len: u32::try_from(cd.num_records().saturating_mul(2)).unwrap_or(0),
+            },
+            2 => RawSlice {
+                off: data.off.saturating_add(4),
+                len: u32::try_from(cd.num_records().saturating_mul(6)).unwrap_or(0),
+            },
+            _ => RawSlice::empty(),
+        };
+        Self {
+            data,
+            records,
+            start,
+            format,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, raw: &[u8], glyph: u32) -> u32 {
+        match self.format {
+            1 => {
+                let Some(rec) = self.records.get(raw) else {
+                    return 0;
+                };
+                let Some(idx) = glyph
+                    .checked_sub(self.start)
+                    .and_then(|rel| usize::try_from(rel).ok())
+                else {
+                    return 0;
+                };
+                rec.as_chunks::<2>()
+                    .0
+                    .get(idx)
+                    .map_or(0, |&r| u32::from(u16::from_be_bytes(r)))
+            }
+            2 => {
+                let Some(rec) = self.records.get(raw) else {
+                    return 0;
+                };
+                let chunks = rec.as_chunks::<6>().0;
+                let (mut lo, mut hi) = (0usize, chunks.len());
+                while lo < hi {
+                    let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                    let Some(&[a, b, c, d, e, f]) = chunks.get(mid) else {
+                        break;
+                    };
+                    let first = u32::from(u16::from_be_bytes([a, b]));
+                    let last = u32::from(u16::from_be_bytes([c, d]));
+                    if glyph < first {
+                        hi = mid;
+                    } else if glyph > last {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        return u32::from(u16::from_be_bytes([e, f]));
+                    }
+                }
+                0
+            }
+            3 | 4 => self
+                .data
+                .get(raw)
+                .and_then(|d| ClassDef::new(d).ok())
+                .map_or(0, |cd| cd.get(GlyphId(glyph))),
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ParsedSub {
+    Invalid,
+    GsubSingleDelta {
+        cov: RawCov,
+        delta: u32,
+        mask: u32,
+    },
+    GsubSingleList {
+        cov: RawCov,
+        subs: RawSlice,
+        width: u8,
+    },
+    GsubMultiple {
+        cov: RawCov,
+        base: RawSlice,
+        offsets: RawSlice,
+        width: u8,
+    },
+    GsubAlternate {
+        cov: RawCov,
+        base: RawSlice,
+        offsets: RawSlice,
+        width: u8,
+    },
+    GsubLigature {
+        cov: RawCov,
+        base: RawSlice,
+        offsets: RawSlice,
+        width: u8,
+    },
+    GsubReverseChain {
+        cov: RawCov,
+        base: RawSlice,
+        bt: RawSlice,
+        la: RawSlice,
+        subs: RawSlice,
+        width: u8,
+    },
+    GposSingle {
+        cov: RawCov,
+        base: RawSlice,
+        val_off: u32,
+        val_format: u16,
+    },
+    GposSingleArray {
+        cov: RawCov,
+        base: RawSlice,
+        values: RawSlice,
+        count: u32,
+        val_format: u16,
+    },
+    GposPairGlyphs {
+        cov: RawCov,
+        base: RawSlice,
+        offsets: RawSlice,
+        width: u8,
+        format1: u16,
+        format2: u16,
+    },
+    GposPairClasses {
+        cov: RawCov,
+        cd1: RawClassDef,
+        cd2: RawClassDef,
+        base: RawSlice,
+        values: RawSlice,
+        c1: u16,
+        c2: u16,
+        format1: u16,
+        format2: u16,
+    },
+    GposCursive {
+        cov: RawCov,
+        base: RawSlice,
+        records: RawSlice,
+        width: u8,
+    },
+    GposMark {
+        cov1: RawCov,
+        cov2: RawCov,
+        marks: RawSlice,
+        second: RawSlice,
+        class_count: u16,
+        width: u8,
+        kind: u8,
+    },
+    ContextCoverages {
+        base: RawSlice,
+        offsets: RawSlice,
+        lookups: RawSlice,
+        width: u8,
+    },
+    ChainCoverages {
+        base: RawSlice,
+        bt: RawSlice,
+        inp: RawSlice,
+        la: RawSlice,
+        lookups: RawSlice,
+    },
+    ContextRulePrimary {
+        cov: RawCov,
+        sub: RawSlice,
+    },
+    ChainRulePrimary {
+        cov: RawCov,
+        sub: RawSlice,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ParsedSubCache {
+    entries: Vec<ParsedSub>,
+}
+
+impl ParsedSubCache {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, id: u32) -> Option<ParsedSub> {
+        if id >= PARSED_SUB_INVALID {
+            return None;
+        }
+        self.entries.get(id as usize).copied()
+    }
+
+    pub(crate) fn push(&mut self, entry: ParsedSub) -> Option<u32> {
+        let next_bytes = self
+            .entries
+            .len()
+            .saturating_add(1)
+            .saturating_mul(core::mem::size_of::<ParsedSub>());
+        if next_bytes > PARSED_SUB_BUDGET_BYTES {
+            return None;
+        }
+        let idx = u32::try_from(self.entries.len()).ok()?;
+        if idx >= PARSED_SUB_INVALID {
+            return None;
+        }
+        self.entries.push(entry);
+        Some(idx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn byte_usage(&self) -> usize {
+        self.entries
+            .len()
+            .saturating_mul(core::mem::size_of::<ParsedSub>())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct LazySubtableCache {
     pub(crate) digest: Digest,
@@ -1547,6 +1949,7 @@ pub(crate) struct LazySubtableCache {
     pub(crate) chain_set_len: u32,
     pub(crate) ab1_off: u32,
     pub(crate) ab1_len: u32,
+    pub(crate) parsed_sub: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1769,6 +2172,7 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) gsub: Vec<Option<LazyLookupEntry>>,
     pub(crate) gpos: Vec<Option<LazyLookupEntry>>,
     pub(crate) subtables: Vec<LazySubtableCache>,
+    pub(crate) parsed_subs: ParsedSubCache,
     pub(crate) pair_indexes: Vec<PairIndex>,
     pub(crate) pair_cov_maps: Vec<CoverageMap>,
     pub(crate) pair_budget: usize,
@@ -1849,6 +2253,7 @@ impl LazyLayoutCache {
             gsub: Vec::new(),
             gpos: Vec::new(),
             subtables: Vec::new(),
+            parsed_subs: ParsedSubCache::default(),
             pair_indexes: Vec::new(),
             pair_cov_maps: Vec::new(),
             pair_budget: pair_index::LAZY_PAIR_BUDGET,
@@ -2128,6 +2533,7 @@ impl LazyLayoutCache {
         self.gsub.clear();
         self.gpos.clear();
         self.subtables.clear();
+        self.parsed_subs.clear();
         self.pair_indexes.clear();
         self.pair_cov_maps.clear();
         self.pair_budget = pair_index::LAZY_PAIR_BUDGET;
@@ -5589,5 +5995,44 @@ mod tests {
 
         buf.clear();
         assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+    }
+
+    #[test]
+    fn af1a_parsed_sub_cache_budget_512kib_and_reset_tables_preserves_capacity() {
+        use super::{LazyLayoutCache, PARSED_SUB_BUDGET_BYTES, ParsedSub, RawClassDef};
+        let mut lc = LazyLayoutCache::new();
+        let mut count = 0usize;
+        while let Some(id) = lc.parsed_subs.push(ParsedSub::Invalid) {
+            assert_eq!(id as usize, count);
+            count = count.saturating_add(1);
+        }
+        assert!(count > 0);
+        assert!(lc.parsed_subs.byte_usage() <= PARSED_SUB_BUDGET_BYTES);
+        assert!(
+            lc.parsed_subs
+                .byte_usage()
+                .saturating_add(core::mem::size_of::<ParsedSub>())
+                > PARSED_SUB_BUDGET_BYTES
+        );
+        let cap = lc.parsed_subs.capacity();
+        assert!(cap >= count);
+        lc.reset_tables();
+        assert_eq!(lc.parsed_subs.byte_usage(), 0);
+        assert_eq!(lc.parsed_subs.capacity(), cap);
+        assert!(lc.parsed_subs.get(0).is_none());
+        assert!(lc.parsed_subs.push(ParsedSub::Invalid).is_some());
+
+        // RawClassDef fmt 1: glyph < start returns 0 via checked_sub.
+        let cd_raw: [u8; 10] = [0, 1, 0, 10, 0, 2, 0, 5, 0, 7];
+        let cd = RawClassDef {
+            data: super::RawSlice { off: 0, len: 10 },
+            records: super::RawSlice { off: 6, len: 4 },
+            start: 10,
+            format: 1,
+        };
+        assert_eq!(cd.get(&cd_raw, 9), 0);
+        assert_eq!(cd.get(&cd_raw, 10), 5);
+        assert_eq!(cd.get(&cd_raw, 11), 7);
+        assert_eq!(cd.get(&cd_raw, 12), 0);
     }
 }
