@@ -76,6 +76,34 @@ pub(crate) struct StageMap {
     pub(crate) pause_changes_masks: bool,
 }
 
+/// Flattened `apply_present` operation with monotonic `pause == None` stage fusion
+/// and `bits == 0` word elimination.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PresentOp {
+    WordMask {
+        word: u16,
+        bits: u64,
+        first_lookup: u32,
+    },
+    Pause {
+        func: PauseFn,
+        #[allow(dead_code)]
+        changes_masks: bool,
+    },
+}
+
+/// O(1) value-based key for lazy-compiled `present_ops` in
+/// `LazyLayoutCache` (no pointer addresses; ADR 0003).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpsKey {
+    pub(crate) layout_serial: u64,
+    pub(crate) table: u8,
+    pub(crate) shaper: u8,
+    pub(crate) ops_sig: u64,
+    pub(crate) stages_len: usize,
+    pub(crate) lookups_len: usize,
+}
+
 /// `hb_ot_map_t`.
 #[derive(Clone, Debug, Default)]
 #[allow(dead_code)] // Some items serve the shapers of ADR 0024.
@@ -85,6 +113,8 @@ pub(crate) struct Map {
     pub(crate) features: Vec<FeatureMap>,
     pub(crate) lookups: [Vec<LookupMap>; 2],
     pub(crate) stages: [Vec<StageMap>; 2],
+    pub(crate) has_pause: [bool; 2],
+    pub(crate) ops_sig: [u64; 2],
     /// The lookups of each table as bits by lookup index: all of them,
     /// then those of each stage. Empty when a stage is not in the order of
     /// the indexes.
@@ -567,7 +597,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         self.add_gsub_pause(None);
         self.add_gpos_pause(None);
 
-        let features = core::mem::take(&mut m.features);
+        let mut features = core::mem::take(&mut m.features);
         for t in [GSUB, GPOS] {
             let mut stage_index = 0usize;
             let mut last_num_lookups = 0usize;
@@ -595,6 +625,17 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 lookups.reserve(est_lookups.min(max_lookups));
             }
             let current = self.current_stage.get(t).copied().unwrap_or(0);
+            let mut remap_stack = [usize::MAX; 32];
+            let mut remap_heap = if current > remap_stack.len() {
+                alloc::vec![usize::MAX; current]
+            } else {
+                Vec::new()
+            };
+            let stage_remap = if current > remap_stack.len() {
+                remap_heap.as_mut_slice()
+            } else {
+                remap_stack.get_mut(..current).unwrap_or_default()
+            };
             for stage in 0..current {
                 if let (Some(index), true) = (req, req_stage == stage) {
                     self.add_lookups(
@@ -659,34 +700,196 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                     && s.index == stage
                 {
                     if let Some(stages) = m.stages.get_mut(t) {
-                        stages.push(StageMap {
-                            last_lookup: last_num_lookups,
-                            pause: s.pause,
-                            pause_changes_masks: s.pause_changes_masks,
-                        });
+                        let keep = s.pause.is_some()
+                            || stages.last().map_or(0, |prev| prev.last_lookup) != last_num_lookups;
+                        if keep {
+                            let idx = stages.len();
+                            stages.push(StageMap {
+                                last_lookup: last_num_lookups,
+                                pause: s.pause,
+                                pause_changes_masks: s.pause_changes_masks,
+                            });
+                            if let Some(slot) = stage_remap.get_mut(stage) {
+                                *slot = idx;
+                            }
+                        }
                     }
                     stage_index = stage_index.wrapping_add(1);
+                }
+            }
+            for f in &mut features {
+                if let Some(fs) = f.stage.get_mut(t)
+                    && let Some(&mapped) = stage_remap.get(*fs)
+                {
+                    *fs = mapped;
                 }
             }
         }
         m.features = features;
         for t in 0..2 {
-            let bits = lookup_bits(
-                m.lookups.get(t).map_or(&[], Vec::as_slice),
-                m.stages.get(t).map_or(&[], Vec::as_slice),
-                if t == GSUB {
-                    self.layout.gsub.lookup_count()
-                } else {
-                    self.layout.gpos.lookup_count()
-                },
-            );
+            let lk = m.lookups.get(t).map_or(&[][..], Vec::as_slice);
+            let st = m.stages.get(t).map_or(&[][..], Vec::as_slice);
+            let count = if t == GSUB {
+                self.layout.gsub.lookup_count()
+            } else {
+                self.layout.gpos.lookup_count()
+            };
+            let bits = lookup_bits(lk, st, count);
             if let Some(b) = m.lookup_bits.get_mut(t) {
                 *b = bits;
+            }
+            let has_pause = st.iter().any(|s| s.pause.is_some());
+            if let Some(hp) = m.has_pause.get_mut(t) {
+                *hp = has_pause;
+            }
+            if (st.len() > 1 || has_pause)
+                && let Some(sig) = m.ops_sig.get_mut(t)
+            {
+                *sig = compute_ops_sig(st, lk, count);
             }
         }
         let variations_index = core::mem::take(&mut self.variations_index);
         (m, variations_index)
     }
+}
+
+pub(crate) fn compute_ops_sig(stages: &[StageMap], lookups: &[LookupMap], count: usize) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let mut step = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0100_0000_01B3);
+    };
+    step(u64::try_from(count).unwrap_or(0));
+    step(u64::try_from(stages.len()).unwrap_or(0));
+    step(u64::try_from(lookups.len()).unwrap_or(0));
+    for s in stages {
+        let meta = u64::try_from(s.last_lookup)
+            .unwrap_or(u64::MAX)
+            .wrapping_shl(2)
+            | (u64::from(s.pause.is_some()) << 1)
+            | u64::from(s.pause_changes_masks);
+        step(meta);
+    }
+    for l in lookups {
+        let packed = u64::from(l.index)
+            | (u64::from(l.mask) << 16)
+            | (u64::from(l.auto_zwnj) << 48)
+            | (u64::from(l.auto_zwj) << 49)
+            | (u64::from(l.random) << 50)
+            | (u64::from(l.per_syllable) << 51);
+        step(packed);
+        step(u64::from(u32::from_be_bytes(l.feature_tag.0)));
+    }
+    h
+}
+
+fn emit_word_masks(
+    ops: &mut Vec<PresentOp>,
+    lookups: &[LookupMap],
+    start: usize,
+    end: usize,
+    words: usize,
+) {
+    let mut i = start;
+    while i < end {
+        let Some(first) = lookups.get(i) else {
+            break;
+        };
+        let word = first.index >> 6;
+        if usize::from(word) >= words {
+            i = i.wrapping_add(1);
+            continue;
+        }
+        let first_lookup = u32::try_from(i).unwrap_or(u32::MAX);
+        let mut bits = 0u64;
+        while let Some(l) = lookups.get(i) {
+            if i >= end || (l.index >> 6) != word {
+                break;
+            }
+            bits |= 1u64 << (l.index & 63);
+            i = i.wrapping_add(1);
+        }
+        if bits != 0 {
+            ops.push(PresentOp::WordMask {
+                word,
+                bits,
+                first_lookup,
+            });
+        }
+    }
+}
+
+pub(crate) fn compile_present_ops_into(
+    stages: &[StageMap],
+    lookups: &[LookupMap],
+    count: usize,
+    ops: &mut Vec<PresentOp>,
+) {
+    ops.clear();
+    if lookups.is_empty() && stages.iter().all(|s| s.pause.is_none()) {
+        return;
+    }
+    let words = count.div_ceil(64);
+    let mut group_start = 0usize;
+    let mut prev_max: Option<u16> = None;
+    let mut stage_start = 0usize;
+    for stage in stages {
+        let stage_list = if stage.last_lookup <= lookups.len() {
+            lookups.get(stage_start..stage.last_lookup)
+        } else {
+            None
+        };
+        let Some(stage_list) = stage_list else {
+            emit_word_masks(ops, lookups, group_start, stage_start, words);
+            group_start = stage.last_lookup;
+            stage_start = stage.last_lookup;
+            prev_max = None;
+            if let Some(func) = stage.pause {
+                ops.push(PresentOp::Pause {
+                    func,
+                    changes_masks: stage.pause_changes_masks,
+                });
+            }
+            continue;
+        };
+        if !stage_list.is_sorted_by(|a, b| a.index < b.index) {
+            ops.clear();
+            return;
+        }
+        if let (Some(pmax), Some(first)) = (prev_max, stage_list.first())
+            && pmax >= first.index
+        {
+            emit_word_masks(ops, lookups, group_start, stage_start, words);
+            group_start = stage_start;
+            prev_max = None;
+        }
+        if let Some(last) = stage_list.last() {
+            prev_max = Some(last.index);
+        }
+        let stage_end = stage.last_lookup;
+        stage_start = stage_end;
+        if let Some(func) = stage.pause {
+            emit_word_masks(ops, lookups, group_start, stage_end, words);
+            ops.push(PresentOp::Pause {
+                func,
+                changes_masks: stage.pause_changes_masks,
+            });
+            group_start = stage_end;
+            prev_max = None;
+        }
+    }
+    emit_word_masks(ops, lookups, group_start, stage_start, words);
+}
+
+#[allow(dead_code)] // Used by unit tests.
+pub(crate) fn compile_present_ops(
+    stages: &[StageMap],
+    lookups: &[LookupMap],
+    count: usize,
+) -> Vec<PresentOp> {
+    let mut ops = Vec::new();
+    compile_present_ops_into(stages, lookups, count, &mut ops);
+    ops
 }
 
 fn lookup_bits(lookups: &[LookupMap], stages: &[StageMap], count: usize) -> Vec<u64> {
@@ -923,5 +1126,306 @@ mod adr0473_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn af1b_compile_present_ops_fusion_and_single_stage_zero_sig() {
+        fn mk_l(index: u16) -> LookupMap {
+            LookupMap {
+                index,
+                auto_zwnj: true,
+                auto_zwj: true,
+                random: false,
+                per_syllable: false,
+                mask: 1,
+                feature_tag: Tag::new(b"liga"),
+            }
+        }
+        fn dummy_pause(
+            _: &ShapePlan<'_>,
+            _: &ShapeFont<'_, '_, '_, '_, '_>,
+            _: &mut Buffer,
+        ) -> bool {
+            false
+        }
+
+        let lookups = alloc::vec![
+            mk_l(1),
+            mk_l(5),  // stage 0: max 5
+            mk_l(10), // stage 1 (pause=None, 5 < 10 -> fused with stage 0)
+            mk_l(65), // stage 1 word 1
+            mk_l(64), // stage 2 (pause=None, 65 >= 64 -> NOT fused with stage 1)
+            mk_l(70), // stage 2 (pause=Some)
+            mk_l(2),  // stage 3 after Pause
+        ];
+        let stages = alloc::vec![
+            StageMap {
+                last_lookup: 2,
+                pause: None,
+                pause_changes_masks: true,
+            },
+            StageMap {
+                last_lookup: 4,
+                pause: None,
+                pause_changes_masks: true,
+            },
+            StageMap {
+                last_lookup: 6,
+                pause: Some(dummy_pause),
+                pause_changes_masks: false,
+            },
+            StageMap {
+                last_lookup: 7,
+                pause: None,
+                pause_changes_masks: true,
+            },
+        ];
+
+        let present_ops = compile_present_ops(&stages, &lookups, 128);
+        assert_eq!(present_ops.len(), 5);
+        assert!(matches!(
+            present_ops.first(),
+            Some(PresentOp::WordMask {
+                word: 0,
+                bits,
+                first_lookup: 0,
+            }) if *bits == ((1u64 << 1) | (1u64 << 5) | (1u64 << 10))
+        ));
+        assert!(matches!(
+            present_ops.get(1),
+            Some(PresentOp::WordMask {
+                word: 1,
+                bits,
+                first_lookup: 3,
+            }) if *bits == (1u64 << 1)
+        ));
+        assert!(matches!(
+            present_ops.get(2),
+            Some(PresentOp::WordMask {
+                word: 1,
+                bits,
+                first_lookup: 4,
+            }) if *bits == ((1u64 << 0) | (1u64 << 6))
+        ));
+        assert!(matches!(
+            present_ops.get(3),
+            Some(PresentOp::Pause {
+                changes_masks: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            present_ops.get(4),
+            Some(PresentOp::WordMask {
+                word: 0,
+                bits,
+                first_lookup: 6,
+            }) if *bits == (1u64 << 2)
+        ));
+
+        let clipped = compile_present_ops(&stages, &lookups, 64);
+        assert!(clipped.iter().all(|op| !matches!(
+            op,
+            PresentOp::WordMask { word, .. } if *word >= 1
+        )));
+        let oob_stages = [StageMap {
+            last_lookup: lookups.len().saturating_add(1),
+            pause: None,
+            pause_changes_masks: false,
+        }];
+        let oob_ops = compile_present_ops(&oob_stages, &lookups, 128);
+        assert!(oob_ops.is_empty());
+        assert!(
+            lookup_bits(&lookups, &oob_stages, 128)
+                .iter()
+                .all(|&w| w == 0)
+        );
+
+        let sig0 = compute_ops_sig(&stages, &lookups, 128);
+        assert_eq!(
+            sig0,
+            compute_ops_sig(&stages.clone(), &lookups.clone(), 128)
+        );
+        assert_ne!(sig0, compute_ops_sig(&stages, &lookups, 64));
+
+        // 1-stage no-pause map keeps `ops_sig == 0` (zero COLD cost).
+        let gsub = build_layout_bytes(&[(b"liga", &[])], &[0]);
+        let sfnt = build_sfnt_with_gsub(gsub);
+        if let Ok(fr) = Font::for_shaping(&sfnt, 0) {
+            let layout = Layout::new(&fr);
+            let b = MapBuilder::new(&layout, &[Tag::new(b"DFLT")], &[]);
+            let (map, _) = b.compile();
+            assert!(!map.has_pause[GSUB]);
+            assert!(!map.has_pause[GPOS]);
+            assert_eq!(map.ops_sig, [0, 0]);
+        }
+    }
+
+    fn dummy_pause(
+        _plan: &crate::plan::ShapePlan<'_>,
+        _font: &crate::font::ShapeFont<'_, '_, '_, '_, '_>,
+        _buffer: &mut crate::buffer::Buffer,
+    ) -> bool {
+        false
+    }
+
+    #[test]
+    fn ae4_compile_omits_empty_non_pause_stages() {
+        let mut gsub = build_layout_bytes(&[(b"calt", &[0]), (b"liga", &[1])], &[0, 1]);
+        gsub.truncate(gsub.len().saturating_sub(2));
+        gsub.extend_from_slice(&[0, 2, 0, 6, 0, 28]);
+        gsub.extend_from_slice(&[
+            0, 1, 0, 0, 0, 1, 0, 8, 0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 1, 0, 10,
+        ]);
+        gsub.extend_from_slice(&[
+            0, 1, 0, 0, 0, 1, 0, 8, 0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 1, 0, 11,
+        ]);
+        let sfnt = build_sfnt_with_gsub(gsub);
+        let Ok(fr) = Font::for_shaping(&sfnt, 0) else {
+            return;
+        };
+        let layout = Layout::new(&fr);
+
+        let mut b = MapBuilder::new(&layout, &[Tag::new(b"DFLT")], &[]);
+        b.add_gsub_pause(None);
+        b.enable_feature(Tag::new(b"calt"), flags::GLOBAL, 1);
+        b.add_gsub_pause(None);
+        b.add_gsub_pause(None);
+        b.add_gsub_pause(Some(dummy_pause));
+        b.enable_feature(Tag::new(b"liga"), flags::GLOBAL, 1);
+        let (map, _) = b.compile();
+        let stages: Vec<(usize, bool)> = map.stages[GSUB]
+            .iter()
+            .map(|s| (s.last_lookup, s.pause.is_some()))
+            .collect();
+        assert_eq!(stages, alloc::vec![(1, false), (1, true), (2, false)]);
+        let calt_lk: Vec<u16> = map
+            .stage_lookups(GSUB, map.feature_stage(GSUB, Tag::new(b"calt")))
+            .iter()
+            .map(|l| l.index)
+            .collect();
+        let liga_lk: Vec<u16> = map
+            .stage_lookups(GSUB, map.feature_stage(GSUB, Tag::new(b"liga")))
+            .iter()
+            .map(|l| l.index)
+            .collect();
+        assert_eq!(calt_lk, alloc::vec![0]);
+        assert_eq!(liga_lk, alloc::vec![1]);
+        assert!(map.stages[GPOS].is_empty());
+
+        let mut deva_gsub = Vec::new();
+        deva_gsub.extend_from_slice(&[0, 1, 0, 0, 0, 10, 0, 34, 0, 64]);
+        deva_gsub.extend_from_slice(&[0, 1, b'd', b'e', b'v', b'a', 0, 8, 0, 4, 0, 0]);
+        deva_gsub.extend_from_slice(&[0, 0, 255, 255, 0, 3, 0, 0, 0, 1, 0, 2]);
+        deva_gsub.extend_from_slice(&[0, 3]);
+        deva_gsub.extend_from_slice(&[b'a', b'k', b'h', b'n', 0, 20]);
+        deva_gsub.extend_from_slice(&[b'n', b'u', b'k', b't', 0, 20]);
+        deva_gsub.extend_from_slice(&[b'r', b'p', b'h', b'f', 0, 24]);
+        deva_gsub.extend_from_slice(&[0, 0, 0, 0]);
+        deva_gsub.extend_from_slice(&[0, 0, 0, 1, 0, 0]);
+        deva_gsub.extend_from_slice(&[0, 1, 0, 4, 0, 4, 0, 0, 0, 1, 0, 8]);
+        deva_gsub.extend_from_slice(&[0, 1, 0, 8, 0, 1, 0, 14]);
+        deva_gsub.extend_from_slice(&[0, 1, 0, 1, 0, 11]);
+        deva_gsub.extend_from_slice(&[0, 1, 0, 4, 0, 13, 0, 2, 0, 12]);
+
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&[0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12]);
+        cmap.extend_from_slice(&[0, 4, 0, 48, 0, 0, 0, 8, 0, 8, 0, 2, 0, 0]);
+        cmap.extend_from_slice(&[0x09, 0x15, 0x09, 0x30, 0x09, 0x4D, 0xFF, 0xFF]);
+        cmap.extend_from_slice(&[0, 0]);
+        cmap.extend_from_slice(&[0x09, 0x15, 0x09, 0x30, 0x09, 0x4D, 0xFF, 0xFF]);
+        cmap.extend_from_slice(&[0xF6, 0xF5, 0xF6, 0xDB, 0xF6, 0xBF, 0x00, 0x01]);
+        cmap.extend_from_slice(&[0; 8]);
+
+        let head = vec![0u8; 54];
+        let mut hhea = vec![0u8; 36];
+        if let Some(s) = hhea.get_mut(34..36) {
+            s.copy_from_slice(&1u16.to_be_bytes());
+        }
+        let hmtx = vec![0u8; 64];
+        let mut maxp = vec![0u8; 6];
+        if let Some(s) = maxp.get_mut(..6) {
+            s.copy_from_slice(&[0x00, 0x00, 0x50, 0x00, 0x00, 0x10]);
+        }
+        let tables: &[(&[u8; 4], &[u8])] = &[
+            (b"GSUB", &deva_gsub),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let num = u16::try_from(tables.len()).unwrap_or(0);
+        let dir_end = 12usize.saturating_add(tables.len().saturating_mul(16));
+        let mut deva_sfnt = Vec::new();
+        deva_sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        deva_sfnt.extend_from_slice(&num.to_be_bytes());
+        deva_sfnt.extend_from_slice(&[0u8; 6]);
+        let mut offset = dir_end;
+        for &(tag, data) in tables {
+            deva_sfnt.extend_from_slice(tag);
+            deva_sfnt.extend_from_slice(&0u32.to_be_bytes());
+            deva_sfnt.extend_from_slice(&u32::try_from(offset).unwrap_or(0).to_be_bytes());
+            deva_sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+            offset = offset.saturating_add((data.len().saturating_add(3)) & !3);
+        }
+        for &(_, data) in tables {
+            deva_sfnt.extend_from_slice(data);
+            while deva_sfnt.len() & 3 != 0 {
+                deva_sfnt.push(0);
+            }
+        }
+
+        let Ok(deva_fr) = Font::for_shaping(&deva_sfnt, 0) else {
+            return;
+        };
+        let deva_layout = Layout::new(&deva_fr);
+        let mut db = MapBuilder::new(&deva_layout, &[Tag::new(b"deva")], &[]);
+        db.enable_feature(Tag::new(b"akhn"), flags::NONE, 1);
+        db.add_gsub_pause(None);
+        db.enable_feature(Tag::new(b"nukt"), flags::NONE, 1);
+        db.add_gsub_pause(None);
+        db.enable_feature(Tag::new(b"rphf"), flags::NONE, 1);
+        let (deva_map, _) = db.compile();
+        assert!(
+            deva_map
+                .stage_lookups(GSUB, deva_map.feature_stage(GSUB, Tag::new(b"nukt")))
+                .is_empty()
+        );
+        let rphf_lk: Vec<u16> = deva_map
+            .stage_lookups(GSUB, deva_map.feature_stage(GSUB, Tag::new(b"rphf")))
+            .iter()
+            .map(|l| l.index)
+            .collect();
+        assert_eq!(rphf_lk, alloc::vec![0]);
+
+        let inst = deva_fr.default_instance();
+        let scale = crate::Scale::unscaled(&deva_fr);
+        let props = crate::props::ResolvedProperties {
+            direction: crate::Direction::Ltr,
+            script: Some(crate::Script::from_raw_tag(*b"Deva")),
+            language: None,
+        };
+        let plan = crate::ShapePlan::new(inst, props, &[]);
+        let eager_plan = plan.clone().with_eager_lookups();
+        let push_reph_ka = |buf: &mut crate::UnicodeBuffer| {
+            buf.push(0x0930, 0);
+            buf.push(0x094D, 1);
+            buf.push(0x0915, 2);
+        };
+        let mut ubuf = crate::UnicodeBuffer::new();
+        push_reph_ka(&mut ubuf);
+        let cold = crate::shape(inst, &scale, &plan, ubuf);
+        let cold_ids: Vec<u32> = cold.glyph_infos().iter().map(|i| i.glyph).collect();
+        let mut ubuf2 = cold.into_unicode();
+        push_reph_ka(&mut ubuf2);
+        let warm = crate::shape(inst, &scale, &plan, ubuf2);
+        let warm_ids: Vec<u32> = warm.glyph_infos().iter().map(|i| i.glyph).collect();
+        let mut ubuf_e = warm.into_unicode();
+        push_reph_ka(&mut ubuf_e);
+        let eager = crate::shape(inst, &scale, &eager_plan, ubuf_e);
+        let eager_ids: Vec<u32> = eager.glyph_infos().iter().map(|i| i.glyph).collect();
+        assert_eq!(cold_ids, alloc::vec![10, 13]);
+        assert_eq!(warm_ids, eager_ids);
     }
 }
