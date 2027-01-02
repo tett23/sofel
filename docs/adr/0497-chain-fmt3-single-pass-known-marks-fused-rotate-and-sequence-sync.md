@@ -1,6 +1,6 @@
 # ADR 0497: 形式 3 連鎖文脈の単一走査、既知マークの特殊化、7 列融合回転、および複数置換の事前同期
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance
 
