@@ -5743,6 +5743,11 @@ fn apply_chain_coverages_unit<'a>(
     bytes: &'a [u8],
     mut win: Option<&mut NeighborWindow>,
 ) -> bool {
+    if bt_len > c.buffer.backtrack_len()
+        || c.buffer.idx.saturating_add(in_len).saturating_add(la_len) > c.buffer.len
+    {
+        return false;
+    }
     if let Some(w) = win.as_deref_mut()
         && !w.check_chain_prefilter(
             c,
@@ -10422,6 +10427,15 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
         return false;
     }
     let idx = c.buffer.idx;
+    if !TRACK_UNSAFE
+        && (backtrack.0 > c.buffer.backtrack_len()
+            || idx
+                .saturating_add(input.0.max(1))
+                .saturating_add(lookahead.0)
+                > c.buffer.len)
+    {
+        return false;
+    }
     if !TRACK_UNSAFE && input.0 <= 1 && lookahead.0 == 0 {
         let Ok(start_index) = match_backtrack_win::<false>(c, backtrack.0, backtrack.1, win) else {
             return false;
@@ -10442,6 +10456,10 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
     let mut end_index = idx;
     if input.0 <= 1 {
         let match_end = idx.wrapping_add(1);
+        if !TRACK_UNSAFE && lookahead.0 > 0 && match_end.saturating_add(lookahead.0) > c.buffer.len
+        {
+            return false;
+        }
         let matched = match match_lookahead_win::<TRACK_UNSAFE>(
             c,
             lookahead.0,
@@ -10491,23 +10509,32 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
         &mut positions,
         win.as_deref_mut(),
     ) {
-        Ok((match_end, _, fore_cursor)) => match match_lookahead_win::<TRACK_UNSAFE>(
-            c,
-            lookahead.0,
-            lookahead.1,
-            match_end,
-            win.as_deref_mut(),
-            fore_cursor,
-        ) {
-            Ok(e) => {
-                end_index = e;
-                Some(match_end)
-            }
-            Err(e) => {
-                end_index = e;
+        Ok((match_end, _, fore_cursor)) => {
+            if !TRACK_UNSAFE
+                && lookahead.0 > 0
+                && match_end.saturating_add(lookahead.0) > c.buffer.len
+            {
                 None
+            } else {
+                match match_lookahead_win::<TRACK_UNSAFE>(
+                    c,
+                    lookahead.0,
+                    lookahead.1,
+                    match_end,
+                    win.as_deref_mut(),
+                    fore_cursor,
+                ) {
+                    Ok(e) => {
+                        end_index = e;
+                        Some(match_end)
+                    }
+                    Err(e) => {
+                        end_index = e;
+                        None
+                    }
+                }
             }
-        },
+        }
         Err(_) => None,
     };
     let Some(match_end) = matched else {
@@ -20703,6 +20730,307 @@ mod class_cache_tests {
                 assert_eq!(out_fast.glyph_infos(), out_eager.glyph_infos());
                 assert_eq!(out_fast.glyph_positions(), out_eager.glyph_positions());
                 warm_ub = out_fast.into_unicode();
+            }
+        }
+        Ok(())
+    }
+
+    fn build_test_sfnt_with_tables(tables: &[(&[u8; 4], &[u8])]) -> Result<Vec<u8>, &'static str> {
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(
+            u16::try_from(tables.len())
+                .map_err(|_| "table count")?
+                .to_be_bytes(),
+        );
+        sfnt.extend([0, 64, 0, 2, 0, 32]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for &(tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end.saturating_add(body.len()))
+                    .map_err(|_| "off")?
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() & 3 != 0 {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+        Ok(sfnt)
+    }
+
+    #[test]
+    fn ad6_chain_bounds_have_output_and_eager_parity() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 32];
+        // Map U+0041..=U+0044 ('A'..'D') -> glyph 10..=13
+        let cmap = [
+            0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 4, 0, 32, 0, 0, 0, 4, 0, 4, 0, 1, 0, 0, 0,
+            0x44, 0xFF, 0xFF, 0, 0, 0, 0x41, 0xFF, 0xFF, 0xFF, 0xC9, 0, 1, 0, 0, 0, 0,
+        ];
+        // GDEF with glyph 13 = MARK (3), glyphs 10..=12 = BASE (1)
+        let gdef: [u8; 28] = [
+            0, 1, 0, 0, // version
+            0, 12, // glyphClassDef off
+            0, 0, // attachListOff
+            0, 0, // ligCaretListOff
+            0, 0, // markAttachClassDefOff
+            // ClassDef fmt2 @12: 2 ranges: 10..=12 -> 1, 13..=13 -> 3
+            0, 2, 0, 2, 0, 10, 0, 12, 0, 1, 0, 13, 0, 13, 0, 3,
+        ];
+
+        // Subtables:
+        // L0: SingleSubst 11 -> 14
+        let sub_single: [u8; 14] = [0, 2, 0, 8, 0, 1, 0, 14, 0, 1, 0, 1, 0, 11];
+        // L1: MultipleSubst 10 -> [10, 10, 10] (expands idx=0 -> out_len=3 while idx=1)
+        let sub_mult: [u8; 22] = [
+            0, 1, 0, 8, 0, 1, 0, 14, // @8 cov: fmt1, count=1, [10]
+            0, 1, 0, 1, 0, 10, // @14 seq: count=3, [10, 10, 10]
+            0, 3, 0, 10, 0, 10, 0, 10,
+        ];
+        // L2: LigatureSubst 10 + 10 + 10 -> 15 (contracts 3 glyphs into out_len=1 while idx=3)
+        let sub_lig: [u8; 26] = [
+            0, 1, 0, 8, 0, 1, 0, 14, // @8 cov: [10]
+            0, 1, 0, 1, 0, 10, // @14 ligSet: count=1, lig[0]@4 -> @18
+            0, 1, 0, 4, // @18 lig: glyph=15, compCount=3, [10, 10]
+            0, 15, 0, 3, 0, 10, 0, 10,
+        ];
+
+        // Build L3 & L4 explicitly with exact offsets:
+        let build_chain_fmt3 = |bt: &[u16], inp: &[u16], la: &[u16], lkp: u16| -> Vec<u8> {
+            let mut v = Vec::new();
+            let header = 14usize
+                .saturating_add(bt.len().saturating_mul(2))
+                .saturating_add(inp.len().saturating_mul(2))
+                .saturating_add(la.len().saturating_mul(2));
+            v.extend([0u8, 3]);
+            v.extend(u16::try_from(bt.len()).unwrap_or(0).to_be_bytes());
+            let mut cov_off = header;
+            for _ in bt {
+                v.extend(u16::try_from(cov_off).unwrap_or(0).to_be_bytes());
+                cov_off = cov_off.saturating_add(6);
+            }
+            v.extend(u16::try_from(inp.len()).unwrap_or(0).to_be_bytes());
+            for _ in inp {
+                v.extend(u16::try_from(cov_off).unwrap_or(0).to_be_bytes());
+                cov_off = cov_off.saturating_add(6);
+            }
+            v.extend(u16::try_from(la.len()).unwrap_or(0).to_be_bytes());
+            for _ in la {
+                v.extend(u16::try_from(cov_off).unwrap_or(0).to_be_bytes());
+                cov_off = cov_off.saturating_add(6);
+            }
+            v.extend([0u8, 1]); // substCount=1
+            v.extend([0u8, 0]); // seqIndex=0
+            v.extend(lkp.to_be_bytes());
+            for &g in bt.iter().chain(inp.iter()).chain(la.iter()) {
+                v.extend([0u8, 1, 0, 1]);
+                v.extend(g.to_be_bytes());
+            }
+            v
+        };
+
+        let sub_chain_bt2 = build_chain_fmt3(&[10, 10], &[11], &[], 0);
+        let sub_chain_la1 = build_chain_fmt3(&[], &[11, 12], &[12], 0);
+        let sub_chain_bt1 = build_chain_fmt3(&[15], &[11], &[], 0);
+        let sub_chain_bt2_after_lig = build_chain_fmt3(&[15, 10], &[11], &[], 0);
+        // Putting sub_trigger_l1 as subtable 0 of a single ChainContext lookup forces `have_output == true`
+        // with `out_len != idx` when subsequent subtables run at `idx = 1` or `idx = 3`!
+        let sub_trigger_l1 = build_chain_fmt3(&[], &[10], &[], 1);
+
+        let build_gsub = |lookups: &[(u16, u16, &[&[u8]])], calt_lookups: &[u16]| -> Vec<u8> {
+            let mut gsub = Vec::new();
+            // Header(10) + ScriptList(20) + FeatureList
+            let script_off = 10u16;
+            let feature_off = 30u16;
+            let feat_len = 12usize.saturating_add(calt_lookups.len().saturating_mul(2));
+            let lookup_list_off = feature_off.wrapping_add(u16::try_from(feat_len).unwrap_or(0));
+            gsub.extend([0u8, 1, 0, 0]);
+            gsub.extend(script_off.to_be_bytes());
+            gsub.extend(feature_off.to_be_bytes());
+            gsub.extend(lookup_list_off.to_be_bytes());
+            // ScriptList (20 bytes)
+            gsub.extend([
+                0, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+            ]);
+            // FeatureList
+            gsub.extend([0u8, 1]);
+            gsub.extend(b"calt");
+            gsub.extend([0u8, 8]);
+            gsub.extend([0u8, 0]); // featureParams
+            gsub.extend(u16::try_from(calt_lookups.len()).unwrap_or(0).to_be_bytes());
+            for &li in calt_lookups {
+                gsub.extend(li.to_be_bytes());
+            }
+            // LookupList
+            let mut lkp_bodies = Vec::new();
+            let lkp_base = 2usize.saturating_add(lookups.len().saturating_mul(2));
+            gsub.extend(u16::try_from(lookups.len()).unwrap_or(0).to_be_bytes());
+            for &(ltype, lflag, subs) in lookups {
+                let off = lkp_base.saturating_add(lkp_bodies.len());
+                gsub.extend(u16::try_from(off).unwrap_or(0).to_be_bytes());
+                lkp_bodies.extend(ltype.to_be_bytes());
+                lkp_bodies.extend(lflag.to_be_bytes());
+                lkp_bodies.extend(u16::try_from(subs.len()).unwrap_or(0).to_be_bytes());
+                let mut sub_off = 6usize.saturating_add(subs.len().saturating_mul(2));
+                for &sub in subs {
+                    lkp_bodies.extend(u16::try_from(sub_off).unwrap_or(0).to_be_bytes());
+                    sub_off = sub_off.saturating_add(sub.len());
+                }
+                for &sub in subs {
+                    lkp_bodies.extend_from_slice(sub);
+                }
+            }
+            gsub.extend_from_slice(&lkp_bodies);
+            gsub
+        };
+
+        // Case 1: Single ChainContext lookup (L2) with:
+        // sub0: in=[10] -> L1 (MultipleSubst 10 -> [10,10,10], sets have_output=true, out_len=3, idx=1)
+        // sub1: bt=[10,10], in=[11], la=[] -> L0 (SingleSubst 11 -> 14; must match at idx=1 because backtrack_len()==3!)
+        // sub2 (in L3 with IGNORE_MARKS): in=[11,12], la=[12] -> L0 (skips mark 13, match_end==len so la_len=1 fails)
+        let gsub1 = build_gsub(
+            &[
+                (1, 0, &[&sub_single]),
+                (2, 0, &[&sub_mult]),
+                (6, 0, &[&sub_trigger_l1, &sub_chain_bt2]),
+                (6, 8, &[&sub_chain_la1]),
+            ],
+            &[2, 3],
+        );
+        // Case 2: Single ChainContext lookup (L2) with:
+        // sub0: in=[10] -> L1 (Ligature 10+10+10 -> 15, sets have_output=true, out_len=1, idx=3)
+        // sub1: bt=[15,10], in=[11], la=[] -> L0 (must NOT match! backtrack_len()==1 < bt_len==2 even though idx==3!)
+        // sub2: bt=[15], in=[11], la=[] -> L0 (must match!)
+        let gsub2 = build_gsub(
+            &[
+                (1, 0, &[&sub_single]),
+                (4, 0, &[&sub_lig]),
+                (
+                    6,
+                    0,
+                    &[&sub_trigger_l1, &sub_chain_bt2_after_lig, &sub_chain_bt1],
+                ),
+            ],
+            &[2],
+        );
+
+        let inputs: &[&[u32]] = &[
+            &[0x41, 0x42],             // 'A', 'B'
+            &[0x42, 0x44, 0x43],       // 'B', mark('D'), 'C'
+            &[0x42, 0x44, 0x43, 0x43], // 'B', mark('D'), 'C', 'C'
+            &[0x41, 0x41, 0x41, 0x42], // 'A','A','A','B'
+        ];
+
+        for (case_idx, gsub) in [&gsub1, &gsub2].into_iter().enumerate() {
+            let sfnt = build_test_sfnt_with_tables(&[
+                (b"GDEF", &gdef),
+                (b"GSUB", gsub),
+                (b"cmap", &cmap),
+                (b"head", &head),
+                (b"hhea", &hhea),
+                (b"hmtx", &hmtx),
+                (b"maxp", &maxp),
+            ])?;
+            let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+            let instance = font.default_instance();
+            let props = crate::props::ResolvedProperties {
+                direction: Direction::Ltr,
+                script: None,
+                language: None,
+            };
+            let plan = ShapePlan::new(instance, props, &[]);
+            let eager = plan.clone().with_eager_lookups();
+            let scale = crate::Scale::unscaled(&font);
+
+            for (seq_idx, &seq) in inputs.iter().enumerate() {
+                for flags in [
+                    crate::BufferFlags::DEFAULT,
+                    crate::BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                ] {
+                    // Test both cold and warm (reused buffer) paths.
+                    let mut b_cold = crate::UnicodeBuffer::new();
+                    b_cold.set_flags(flags);
+                    for (ci, &cp) in seq.iter().enumerate() {
+                        b_cold.push(cp, u32::try_from(ci).unwrap_or(0));
+                    }
+                    let out1 = crate::shape(instance, &scale, &plan, b_cold);
+
+                    let mut b_eager = crate::UnicodeBuffer::new();
+                    b_eager.set_flags(flags);
+                    for (ci, &cp) in seq.iter().enumerate() {
+                        b_eager.push(cp, u32::try_from(ci).unwrap_or(0));
+                    }
+                    let out2 = crate::shape(instance, &scale, &eager, b_eager);
+
+                    let g1: Vec<_> = out1
+                        .glyph_infos()
+                        .iter()
+                        .map(|i| (i.glyph, i.cluster, i.flags))
+                        .collect();
+                    let g2: Vec<_> = out2
+                        .glyph_infos()
+                        .iter()
+                        .map(|i| (i.glyph, i.cluster, i.flags))
+                        .collect();
+                    assert_eq!(g1, g2);
+
+                    if case_idx == 0 && seq_idx == 0 {
+                        let cps: Vec<u32> = out1.glyph_infos().iter().map(|i| i.glyph).collect();
+                        assert_eq!(cps, [10, 10, 10, 14]);
+                    }
+                    if case_idx == 0 && seq_idx == 1 {
+                        let cps: Vec<u32> = out1.glyph_infos().iter().map(|i| i.glyph).collect();
+                        assert_eq!(cps, [11, 13, 12]);
+                    }
+                    if case_idx == 0 && seq_idx == 2 {
+                        let cps: Vec<u32> = out1.glyph_infos().iter().map(|i| i.glyph).collect();
+                        assert_eq!(cps, [14, 13, 12, 12]);
+                    }
+                    if case_idx == 1 && seq_idx == 3 {
+                        let cps: Vec<u32> = out1.glyph_infos().iter().map(|i| i.glyph).collect();
+                        assert_eq!(cps, [15, 14]);
+                    }
+
+                    // Second shape on reused buffer (warm cache path -> apply_chain_coverages_unit)
+                    let mut reused1 = out1.into_unicode();
+                    reused1.set_flags(flags);
+                    for (ci, &cp) in seq.iter().enumerate() {
+                        reused1.push(cp, u32::try_from(ci).unwrap_or(0));
+                    }
+                    let out1_warm = crate::shape(instance, &scale, &plan, reused1);
+
+                    let mut reused2 = out2.into_unicode();
+                    reused2.set_flags(flags);
+                    for (ci, &cp) in seq.iter().enumerate() {
+                        reused2.push(cp, u32::try_from(ci).unwrap_or(0));
+                    }
+                    let out2_warm = crate::shape(instance, &scale, &eager, reused2);
+
+                    let gw1: Vec<_> = out1_warm
+                        .glyph_infos()
+                        .iter()
+                        .map(|i| (i.glyph, i.cluster, i.flags))
+                        .collect();
+                    let gw2: Vec<_> = out2_warm
+                        .glyph_infos()
+                        .iter()
+                        .map(|i| (i.glyph, i.cluster, i.flags))
+                        .collect();
+                    assert_eq!(gw1, gw2);
+                }
             }
         }
         Ok(())
