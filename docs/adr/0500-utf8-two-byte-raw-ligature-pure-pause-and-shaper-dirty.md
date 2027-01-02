@@ -1,6 +1,6 @@
 # ADR 0500: UTF-8 2 バイト高速デコード、生形式 1 合字参照、純粋 pause、および shaper_dirty 絞り込み
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance
 
