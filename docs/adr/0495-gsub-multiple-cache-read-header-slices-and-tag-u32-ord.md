@@ -1,6 +1,6 @@
 # ADR 0495: `GSUB Multiple` キャッシュ条件付け、構文検査スライス統合、および `Tag` 整数比較
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, read, font, sanitize, performance
 
