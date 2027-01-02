@@ -11689,27 +11689,16 @@ fn apply_known_marks(
     index: usize,
     kind: Kept,
 ) -> (bool, usize) {
-    let (word, bit) = (index >> 6, 1u64 << (index & 63));
+    let bit = 1u64 << (index & 63);
     let lmask = c.lookup_mask;
     let lprops = c.lookup_props;
     let plan = c.plan;
+    let mut last_base = c.last_base;
+    let mut last_base_until = c.last_base_until;
     let b = &mut *c.buffer;
     let len = b.len;
     let mut ret = false;
-    if !b.successful
-        || c.per_syllable
-        || b.have_output
-        || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
-    {
-        return (ret, KNOWN_FALLBACK);
-    }
-    let Ok(lookup_u16) = u16::try_from(index) else {
-        return (ret, KNOWN_FALLBACK);
-    };
-    if lookup_u16 >> 15 != 0 {
-        return (ret, KNOWN_FALLBACK);
-    }
-    let lookup_prefix = (1u64 << 63) | (u64::from(lookup_u16) << 48);
+    let lookup_prefix = (1u64 << 63) | ((u64::try_from(index & 0x7FFF).unwrap_or(0)) << 48);
     let direction = b.direction;
     let horizontal = direction.is_horizontal();
     let cluster_level = b.cluster_level;
@@ -11724,13 +11713,7 @@ fn apply_known_marks(
     ) else {
         return (ret, KNOWN_FALLBACK);
     };
-    if lc.present.is_empty() || lc.glyph_lookups.get(GPOS).is_none() {
-        return (ret, KNOWN_FALLBACK);
-    }
     let col_len = lc.column_len.min(lc.column.len());
-    if lc.column_word != word || b.clean_tail < len || col_len < len {
-        return (ret, KNOWN_FALLBACK);
-    }
     let Some(ahead) = col_len.checked_sub(len) else {
         return (ret, KNOWN_FALLBACK);
     };
@@ -11792,16 +11775,25 @@ fn apply_known_marks(
             } else {
                 let mut at = j;
                 let mut picked = None;
+                let use_mark_set = props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0;
+                let mark_set = props >> 16;
+                let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
                 while at > 0 {
                     at = at.wrapping_sub(1);
                     let gp_at = gps.get(at).copied().unwrap_or(0);
                     if (gp_at & gprops::MARK) == 0 {
                         break;
                     }
-                    let cp_at = cps.get(at).copied().unwrap_or(0);
-                    if check_glyph_property_soa_ready(plan, lc, cp_at, gp_at, props) {
+                    let kept = if use_mark_set {
+                        let cp_at = cps.get(at).copied().unwrap_or(0);
+                        lc.mark_pages
+                            .covers_prepared(mark_set as usize, cp_at)
+                            .unwrap_or_else(|| plan.layout.gdef.mark_set_covers(mark_set, cp_at))
+                    } else {
+                        props & mat == 0 || props & mat == u32::from(gp_at) & mat
+                    };
+                    if kept {
                         if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
-                            && (gp_at & gprops::MARK) != 0
                             && marks_go_together_cold(cold, j, at)
                         {
                             picked = Some(at);
@@ -11824,41 +11816,42 @@ fn apply_known_marks(
                     && (masks.get(at).copied().unwrap_or(0) & lmask) != 0
                     && (gp_at & gprops::MULTIPLIED) == 0
                 {
-                    c.last_base = Some(at);
-                    c.last_base_until = j;
+                    last_base = Some(at);
+                    last_base_until = j;
                     Some(at)
                 } else {
-                    if c.last_base_until > j {
-                        c.last_base_until = 0;
-                        c.last_base = None;
+                    if last_base_until > j {
+                        last_base_until = 0;
+                        last_base = None;
                     }
-                    let before = (c.last_base, c.last_base_until);
+                    let before = (last_base, last_base_until);
                     let mut k = j;
-                    while k > c.last_base_until {
+                    while k > last_base_until {
                         let at = k.wrapping_sub(1);
                         let gp_at = gps.get(at).copied().unwrap_or(0);
                         if (gp_at & gprops::MARK) == 0
                             && (masks.get(at).copied().unwrap_or(0) & lmask) != 0
                         {
                             if (gp_at & gprops::MULTIPLIED) != 0 && cold_lig_comp(cold, at) != 0 {
-                                (c.last_base, c.last_base_until) = before;
+                                (last_base, last_base_until) = before;
                                 b.idx = j;
+                                c.last_base = last_base;
+                                c.last_base_until = last_base_until;
                                 return (ret, KNOWN_FALLBACK);
                             }
-                            c.last_base = Some(at);
+                            last_base = Some(at);
                             break;
                         }
                         k = at;
                     }
-                    c.last_base_until = j;
-                    c.last_base
+                    last_base_until = j;
+                    last_base
                 }
             } else {
-                if c.last_base_until > 0 {
-                    c.last_base_until = 0;
-                    c.last_base = None;
+                if last_base_until > 0 {
+                    last_base = None;
                 }
-                c.last_base_until = 0;
+                last_base_until = 0;
                 None
             };
             let Some(on) = found_on else {
@@ -11891,6 +11884,8 @@ fn apply_known_marks(
         let Some(r) = key.and_then(|k| pair_cache::PairCache::probe_mark_slice(mark_slots, k))
         else {
             b.idx = j;
+            c.last_base = last_base;
+            c.last_base_until = last_base_until;
             return (ret, KNOWN_FALLBACK);
         };
         if let Some((x, y)) = r.offset {
@@ -12000,6 +11995,8 @@ fn apply_known_marks(
         }
     }
     b.idx = j;
+    c.last_base = last_base;
+    c.last_base_until = last_base_until;
     (ret, KNOWN_DONE)
 }
 
@@ -12013,16 +12010,22 @@ fn apply_marks(
     c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
+    if !c.buffer.successful {
+        return false;
+    }
     let can_known_marks = !c.per_syllable
         && !c.buffer.have_output
         && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
         && u16::try_from(index).is_ok_and(|u| u >> 15 == 0)
-        && c.buffer
-            .lazy_cache
-            .as_deref()
-            .is_some_and(|lc| lc.column_word == (index >> 6));
+        && c.buffer.clean_tail >= c.buffer.len
+        && c.buffer.lazy_cache.as_deref().is_some_and(|lc| {
+            lc.column_word == (index >> 6)
+                && !lc.present.is_empty()
+                && lc.glyph_lookups.get(GPOS).is_some()
+                && lc.column_len.min(lc.column.len()) >= c.buffer.len
+        });
     loop {
-        if can_known_marks {
+        if can_known_marks && c.buffer.successful {
             let (applied_known, stop) = apply_known_marks(c, index, kind);
             ret |= applied_known;
             if stop == KNOWN_DONE {
@@ -16659,6 +16662,152 @@ mod class_cache_tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0494_i2_apply_marks_does_not_reenter_after_unsuccessful() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+
+        // MarkBase fmt 1 subtable: mark=20 -> base=10, markAnchor=(0, 0), baseAnchor=(10, 20).
+        // Header (12): fmt=1, mcov@12(6B), bcov@18(6B), classCount=1, marr@24(12B), barr@36(10B)
+        #[rustfmt::skip]
+        let mark_base_sub: [u8; 46] = [
+            0, 1, 0, 12, 0, 18, 0, 1, 0, 24, 0, 36,
+            0, 1, 0, 1, 0, 20,                      // mcov: [20]
+            0, 1, 0, 1, 0, 10,                      // bcov: [10]
+            0, 1, 0, 0, 0, 6, 0, 1, 0, 0, 0, 0,     // marr: count=1, rec=(0,6), anc=(1,0,0)
+            0, 1, 0, 4, 0, 1, 0, 10, 0, 20,         // barr: count=1, off=4, anc=(1,10,20)
+        ];
+        let mut gpos_vec = Vec::new();
+        // Header (10): ScriptList@10, FeatureList@30, LookupList@48
+        gpos_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 48]);
+        // @10 ScriptList (20B): DFLT -> LangSys(feat=0)
+        gpos_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gpos_vec.extend([0, 4, 0, 0]);
+        gpos_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+        // @30 FeatureList (18B): `mark` -> [0]
+        gpos_vec.extend([0, 1, b'm', b'a', b'r', b'k', 0, 10]);
+        gpos_vec.extend([0, 0, 0, 1, 0, 0]);
+        gpos_vec.extend([0, 0, 0, 0]); // pad to @48
+        // @48 LookupList (4B): count=1, off=4
+        gpos_vec.extend([0, 1, 0, 4]);
+        // Lookup 0 @52 (8B header + 46B subtable)
+        gpos_vec.extend([0, 4, 0, 0, 0, 1, 0, 8]);
+        gpos_vec.extend(&mark_base_sub);
+
+        let tables: [(&[u8; 4], &[u8]); 5] = [
+            (b"GPOS", &gpos_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(5u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 16]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end.saturating_add(body.len()))
+                    .map_err(|_| "off")?
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() & 3 != 0 {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        // Glyph 10 (base), Glyph 20 (mark, uncached -> KNOWN_FALLBACK -> apply_lazy_lookup_at exhausts max_ops=1),
+        // Glyph 21 (mark, cached in lc.pairs -> must NOT be attached when loop restarts with !successful).
+        let mk_buf = |known: bool| -> Result<Buffer, &'static str> {
+            let mut buf = Buffer::new();
+            assert!(buf.ensure(3));
+            buf.len = 3;
+            buf.max_ops = 1;
+            if let Some(cps) = buf.soa.codepoints.get_mut(..3) {
+                cps.copy_from_slice(&[10, 20, 21]);
+            }
+            if let Some(gps) = buf.soa.glyph_props.get_mut(..3) {
+                gps.copy_from_slice(&[gprops::BASE_GLYPH, gprops::MARK, gprops::MARK]);
+            }
+            if let Some(cls) = buf.soa.clusters.get_mut(..3) {
+                cls.copy_from_slice(&[0, 0, 0]);
+            }
+            if let Some(masks) = buf.soa.masks.get_mut(..3) {
+                masks.fill(0x80);
+            }
+            buf.clean_tail = 3;
+            let mut lc = LazyLayoutCache::new();
+            lc.warm = true;
+            lc.sync_tables(
+                plan.layout.font_serial,
+                plan.layout.gsub.lookup_count(),
+                plan.layout.gpos.lookup_count(),
+                plan.layout.gdef.mark_set_count(),
+            );
+            lc.glyph_lookups[GPOS].activate(&[10, 20, 21]);
+            lc.present = alloc::vec![1];
+            lc.column = alloc::vec![0, 1, 1];
+            lc.column_len = 3;
+            lc.column_word = if known { 0 } else { usize::MAX };
+            // Only cache mark 21; leave mark 20 uncached so `apply_known_marks` returns KNOWN_FALLBACK.
+            let k2 = pair_cache::mark_key(0, 21, 10, 0).ok_or("k2")?;
+            lc.pairs.put_mark(
+                k2,
+                MarkResult {
+                    offset: Some((5, -10)),
+                },
+            );
+            buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+            Ok(buf)
+        };
+
+        let mut b_known = mk_buf(true)?;
+        let mut b_slow = mk_buf(false)?;
+        let applied_known = {
+            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_known);
+            ctx.set_lookup_mask(0x80);
+            apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+        };
+        let applied_slow = {
+            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_slow);
+            ctx.set_lookup_mask(0x80);
+            apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+        };
+        assert!(applied_known);
+        assert_eq!(applied_known, applied_slow);
+        assert!(!b_known.successful);
+        assert_eq!(b_known.successful, b_slow.successful);
+        assert_eq!(b_known.max_ops, -1);
+        assert_eq!(b_known.max_ops, b_slow.max_ops);
+        assert_eq!(b_known.pos.v.get(..3), b_slow.pos.v.get(..3));
+        assert_eq!(b_known.pos.v.get(2).map(|p| p.attach_chain), Some(0));
         Ok(())
     }
 }

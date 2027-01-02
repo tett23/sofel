@@ -185,15 +185,13 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
             },
             gpos::PAIR => match fmt {
                 1 => {
-                    if data.len() < 8 {
-                        return false;
-                    }
-                    let f1 = children::single_value_size(data, 4);
-                    let f2 = children::single_value_size(data, 6);
-                    let Some(&[c0, c1]) = data.get(8..).and_then(|s| s.first_chunk::<2>()) else {
+                    let Some(hdr) = data.first_chunk::<10>() else {
                         return false;
                     };
-                    let off_len = usize::from(u16::from_be_bytes([c0, c1])).saturating_mul(2);
+                    let f1 = crate::gpos::ValueFormat(u16::from_be_bytes([hdr[4], hdr[5]])).size();
+                    let f2 = crate::gpos::ValueFormat(u16::from_be_bytes([hdr[6], hdr[7]])).size();
+                    let off_len =
+                        usize::from(u16::from_be_bytes([hdr[8], hdr[9]])).saturating_mul(2);
                     let Some(offsets) = data.get(10..10usize.saturating_add(off_len)) else {
                         return false;
                     };
@@ -268,14 +266,48 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                     }
                     let cd1 = u16::from_be_bytes([hdr[8], hdr[9]]);
                     let cd2 = u16::from_be_bytes([hdr[10], hdr[11]]);
-                    for off in [cd1, cd2] {
-                        if off != 0 {
-                            let Some(d) = data.get(usize::from(off)..) else {
-                                return false;
-                            };
-                            if !class_bytes_rem(d, rem) {
-                                return false;
+                    if cd1 != 0 {
+                        let Some(d1) = data.get(usize::from(cd1)..) else {
+                            return false;
+                        };
+                        match class_bytes_cost(d1) {
+                            Cost::Invalid => return false,
+                            Cost::Unknown => {
+                                if cd2 != 0 && cd2 != cd1 {
+                                    let Some(d2) = data.get(usize::from(cd2)..) else {
+                                        return false;
+                                    };
+                                    if !class_bytes_rem(d2, rem) {
+                                        return false;
+                                    }
+                                }
                             }
+                            Cost::Bytes(n) => {
+                                if !take_rem(rem, n) {
+                                    return false;
+                                }
+                                if cd2 != 0 {
+                                    if cd2 == cd1 {
+                                        if !take_rem(rem, n) {
+                                            return false;
+                                        }
+                                    } else {
+                                        let Some(d2) = data.get(usize::from(cd2)..) else {
+                                            return false;
+                                        };
+                                        if !class_bytes_rem(d2, rem) {
+                                            return false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if cd2 != 0 {
+                        let Some(d2) = data.get(usize::from(cd2)..) else {
+                            return false;
+                        };
+                        if !class_bytes_rem(d2, rem) {
+                            return false;
                         }
                     }
                 }
@@ -608,6 +640,30 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
     };
     let width: usize = if wide { 4 } else { 2 };
     if !wide {
+        if POSITIONING
+            && matches!(TY, 4..=6)
+            && let Some(hdr) = data.first_chunk::<12>()
+        {
+            let cov_off = u16::from_be_bytes([hdr[2], hdr[3]]);
+            if cov_off != 0 {
+                let Some(d) = data.get(usize::from(cov_off)..) else {
+                    return false;
+                };
+                if !coverage_rem(d, rem) {
+                    return false;
+                }
+            }
+            let cov2_off = u16::from_be_bytes([hdr[4], hdr[5]]);
+            if cov2_off != 0 {
+                let Some(d) = data.get(usize::from(cov2_off)..) else {
+                    return false;
+                };
+                if !coverage_rem(d, rem) {
+                    return false;
+                }
+            }
+            return marks_fmt1(data, TY, hdr, mark_lig_ok, rem);
+        }
         let Some(&[_, _, c0, c1]) = data.first_chunk::<4>() else {
             return false;
         };
@@ -626,21 +682,6 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                 be::u16_at(data, 2usize.saturating_add(i.saturating_mul(2)))
                     .is_some_and(|off| target(data, u32::from(off), |d| class_bytes_rem(d, rem)))
             });
-        }
-        if POSITIONING && matches!(TY, 4..=6) {
-            let Some(&[_, _, _, _, c2, c3]) = data.first_chunk::<6>() else {
-                return false;
-            };
-            let cov2_off = u16::from_be_bytes([c2, c3]);
-            if cov2_off != 0 {
-                let Some(d) = data.get(usize::from(cov2_off)..) else {
-                    return false;
-                };
-                if !coverage_rem(d, rem) {
-                    return false;
-                }
-            }
-            return marks(data, TY, false, mark_lig_ok, rem);
         }
         return true;
     }
@@ -1875,5 +1916,102 @@ mod adr0493_tests {
         let (ok, rem) = anchor_fmt3_devices(&var_oob_y, hdr_vy, 50);
         assert!(!ok);
         assert_eq!(rem, 50);
+    }
+
+    #[test]
+    fn adr0494_i1_pair_pos_and_mark_fmt1_budget_parity() {
+        // 1. PairPos fmt 1: < 10 bytes must fail without deducting budget.
+        let short_pair1 = [0u8, 1, 0, 4, 0, 4, 0, 4, 0];
+        let mut rem = 50usize;
+        assert!(!subtable_body(&short_pair1, gpos::PAIR, true, &mut rem));
+        assert_eq!(rem, 50);
+
+        // PairPos fmt 1 with 1 PairSet (off = 12), 1 PairValueRecord (vf1 = 0x0004 = 2B, vf2 = 0 -> stride = 4B).
+        // Cost: off_len (2) + pair_value_count (1) * stride (4) = 6.
+        #[rustfmt::skip]
+        let valid_pair1: [u8; 18] = [
+            0, 1, 0, 0, 0, 4, 0, 0, 0, 1, // fmt=1, cov=0, vf1=4, vf2=0, pairSetCount=1
+            0, 12,                        // pairSetOffsets[0] = 12
+            0, 1, 0, 5, 0, 10,            // PairSet: pairValueCount=1, secondGlyph=5, xAdv=-? (10)
+        ];
+        let mut rem = 10usize;
+        assert!(subtable_body(&valid_pair1, gpos::PAIR, true, &mut rem));
+        assert_eq!(rem, 4);
+        let mut rem = 5usize;
+        assert!(!subtable_body(&valid_pair1, gpos::PAIR, true, &mut rem));
+        assert_eq!(rem, 0);
+
+        // 2. PairPos fmt 2 with cd1 == cd2 != 0 must deduct class_bytes_cost TWICE,
+        // matching cd1 != cd2 pointing to identical ClassDef bytes.
+        // ClassDef fmt 1 at offset 16: fmt=1(2B), start=1(2B), count=2(2B), classes=[1, 2](4B) -> class_bytes_cost = 4B.
+        #[rustfmt::skip]
+        let pair2_shared: [u8; 26] = [
+            0, 2, 0, 0, 0, 0, 0, 0, // fmt=2, cov=0, vf1=0, vf2=0
+            0, 16, 0, 16,           // cd1=16, cd2=16
+            0, 0, 0, 0,             // c1=0, c2=0 (matrix len=0)
+            0, 1, 0, 1, 0, 2, 0, 1, 0, 2,
+        ];
+        #[rustfmt::skip]
+        let pair2_distinct: [u8; 36] = [
+            0, 2, 0, 0, 0, 0, 0, 0, // fmt=2, cov=0, vf1=0, vf2=0
+            0, 16, 0, 26,           // cd1=16, cd2=26
+            0, 0, 0, 0,             // c1=0, c2=0 (matrix len=0)
+            0, 1, 0, 1, 0, 2, 0, 1, 0, 2,
+            0, 1, 0, 1, 0, 2, 0, 1, 0, 2,
+        ];
+        for start_rem in [0usize, 4, 7, 8, 20] {
+            let mut r_shared = start_rem;
+            let mut r_distinct = start_rem;
+            let ok_s = subtable_body(&pair2_shared, gpos::PAIR, true, &mut r_shared);
+            let ok_d = subtable_body(&pair2_distinct, gpos::PAIR, true, &mut r_distinct);
+            assert_eq!(ok_s, ok_d, "start_rem={start_rem}");
+            assert_eq!(r_shared, r_distinct, "start_rem={start_rem}");
+        }
+
+        // 3. MARK_* fmt 1 truncated (< 12 bytes) returns false with untouched rem.
+        #[rustfmt::skip]
+        let short_mark_cov1: [u8; 10] = [
+            0, 1, 0, 4,       // fmt=1, cov1_off=4
+            0, 1, 0, 1, 0, 5, // Coverage fmt 1: count=1, glyph=5 (cost=2B)
+        ];
+        let mut rem = 10usize;
+        assert!(!subtable_body(
+            &short_mark_cov1,
+            gpos::MARK_BASE,
+            true,
+            &mut rem
+        ));
+        assert_eq!(rem, 10);
+
+        // MARK_BASE fmt 1 (>= 12 bytes) with valid cov1 (cost=2B) and OOB cov2 deducts cov1 cost.
+        #[rustfmt::skip]
+        let bad_cov2_mark: [u8; 18] = [
+            0, 1, 0, 12, 0, 99, 0, 0, 0, 0, 0, 0, // fmt=1, cov1=12, cov2=99 (OOB)
+            0, 1, 0, 1, 0, 5,                     // cov1: fmt=1, count=1, glyph=5 (cost=2B)
+        ];
+        let mut rem = 10usize;
+        assert!(!subtable_body(
+            &bad_cov2_mark,
+            gpos::MARK_BASE,
+            true,
+            &mut rem
+        ));
+        assert_eq!(rem, 8);
+
+        // Valid MARK_BASE fmt 1 (>= 12 bytes) with cov1 and cov2 and empty mark/base arrays.
+        #[rustfmt::skip]
+        let valid_mark_base: [u8; 22] = [
+            0, 1, 0, 12, 0, 18, 0, 0, 0, 0, 0, 0, // fmt=1, cov1=12, cov2=18, classCount=0
+            0, 1, 0, 1, 0, 5,                     // cov1: fmt=1, count=1, glyph=5 (cost=2B)
+            0, 1, 0, 0,                           // cov2: fmt=1, count=0 (cost=0B)
+        ];
+        let mut rem = 10usize;
+        assert!(subtable_body(
+            &valid_mark_base,
+            gpos::MARK_BASE,
+            true,
+            &mut rem
+        ));
+        assert_eq!(rem, 8);
     }
 }

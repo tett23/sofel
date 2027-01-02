@@ -187,6 +187,11 @@ fn mark_compose_flag(u: u32) -> u32 {
     }
 }
 
+/// GeneralCategory bitmask of codepoints where `unicode::is_default_ignorable` can be true.
+const DEFAULT_IGNORABLE_GC_MASK: u32 = (1u32 << (sofel_unicode::GeneralCategory::Format as u8))
+    | (1u32 << (sofel_unicode::GeneralCategory::Unassigned as u8))
+    | (1u32 << (sofel_unicode::GeneralCategory::NonspacingMark as u8));
+
 /// Computes `(GeneralCategory, unicode_props)` for `u` and updates `scratch_flags`.
 #[inline]
 pub(crate) fn compute_unicode_props(
@@ -205,7 +210,9 @@ pub(crate) fn compute_unicode_props(
     let gc = sofel_unicode::general_category(u);
     let mut props = u16::from(gc as u8);
     if u >= 0x80 {
-        if unicode::is_default_ignorable(u) {
+        if ((1u32 << (gc as u8)) & DEFAULT_IGNORABLE_GC_MASK) != 0
+            && unicode::is_default_ignorable(u)
+        {
             *scratch_flags |= scratch::HAS_DEFAULT_IGNORABLES;
             props |= uprops::IGNORABLE;
             if u == 0x200C {
@@ -1045,5 +1052,74 @@ mod tests {
         let mut other_face = NominalGlyphCache::new();
         assert_eq!(other_face.get_or_insert_with(0x61, |_| Some(2)), Some(2));
         assert_eq!(lookup(0x61), Some(0));
+    }
+
+    #[test]
+    fn adr0494_i3_default_ignorable_gc_mask_exhaustive() {
+        use super::{
+            DEFAULT_IGNORABLE_GC_MASK, compute_unicode_props, mark_compose_flag, scratch, uprops,
+        };
+        use crate::unicode;
+
+        fn compute_unicode_props_unmasked(
+            u: u32,
+            scratch_flags: &mut u32,
+        ) -> (sofel_unicode::GeneralCategory, u16) {
+            if u >= 0x3040
+                && ((0x4E00..=0x9FFF).contains(&u)
+                    || (0x3041..=0x3096).contains(&u)
+                    || (0x30A1..=0x30FA).contains(&u)
+                    || (0xAC00..=0xD7A3).contains(&u))
+            {
+                let gc = sofel_unicode::GeneralCategory::OtherLetter;
+                return (gc, u16::from(gc as u8));
+            }
+            let gc = sofel_unicode::general_category(u);
+            let mut props = u16::from(gc as u8);
+            if u >= 0x80 {
+                if unicode::is_default_ignorable(u) {
+                    *scratch_flags |= scratch::HAS_DEFAULT_IGNORABLES;
+                    props |= uprops::IGNORABLE;
+                    if u == 0x200C {
+                        props |= uprops::CF_ZWNJ;
+                    } else if u == 0x200D {
+                        props |= uprops::CF_ZWJ;
+                    } else if matches!(u, 0x180B..=0x180D | 0x180F | 0xE0020..=0xE007F) {
+                        props |= uprops::HIDDEN;
+                    } else if u == 0x034F {
+                        *scratch_flags |= scratch::HAS_CGJ;
+                        props |= uprops::HIDDEN;
+                    }
+                }
+                if unicode::is_mark_category(gc) {
+                    *scratch_flags |= scratch::HAS_CONTINUATIONS | mark_compose_flag(u);
+                    props |= uprops::CONTINUATION;
+                    props |= u16::from(unicode::modified_combining_class(u)) << 8;
+                }
+            }
+            (gc, props)
+        }
+
+        let mut observed_mask = 0u32;
+        for cp in 0u32..=0x10_FFFF {
+            let gc = sofel_unicode::general_category(cp);
+            let gc_bit = 1u32 << (gc as u8);
+            if unicode::is_default_ignorable(cp) {
+                observed_mask |= gc_bit;
+                assert_ne!(
+                    gc_bit & DEFAULT_IGNORABLE_GC_MASK,
+                    0,
+                    "U+{cp:04X} has gc {gc:?} outside DEFAULT_IGNORABLE_GC_MASK"
+                );
+            }
+            let mut flags_gated = 0u32;
+            let mut flags_ref = 0u32;
+            let (gc_out, props_out) = compute_unicode_props(cp, &mut flags_gated);
+            let (gc_ref, props_ref) = compute_unicode_props_unmasked(cp, &mut flags_ref);
+            assert_eq!(gc_out, gc_ref, "U+{cp:04X} gc mismatch");
+            assert_eq!(props_out, props_ref, "U+{cp:04X} props mismatch");
+            assert_eq!(flags_gated, flags_ref, "U+{cp:04X} scratch_flags mismatch");
+        }
+        assert_eq!(observed_mask, DEFAULT_IGNORABLE_GC_MASK);
     }
 }
