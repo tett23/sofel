@@ -1120,9 +1120,88 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
         self.set_glyph_class(glyph, class_guess, true, false);
         let _ = self.buffer.replace_glyph(glyph);
     }
-    /// `output_glyph_for_component`.
-    pub(crate) fn output_glyph_for_component(&mut self, glyph: u32, class_guess: u16) {
-        self.set_glyph_class(glyph, class_guess, false, true);
+    /// Hoists GDEF sync, column invalidation, and base glyph_props calculation
+    /// across a multi-glyph `apply_sequence` substitution.
+    #[inline]
+    pub(crate) fn prepare_sequence_component_props(&mut self, class_guess: u16) -> u16 {
+        let has_classes = self.has_glyph_classes;
+        if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+            if has_classes {
+                let gdef = &self.plan.layout.gdef;
+                if !lc.tables_synced || lc.layout_serial() != self.plan.layout.font_serial {
+                    lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
+                }
+                if lc.warm && (lc.gdef_glyph_classes.is_none() || lc.gdef_mark_attach.is_none()) {
+                    lc.ensure_gdef_classes(gdef);
+                }
+            }
+            if self.track_present && !lc.present.is_empty() && self.table == GSUB {
+                lc.column_word = usize::MAX;
+            }
+        }
+        let props = self
+            .buffer
+            .soa
+            .glyph_props
+            .get(self.buffer.idx)
+            .copied()
+            .unwrap_or(0)
+            | gprops::SUBSTITUTED
+            | gprops::MULTIPLIED;
+        if has_classes {
+            props & gprops::PRESERVE
+        } else if class_guess != 0 {
+            (props & gprops::PRESERVE) | class_guess
+        } else {
+            props
+        }
+    }
+
+    /// `output_glyph_for_component` using pre-synced GDEF and base `glyph_props`.
+    #[inline]
+    pub(crate) fn output_glyph_for_component_synced(&mut self, glyph: u32, base_props: u16) {
+        self.buffer.digest.add(glyph);
+        let has_classes = self.has_glyph_classes;
+        let cur_idx = self.buffer.idx;
+        let gdef_props = if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+            let props = if has_classes {
+                lc.gdef_glyph_props(&self.plan.layout.gdef, glyph)
+            } else {
+                0
+            };
+            if self.track_present && !lc.present.is_empty() {
+                if lc.present.len() == 1 {
+                    if lc
+                        .glyph_lookups
+                        .get(self.table)
+                        .is_some_and(|g| !g.knows(glyph))
+                    {
+                        fill_glyph_lookups(self.plan, lc, self.table, glyph);
+                    }
+                    let bits = lc
+                        .glyph_lookups
+                        .get(self.table)
+                        .map_or(u64::MAX, |g| g.word(glyph, 0));
+                    if let Some(p0) = lc.present.first_mut() {
+                        *p0 |= bits;
+                    }
+                } else {
+                    note_glyph(self.plan, lc, self.table, glyph);
+                }
+            }
+            props
+        } else if has_classes {
+            self.plan.layout.gdef.glyph_props(glyph)
+        } else {
+            0
+        };
+        let new_gp = base_props | gdef_props;
+        if let Some(gp) = self.buffer.soa.glyph_props.get_mut(cur_idx) {
+            *gp = new_gp;
+        }
+        if new_gp & gprops::MARK != 0 {
+            self.buffer.scratch_flags |= scratch::HAS_MARKS;
+        }
         let _ = self.buffer.output_glyph(glyph);
     }
 
@@ -11685,14 +11764,33 @@ fn marks_go_together_cold(cold: &[crate::buffer::ColdInfo], mark: usize, on: usi
     }
 }
 
+const KNOWN_KIND_MARK_BASE: u8 = 0;
+const KNOWN_KIND_MARK_LIG: u8 = 1;
+const KNOWN_KIND_MARK_MARK: u8 = 2;
+
 fn apply_known_marks(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     kind: Kept,
 ) -> (bool, usize) {
+    match (kind, c.lookup_props == 0) {
+        (Kept::MarkBase, true) => apply_known_marks_impl::<KNOWN_KIND_MARK_BASE, true>(c, index),
+        (Kept::MarkBase, false) => apply_known_marks_impl::<KNOWN_KIND_MARK_BASE, false>(c, index),
+        (Kept::MarkLig, true) => apply_known_marks_impl::<KNOWN_KIND_MARK_LIG, true>(c, index),
+        (Kept::MarkLig, false) => apply_known_marks_impl::<KNOWN_KIND_MARK_LIG, false>(c, index),
+        (Kept::MarkMark, true) => apply_known_marks_impl::<KNOWN_KIND_MARK_MARK, true>(c, index),
+        (Kept::MarkMark, false) => apply_known_marks_impl::<KNOWN_KIND_MARK_MARK, false>(c, index),
+        _ => (false, KNOWN_FALLBACK),
+    }
+}
+
+fn apply_known_marks_impl<const KIND: u8, const PROPS_ZERO: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+) -> (bool, usize) {
     let bit = 1u64 << (index & 63);
     let lmask = c.lookup_mask;
-    let lprops = c.lookup_props;
+    let lprops = if PROPS_ZERO { 0 } else { c.lookup_props };
     let plan = c.plan;
     let mut last_base = c.last_base;
     let mut last_base_until = c.last_base_until;
@@ -11703,16 +11801,23 @@ fn apply_known_marks(
     let direction = b.direction;
     let horizontal = direction.is_horizontal();
     let cluster_level = b.cluster_level;
-    let (Some(lc), Some(cps), Some(gps), Some(cold), Some(clusters), Some(masks), Some(pos)) = (
+    let (Some(lc), Some(cps), Some(gps), Some(clusters), Some(masks), Some(pos)) = (
         b.lazy_cache.as_deref(),
         b.soa.codepoints.get(..len),
         b.soa.glyph_props.get(..len),
-        b.soa.cold.get(..len),
         b.soa.clusters.get(..len),
         b.soa.masks.get_mut(..len),
         b.pos.v.get_mut(..len),
     ) else {
         return (ret, KNOWN_FALLBACK);
+    };
+    let cold_slice = if KIND != KNOWN_KIND_MARK_BASE {
+        let Some(cold) = b.soa.cold.get(..len) else {
+            return (ret, KNOWN_FALLBACK);
+        };
+        cold
+    } else {
+        &[]
     };
     let col_len = lc.column_len.min(lc.column.len());
     let Some(ahead) = col_len.checked_sub(len) else {
@@ -11747,7 +11852,7 @@ fn apply_known_marks(
             continue;
         }
         let mark_cp = cps.get(j).copied().unwrap_or(0);
-        if lprops != 0 {
+        if !PROPS_ZERO {
             let gp = gps.get(j).copied().unwrap_or(0);
             if u32::from(gp) & lprops & IGNORE_FLAGS_LOCAL != 0
                 || ((lprops & !IGNORE_FLAGS_LOCAL) != 0
@@ -11758,16 +11863,20 @@ fn apply_known_marks(
                 continue;
             }
         }
-        let (on, component) = if kind == Kept::MarkMark {
-            let props = lprops & !IGNORE_FLAGS_LOCAL;
-            let found_on = if props == 0 {
+        let (on, component) = if KIND == KNOWN_KIND_MARK_MARK {
+            let props = if PROPS_ZERO {
+                0
+            } else {
+                lprops & !IGNORE_FLAGS_LOCAL
+            };
+            let found_on = if PROPS_ZERO || props == 0 {
                 if j == 0 {
                     None
                 } else {
                     let at = j.wrapping_sub(1);
                     if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
                         && (gps.get(at).copied().unwrap_or(0) & gprops::MARK) != 0
-                        && marks_go_together_cold(cold, j, at)
+                        && marks_go_together_cold(cold_slice, j, at)
                     {
                         Some(at)
                     } else {
@@ -11796,7 +11905,7 @@ fn apply_known_marks(
                     };
                     if kept {
                         if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
-                            && marks_go_together_cold(cold, j, at)
+                            && marks_go_together_cold(cold_slice, j, at)
                         {
                             picked = Some(at);
                         }
@@ -11834,12 +11943,22 @@ fn apply_known_marks(
                         if (gp_at & gprops::MARK) == 0
                             && (masks.get(at).copied().unwrap_or(0) & lmask) != 0
                         {
-                            if (gp_at & gprops::MULTIPLIED) != 0 && cold_lig_comp(cold, at) != 0 {
-                                (last_base, last_base_until) = before;
-                                b.idx = j;
-                                c.last_base = last_base;
-                                c.last_base_until = last_base_until;
-                                return (ret, KNOWN_FALLBACK);
+                            if (gp_at & gprops::MULTIPLIED) != 0 {
+                                let is_nonzero_comp = if KIND == KNOWN_KIND_MARK_BASE {
+                                    b.soa
+                                        .cold
+                                        .get(..len)
+                                        .is_none_or(|cold| cold_lig_comp(cold, at) != 0)
+                                } else {
+                                    cold_lig_comp(cold_slice, at) != 0
+                                };
+                                if is_nonzero_comp {
+                                    (last_base, last_base_until) = before;
+                                    b.idx = j;
+                                    c.last_base = last_base;
+                                    c.last_base_until = last_base_until;
+                                    return (ret, KNOWN_FALLBACK);
+                                }
                             }
                             last_base = Some(at);
                             break;
@@ -11860,10 +11979,10 @@ fn apply_known_marks(
                 j = j.wrapping_add(1);
                 continue;
             };
-            let component = if kind == Kept::MarkLig {
-                let id = cold_lig_id(cold, on);
-                if id != 0 && id == cold_lig_id(cold, j) {
-                    cold_lig_comp(cold, j)
+            let component = if KIND == KNOWN_KIND_MARK_LIG {
+                let id = cold_lig_id(cold_slice, on);
+                if id != 0 && id == cold_lig_id(cold_slice, j) {
+                    cold_lig_comp(cold_slice, j)
                 } else {
                     0
                 }
@@ -11874,12 +11993,14 @@ fn apply_known_marks(
         };
         let base_cp = cps.get(on).copied().unwrap_or(0);
         let key = if (mark_cp | base_cp) >> 16 == 0 {
-            Some(
+            Some(if KIND == KNOWN_KIND_MARK_LIG {
                 lookup_prefix
                     | (u64::from(component) << 32)
                     | (u64::from(mark_cp) << 16)
-                    | u64::from(base_cp),
-            )
+                    | u64::from(base_cp)
+            } else {
+                lookup_prefix | (u64::from(mark_cp) << 16) | u64::from(base_cp)
+            })
         } else {
             None
         };
@@ -11955,14 +12076,10 @@ fn apply_known_marks(
             }
             let base_offset = match pos.get(on) {
                 Some(p)
-                    if (p.attach_type & super::gpos::ATTACH_TYPE_CURSIVE) == 0
-                        || p.attach_chain == 0 =>
+                    if p.attach_chain == 0
+                        || (p.attach_type & super::gpos::ATTACH_TYPE_CURSIVE) == 0 =>
                 {
-                    if horizontal {
-                        p.y_offset
-                    } else {
-                        p.x_offset
-                    }
+                    if horizontal { p.y_offset } else { p.x_offset }
                 }
                 Some(_) => super::gpos::resolve_cross_offset(pos, on, direction, false),
                 None => 0,
@@ -14541,37 +14658,56 @@ fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool, M: ColdMask>(
     ret
 }
 
+enum ChainFmt3Primary<'a> {
+    Cov(Coverage<'a>),
+    ExceedsLen,
+    None,
+}
+
 #[inline]
-fn chain_fmt3_exceeds_len(data: &[u8], max_len: usize) -> bool {
-    let Some(&[0, 3, b0, b1]) = data.first_chunk::<4>() else {
-        return false;
+fn chain_fmt3_primary_coverage_within<'a>(data: &'a [u8], max_len: usize) -> ChainFmt3Primary<'a> {
+    let Some(&[f0, f1]) = data.first_chunk::<2>() else {
+        return ChainFmt3Primary::None;
+    };
+    if u16::from_be_bytes([f0, f1]) != 3 {
+        return match ChainedSequenceContext::primary_coverage(data) {
+            Some(cov) => ChainFmt3Primary::Cov(cov),
+            None => ChainFmt3Primary::None,
+        };
+    }
+    let Some(&[_, _, b0, b1]) = data.first_chunk::<4>() else {
+        return ChainFmt3Primary::None;
     };
     let bt = usize::from(u16::from_be_bytes([b0, b1]));
-    if bt >= max_len {
-        return true;
-    }
     let in_off = bt.saturating_mul(2).saturating_add(4);
-    let Some([i0, i1]) = data
-        .get(in_off..)
-        .and_then(|s| s.first_chunk::<2>().copied())
-    else {
-        return false;
+    let Some(in_hdr) = data.get(in_off..).and_then(|s| s.first_chunk::<4>()) else {
+        return ChainFmt3Primary::None;
     };
-    let in_len = usize::from(u16::from_be_bytes([i0, i1]));
-    if bt.saturating_add(in_len) > max_len {
-        return true;
+    let in_len = usize::from(u16::from_be_bytes([in_hdr[0], in_hdr[1]]));
+    if in_len == 0 {
+        return ChainFmt3Primary::None;
+    }
+    if bt >= max_len || bt.saturating_add(in_len) > max_len {
+        return ChainFmt3Primary::ExceedsLen;
     }
     let la_off = in_off
         .saturating_add(2)
         .saturating_add(in_len.saturating_mul(2));
-    let Some([l0, l1]) = data
-        .get(la_off..)
-        .and_then(|s| s.first_chunk::<2>().copied())
-    else {
-        return false;
+    if let Some(&[l0, l1]) = data.get(la_off..).and_then(|s| s.first_chunk::<2>()) {
+        let la = usize::from(u16::from_be_bytes([l0, l1]));
+        if bt.saturating_add(in_len).saturating_add(la) > max_len {
+            return ChainFmt3Primary::ExceedsLen;
+        }
+    }
+    let cov_off = usize::from(u16::from_be_bytes([in_hdr[2], in_hdr[3]]));
+    let cov = if cov_off != 0 {
+        data.get(cov_off..)
+            .and_then(|d| Coverage::new(d).ok())
+            .unwrap_or(Coverage::empty())
+    } else {
+        Coverage::empty()
     };
-    let la = usize::from(u16::from_be_bytes([l0, l1]));
-    bt.saturating_add(in_len).saturating_add(la) > max_len
+    ChainFmt3Primary::Cov(cov)
 }
 
 fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
@@ -14604,17 +14740,21 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
             };
             pair
         };
-        if !TRACK_UNSAFE
-            && can_prefilter
-            && eff_type == gsub_view::CHAIN_CONTEXT
-            && chain_fmt3_exceeds_len(sub_slice, cps.len())
-        {
-            skipped_any = true;
-            pos = pos.wrapping_add(1);
-            continue;
-        }
-        let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
-            continue;
+        let cov = if !TRACK_UNSAFE && can_prefilter && eff_type == gsub_view::CHAIN_CONTEXT {
+            match chain_fmt3_primary_coverage_within(sub_slice, cps.len()) {
+                ChainFmt3Primary::Cov(cov) => cov,
+                ChainFmt3Primary::ExceedsLen => {
+                    skipped_any = true;
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Primary::None => continue,
+            }
+        } else {
+            let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
+                continue;
+            };
+            cov
         };
         let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
@@ -14806,15 +14946,20 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
             };
             pair
         };
-        if !TRACK_UNSAFE
-            && eff_type == gpos_view::CHAIN_CONTEXT
-            && chain_fmt3_exceeds_len(sub_slice, cps.len())
-        {
-            pos = pos.wrapping_add(1);
-            continue;
-        }
-        let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
-            continue;
+        let cov = if !TRACK_UNSAFE && eff_type == gpos_view::CHAIN_CONTEXT {
+            match chain_fmt3_primary_coverage_within(sub_slice, cps.len()) {
+                ChainFmt3Primary::Cov(cov) => cov,
+                ChainFmt3Primary::ExceedsLen => {
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Primary::None => continue,
+            }
+        } else {
+            let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
+                continue;
+            };
+            cov
         };
         let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
@@ -16825,6 +16970,403 @@ mod class_cache_tests {
         assert_eq!(b_known.max_ops, b_slow.max_ops);
         assert_eq!(b_known.pos.v.get(..3), b_slow.pos.v.get(..3));
         assert_eq!(b_known.pos.v.get(2).map(|p| p.attach_chain), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn adr0497_i1_chain_fmt3_primary_coverage_within_and_unsafe_parity() -> Result<(), &'static str>
+    {
+        // Format 3 with bt=1, in=2, la=1 -> total required len = 4; primary coverage @ offset 20.
+        // Header: fmt(2)=3, bt(2)=1, btCov[1](2)=26, in(2)=2, inCov[2](4)=[20,26], la(2)=1, laCov[1](2)=26, recCount(2)=0
+        let mut fmt3 = Vec::new();
+        fmt3.extend([0u8, 3, 0, 1, 0, 26, 0, 2, 0, 20, 0, 26, 0, 1, 0, 26, 0, 0]);
+        while fmt3.len() < 20 {
+            fmt3.push(0);
+        }
+        // @20: Coverage1([10]) (6 bytes)
+        fmt3.extend([0u8, 1, 0, 1, 0, 10]);
+        // @26: Coverage1([11]) (6 bytes)
+        fmt3.extend([0u8, 1, 0, 1, 0, 11]);
+
+        assert!(matches!(
+            chain_fmt3_primary_coverage_within(&fmt3, 3),
+            ChainFmt3Primary::ExceedsLen
+        ));
+        let ChainFmt3Primary::Cov(cov) = chain_fmt3_primary_coverage_within(&fmt3, 4) else {
+            return Err("expected coverage at max_len=4");
+        };
+        assert_eq!(cov.get(GlyphId(10)), Some(0));
+        assert_eq!(cov.get(GlyphId(11)), None);
+
+        // in_count == 0 returns None.
+        let fmt3_zero_in: [u8; 10] = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(matches!(
+            chain_fmt3_primary_coverage_within(&fmt3_zero_in, 16),
+            ChainFmt3Primary::None
+        ));
+
+        // Null coverage offset returns empty Cov (format 0), matching primary_coverage().
+        let mut fmt3_null_cov = fmt3.clone();
+        if let Some(slot) = fmt3_null_cov.get_mut(8..10) {
+            slot.copy_from_slice(&[0, 0]);
+        }
+        let ChainFmt3Primary::Cov(null_cov) = chain_fmt3_primary_coverage_within(&fmt3_null_cov, 8)
+        else {
+            return Err("expected empty coverage for null cov_off");
+        };
+        assert_eq!(null_cov.format(), 0);
+
+        // Format 1 falls back to ChainedSequenceContext::primary_coverage.
+        let fmt1: [u8; 12] = [0, 1, 0, 6, 0, 0, 0, 1, 0, 1, 0, 42];
+        let ChainFmt3Primary::Cov(cov1) = chain_fmt3_primary_coverage_within(&fmt1, 1) else {
+            return Err("expected fmt1 cov");
+        };
+        assert_eq!(cov1.get(GlyphId(42)), Some(0));
+
+        // Invalid fmt 3 subtable (in_count == 0) followed by a valid fmt 3 subtable must keep
+        // `entry.pos` identical between TRACK_UNSAFE=false and TRACK_UNSAFE=true.
+        let mut lookup_buf = Vec::new();
+        // Lookup header: type=6 (CHAIN_CONTEXT), flag=0, subTableCount=2
+        let sub0_off = 10u16;
+        let sub1_off = sub0_off.wrapping_add(u16::try_from(fmt3_zero_in.len()).unwrap_or(0));
+        lookup_buf.extend([0u8, 6, 0, 0, 0, 2]);
+        lookup_buf.extend(sub0_off.to_be_bytes());
+        lookup_buf.extend(sub1_off.to_be_bytes());
+        lookup_buf.extend(&fmt3_zero_in);
+        lookup_buf.extend(&fmt3);
+        let raw_lookup =
+            sofel_font::read::layout::Lookup::new(&lookup_buf).map_err(|_| "lookup")?;
+        let mut sc_false = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let mut sc_true = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let (hm_f, skip_f, ctx_f) = collect_cold_gsub_subtables::<false, u32, 32>(
+            raw_lookup,
+            0,
+            &[11, 10, 11, 11],
+            0b1111,
+            true,
+            &mut sc_false,
+            &mut None,
+        );
+        let (hm_t, skip_t, ctx_t) = collect_cold_gsub_subtables::<true, u32, 32>(
+            raw_lookup,
+            0,
+            &[11, 10, 11, 11],
+            0b1111,
+            true,
+            &mut sc_true,
+            &mut None,
+        );
+        assert_eq!(hm_f, hm_t);
+        assert_eq!(skip_f, skip_t);
+        assert_eq!(ctx_f, ctx_t);
+        assert_eq!(sc_false.inline_len, 1);
+        assert_eq!(sc_true.inline_len, 1);
+        assert_eq!(
+            sc_false
+                .inline
+                .first()
+                .and_then(|o| o.as_ref())
+                .map(|e| e.pos),
+            sc_true
+                .inline
+                .first()
+                .and_then(|o| o.as_ref())
+                .map(|e| e.pos)
+        );
+        assert_eq!(
+            sc_false
+                .inline
+                .first()
+                .and_then(|o| o.as_ref())
+                .map(|e| e.pos),
+            Some(0)
+        );
+
+        // End-to-end cold GSUB with TRACK_UNSAFE=false vs TRACK_UNSAFE=true (PRODUCE_UNSAFE_TO_CONCAT)
+        // on a format-3 ChainContext lookup whose min length (3) exceeds buffer len (2).
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 32];
+        let cmap = [
+            0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 4, 0, 32, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0,
+            0x42, 0xFF, 0xFF, 0, 0, 0, 0x41, 0xFF, 0xFF, 0, 0, 0, 0xCF, 0, 1, 0, 0,
+        ]; // 'A'(0x41)->10, 'B'(0x42)->11
+
+        // Lookup 0: SingleSubst 10 -> 12. Lookup 1: ChainContext fmt3 (bt=1[10], in=1[11], la=1[10], rec=(0,0)).
+        let sub_single: [u8; 14] = [0, 2, 0, 6, 0, 1, 0, 1, 0, 1, 0, 10, 0, 12];
+        let mut sub_chain = Vec::new();
+        sub_chain.extend([
+            0u8, 3, 0, 1, 0, 20, 0, 1, 0, 26, 0, 1, 0, 20, 0, 1, 0, 0, 0, 0,
+        ]);
+        sub_chain.extend([0u8, 1, 0, 1, 0, 10]); // @20: [10]
+        sub_chain.extend([0u8, 1, 0, 1, 0, 11]); // @26: [11]
+
+        let mut gsub = Vec::new();
+        gsub.extend([0u8, 1, 0, 0, 0, 10, 0, 30, 0, 48]);
+        gsub.extend([
+            0u8, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+        ]);
+        gsub.extend([
+            0u8, 1, b'c', b'a', b'l', b't', 0, 10, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0,
+        ]);
+        let l0_off = 6u16;
+        let l1_off = l0_off
+            .wrapping_add(8u16)
+            .wrapping_add(u16::try_from(sub_single.len()).unwrap_or(0));
+        gsub.extend([0u8, 2]);
+        gsub.extend(l0_off.to_be_bytes());
+        gsub.extend(l1_off.to_be_bytes());
+        gsub.extend([0u8, 1, 0, 0, 0, 1, 0, 8]);
+        gsub.extend(&sub_single);
+        gsub.extend([0u8, 6, 0, 0, 0, 1, 0, 8]);
+        gsub.extend(&sub_chain);
+
+        let tables: [(&[u8; 4], &[u8]); 6] = [
+            (b"GSUB", &gsub),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(6u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 32]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end.saturating_add(body.len()))
+                    .map_err(|_| "off")?
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() & 3 != 0 {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let eager = plan.clone().with_eager_lookups();
+        let scale = crate::Scale::unscaled(&font);
+
+        for flags in [
+            crate::BufferFlags::DEFAULT,
+            crate::BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+        ] {
+            let mut b1 = crate::UnicodeBuffer::new();
+            b1.set_flags(flags);
+            b1.push(0x41, 0);
+            b1.push(0x42, 1);
+            let out1 = crate::shape(instance, &scale, &plan, b1);
+
+            let mut b2 = crate::UnicodeBuffer::new();
+            b2.set_flags(flags);
+            b2.push(0x41, 0);
+            b2.push(0x42, 1);
+            let out2 = crate::shape(instance, &scale, &eager, b2);
+
+            let g1: Vec<_> = out1
+                .glyph_infos()
+                .iter()
+                .map(|i| (i.glyph, i.cluster, i.flags))
+                .collect();
+            let g2: Vec<_> = out2
+                .glyph_infos()
+                .iter()
+                .map(|i| (i.glyph, i.cluster, i.flags))
+                .collect();
+            assert_eq!(g1, g2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0497_i2_known_marks_specialized_kind_props_and_attach_chain_parity()
+    -> Result<(), &'static str> {
+        let sfnt = minimal_test_sfnt()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        for kind in [Kept::MarkBase, Kept::MarkLig, Kept::MarkMark] {
+            for lprops in [0u32, u32::from(lookup_flag::IGNORE_LIGATURES), 0x0100] {
+                for cl in [
+                    ClusterLevel::MonotoneGraphemes,
+                    ClusterLevel::MonotoneCharacters,
+                    ClusterLevel::Characters,
+                    ClusterLevel::Graphemes,
+                ] {
+                    let mk_buf = |known: bool| -> Result<Buffer, &'static str> {
+                        let mut buf = Buffer::new();
+                        assert!(buf.ensure(4));
+                        buf.len = 4;
+                        buf.cluster_level = cl;
+                        buf.max_ops = 16;
+                        if let Some(cps) = buf.soa.codepoints.get_mut(..4) {
+                            cps.copy_from_slice(&[10, 20, 21, 10]);
+                        }
+                        if let Some(gps) = buf.soa.glyph_props.get_mut(..4) {
+                            gps.copy_from_slice(&[
+                                gprops::BASE_GLYPH,
+                                gprops::MARK | (1u16 << 8),
+                                gprops::MARK | (2u16 << 8),
+                                gprops::BASE_GLYPH,
+                            ]);
+                        }
+                        if let Some(cls) = buf.soa.clusters.get_mut(..4) {
+                            cls.copy_from_slice(&[3, 1, 2, 4]);
+                        }
+                        if let Some(masks) = buf.soa.masks.get_mut(..4) {
+                            masks.fill(0x80);
+                        }
+                        if kind == Kept::MarkLig
+                            && let Some([c0, c1, c2, ..]) = buf.soa.cold.get_mut(..4)
+                        {
+                            c0.lig_props = (1 << 5) | crate::buffer::IS_LIG_BASE | 2;
+                            c1.lig_props = (1 << 5) | 1;
+                            c2.lig_props = (1 << 5) | 1;
+                        }
+                        if let Some(p0) = buf.pos.v.get_mut(0) {
+                            p0.y_offset = 12;
+                            // attach_chain == 0 skips resolve_cross_offset even when ATTACH_TYPE_CURSIVE is set.
+                            p0.attach_type = super::super::gpos::ATTACH_TYPE_CURSIVE;
+                            p0.attach_chain = 0;
+                        }
+                        buf.clean_tail = 4;
+                        let mut lc = LazyLayoutCache::new();
+                        lc.warm = true;
+                        lc.glyph_lookups[GPOS].activate(&[6]);
+                        lc.present = alloc::vec![6];
+                        lc.column = alloc::vec![0, 1, 1, 0];
+                        lc.column_len = 4;
+                        lc.column_word = if known { 0 } else { usize::MAX };
+                        let comp = if kind == Kept::MarkLig { 1 } else { 0 };
+                        let base_cp = if kind == Kept::MarkMark { 20 } else { 10 };
+                        if let Some(k1) = pair_cache::mark_key(0, 20, 10, comp) {
+                            lc.pairs.put_mark(
+                                k1,
+                                MarkResult {
+                                    offset: Some((4, 8)),
+                                },
+                            );
+                        }
+                        if let Some(k2) = pair_cache::mark_key(0, 21, base_cp, comp) {
+                            lc.pairs.put_mark(
+                                k2,
+                                MarkResult {
+                                    offset: Some((6, -12)),
+                                },
+                            );
+                        }
+                        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                        Ok(buf)
+                    };
+
+                    let mut dig = Digest::default();
+                    dig.add(20);
+                    dig.add(21);
+                    let mut b_known = mk_buf(true)?;
+                    let mut b_slow = mk_buf(false)?;
+                    let (ak, lb_k, lbu_k) = {
+                        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_known);
+                        ctx.set_lookup_mask(0x80);
+                        ctx.set_lookup_props(lprops);
+                        let a = apply_marks(&mut ctx, 0, dig, kind);
+                        (a, ctx.last_base, ctx.last_base_until)
+                    };
+                    let (as_, lb_s, lbu_s) = {
+                        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_slow);
+                        ctx.set_lookup_mask(0x80);
+                        ctx.set_lookup_props(lprops);
+                        let a = apply_marks(&mut ctx, 0, dig, kind);
+                        (a, ctx.last_base, ctx.last_base_until)
+                    };
+                    assert_eq!(
+                        ak, as_,
+                        "applied mismatch kind={kind:?} lprops={lprops:#x} cl={cl:?}"
+                    );
+                    assert_eq!(lb_k, lb_s);
+                    assert!(lbu_k <= lbu_s);
+                    assert_eq!(b_known.pos.v.get(..4), b_slow.pos.v.get(..4));
+                    assert_eq!(b_known.soa.masks.get(..4), b_slow.soa.masks.get(..4));
+                }
+            }
+        }
+
+        // Verify `last_base` and `last_base_until` writeback preserves the in-loop update `(Some(0), 1)`
+        // (`before`) when a subsequent mark hits a `MULTIPLIED` base (`comp != 0`).
+        let mut b_mult = Buffer::new();
+        assert!(b_mult.ensure(4));
+        b_mult.len = 4;
+        b_mult.max_ops = 16;
+        if let Some(cps) = b_mult.soa.codepoints.get_mut(..4) {
+            cps.copy_from_slice(&[10, 20, 11, 21]);
+        }
+        if let Some(gps) = b_mult.soa.glyph_props.get_mut(..4) {
+            gps.copy_from_slice(&[
+                gprops::BASE_GLYPH,
+                gprops::MARK,
+                gprops::BASE_GLYPH | gprops::MULTIPLIED,
+                gprops::MARK,
+            ]);
+        }
+        if let Some(masks) = b_mult.soa.masks.get_mut(..4) {
+            masks.fill(0x80);
+        }
+        if let Some(c2) = b_mult.soa.cold.get_mut(2) {
+            c2.lig_props = 1; // comp != 0 on MULTIPLIED glyph -> KNOWN_FALLBACK
+        }
+        b_mult.clean_tail = 4;
+        let mut lc = LazyLayoutCache::new();
+        lc.warm = true;
+        lc.glyph_lookups[GPOS].activate(&[6]);
+        lc.present = alloc::vec![6];
+        lc.column = alloc::vec![0, 1, 0, 1];
+        lc.column_len = 4;
+        lc.column_word = 0;
+        if let Some(k1) = pair_cache::mark_key(0, 20, 10, 0) {
+            lc.pairs.put_mark(
+                k1,
+                MarkResult {
+                    offset: Some((2, 4)),
+                },
+            );
+        }
+        b_mult.lazy_cache = Some(alloc::boxed::Box::new(lc));
+        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_mult);
+        ctx.set_lookup_mask(0x80);
+        ctx.last_base = Some(99);
+        ctx.last_base_until = 0;
+        let (applied, stop) = apply_known_marks(&mut ctx, 0, Kept::MarkBase);
+        assert!(applied);
+        assert_eq!(stop, KNOWN_FALLBACK);
+        assert_eq!(ctx.last_base, Some(0));
+        assert_eq!(ctx.last_base_until, 1);
         Ok(())
     }
 }

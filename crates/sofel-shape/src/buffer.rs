@@ -483,6 +483,7 @@ pub(crate) struct ColdInfo {
 /// what reordering in a syllable needs, for less than a call to `memmove`.
 const SHORT_ROTATION: (usize, usize) = (16, 2);
 
+#[cfg(test)]
 #[inline(always)]
 fn rotate_right_1_short<T: Copy>(s: &mut [T]) {
     let Some(&last) = s.last() else { return };
@@ -492,6 +493,7 @@ fn rotate_right_1_short<T: Copy>(s: &mut [T]) {
     }
 }
 
+#[cfg(test)]
 #[inline(always)]
 fn rotate_right_2_short<T: Copy>(s: &mut [T]) {
     let n = s.len();
@@ -936,13 +938,43 @@ impl SoaColumns {
         };
         if k == 1 {
             if len <= SHORT_ROTATION.0 {
-                rotate_right_1_short(cp);
-                rotate_right_1_short(mk);
-                rotate_right_1_short(cl);
-                rotate_right_1_short(gp);
-                rotate_right_1_short(up);
-                rotate_right_1_short(sy);
-                rotate_right_1_short(cd);
+                if let (
+                    Some(&l_cp),
+                    Some(&l_mk),
+                    Some(&l_cl),
+                    Some(&l_gp),
+                    Some(&l_up),
+                    Some(&l_sy),
+                    Some(&l_cd),
+                ) = (
+                    cp.last(),
+                    mk.last(),
+                    cl.last(),
+                    gp.last(),
+                    up.last(),
+                    sy.last(),
+                    cd.last(),
+                ) {
+                    let (mut c_cp, mut c_mk, mut c_cl, mut c_gp, mut c_up, mut c_sy, mut c_cd) =
+                        (l_cp, l_mk, l_cl, l_gp, l_up, l_sy, l_cd);
+                    for ((((((a, b), c), d), e), f), g) in cp
+                        .iter_mut()
+                        .zip(mk)
+                        .zip(cl)
+                        .zip(gp)
+                        .zip(up)
+                        .zip(sy)
+                        .zip(cd)
+                    {
+                        core::mem::swap(a, &mut c_cp);
+                        core::mem::swap(b, &mut c_mk);
+                        core::mem::swap(c, &mut c_cl);
+                        core::mem::swap(d, &mut c_gp);
+                        core::mem::swap(e, &mut c_up);
+                        core::mem::swap(f, &mut c_sy);
+                        core::mem::swap(g, &mut c_cd);
+                    }
+                }
             } else {
                 rotate_right_1_long(cp);
                 rotate_right_1_long(mk);
@@ -955,13 +987,71 @@ impl SoaColumns {
             return;
         }
         if k == 2 && len <= SHORT_ROTATION.0 {
-            rotate_right_2_short(cp);
-            rotate_right_2_short(mk);
-            rotate_right_2_short(cl);
-            rotate_right_2_short(gp);
-            rotate_right_2_short(up);
-            rotate_right_2_short(sy);
-            rotate_right_2_short(cd);
+            let n2 = len.wrapping_sub(2);
+            let n1 = len.wrapping_sub(1);
+            if let (
+                Some(&a_cp),
+                Some(&b_cp),
+                Some(&a_mk),
+                Some(&b_mk),
+                Some(&a_cl),
+                Some(&b_cl),
+                Some(&a_gp),
+                Some(&b_gp),
+                Some(&a_up),
+                Some(&b_up),
+                Some(&a_sy),
+                Some(&b_sy),
+                Some(&a_cd),
+                Some(&b_cd),
+            ) = (
+                cp.get(n2),
+                cp.get(n1),
+                mk.get(n2),
+                mk.get(n1),
+                cl.get(n2),
+                cl.get(n1),
+                gp.get(n2),
+                gp.get(n1),
+                up.get(n2),
+                up.get(n1),
+                sy.get(n2),
+                sy.get(n1),
+                cd.get(n2),
+                cd.get(n1),
+            ) {
+                let (mut c0_cp, mut c1_cp) = (a_cp, b_cp);
+                let (mut c0_mk, mut c1_mk) = (a_mk, b_mk);
+                let (mut c0_cl, mut c1_cl) = (a_cl, b_cl);
+                let (mut c0_gp, mut c1_gp) = (a_gp, b_gp);
+                let (mut c0_up, mut c1_up) = (a_up, b_up);
+                let (mut c0_sy, mut c1_sy) = (a_sy, b_sy);
+                let (mut c0_cd, mut c1_cd) = (a_cd, b_cd);
+                for ((((((a, b), c), d), e), f), g) in cp
+                    .iter_mut()
+                    .zip(mk)
+                    .zip(cl)
+                    .zip(gp)
+                    .zip(up)
+                    .zip(sy)
+                    .zip(cd)
+                {
+                    core::mem::swap(a, &mut c0_cp);
+                    core::mem::swap(&mut c0_cp, &mut c1_cp);
+                    core::mem::swap(b, &mut c0_mk);
+                    core::mem::swap(&mut c0_mk, &mut c1_mk);
+                    core::mem::swap(c, &mut c0_cl);
+                    core::mem::swap(&mut c0_cl, &mut c1_cl);
+                    core::mem::swap(d, &mut c0_gp);
+                    core::mem::swap(&mut c0_gp, &mut c1_gp);
+                    core::mem::swap(e, &mut c0_up);
+                    core::mem::swap(&mut c0_up, &mut c1_up);
+                    core::mem::swap(f, &mut c0_sy);
+                    core::mem::swap(&mut c0_sy, &mut c1_sy);
+                    core::mem::swap(g, &mut c0_cd);
+                    core::mem::swap(&mut c0_cd, &mut c1_cd);
+                }
+            }
             return;
         }
         cp.rotate_right(k);
@@ -3384,24 +3474,35 @@ impl Buffer {
     }
 
     fn merge_clusters_impl(&mut self, mut start: usize, mut end: usize) {
-        let mut cluster = self.soa.clusters.get(start).copied().unwrap_or(0);
-        for &c in self
-            .soa
-            .clusters
-            .get(start.wrapping_add(1)..end)
-            .unwrap_or(&[])
+        let (first_c, last_c, cluster) = if let Some(cs) = self.soa.clusters.get(start..end)
+            && let (Some(&first), Some(&last)) = (cs.first(), cs.last())
         {
-            cluster = cluster.min(c);
-        }
-        if self.successful {
-            if cluster
-                != self
-                    .soa
-                    .clusters
-                    .get(end.wrapping_sub(1))
-                    .copied()
-                    .unwrap_or(0)
+            let mut min_c = first;
+            for &c in cs.get(1..).unwrap_or(&[]) {
+                min_c = min_c.min(c);
+            }
+            (first, last, min_c)
+        } else {
+            let first = self.soa.clusters.get(start).copied().unwrap_or(0);
+            let last = self
+                .soa
+                .clusters
+                .get(end.wrapping_sub(1))
+                .copied()
+                .unwrap_or(0);
+            let mut min_c = first;
+            for &c in self
+                .soa
+                .clusters
+                .get(start.wrapping_add(1)..end)
+                .unwrap_or(&[])
             {
+                min_c = min_c.min(c);
+            }
+            (first, last, min_c)
+        };
+        if self.successful {
+            if cluster != last_c {
                 while end < self.len
                     && self
                         .soa
@@ -3414,7 +3515,7 @@ impl Buffer {
                     end = end.wrapping_add(1);
                 }
             }
-            if cluster != self.soa.clusters.get(start).copied().unwrap_or(0) {
+            if cluster != first_c {
                 while self.idx < start
                     && self
                         .soa
@@ -3427,8 +3528,7 @@ impl Buffer {
                     start = start.wrapping_sub(1);
                 }
             }
-            if self.idx == start && self.soa.clusters.get(start).copied().unwrap_or(0) != cluster {
-                let target = self.soa.clusters.get(start).copied().unwrap_or(0);
+            if self.idx == start && first_c != cluster {
                 let bt_len = self.backtrack_len();
                 let mut i = bt_len;
                 while i > 0
@@ -3438,7 +3538,7 @@ impl Buffer {
                         .get(i.wrapping_sub(1))
                         .copied()
                         .unwrap_or(0)
-                        == target
+                        == first_c
                 {
                     let at = i.wrapping_sub(1);
                     self.out_soa_mut().set_cluster_at(at, cluster, 0);
@@ -4744,6 +4844,122 @@ mod tests {
             assert_eq!(snapshot(&soa), expected);
             assert!(!soa.reordered);
         }
+    }
+
+    #[test]
+    fn adr0497_i3_soa_rotate_right_fused_and_merge_clusters_parity() {
+        use super::{Buffer, ColdInfo, SoaColumns};
+
+        let make_soa = |n: usize| -> SoaColumns {
+            let mut soa = SoaColumns::default();
+            for i in 0..n {
+                let v = u32::try_from(i).unwrap_or(0);
+                let b = u8::try_from(i & 0xFF).unwrap_or(0);
+                let h = u16::try_from(i & 0xFFFF).unwrap_or(0);
+                soa.codepoints.push(500u32.wrapping_add(v));
+                soa.masks.push(0x2000_0000u32.wrapping_add(v));
+                soa.clusters.push(100u32.wrapping_add(v));
+                soa.glyph_props.push(h.wrapping_add(3));
+                soa.unicode_props.push(h.wrapping_add(7));
+                soa.syllables.push(b.wrapping_add(11));
+                soa.cold.push(ColdInfo {
+                    glyph_index: v.wrapping_add(900),
+                    lig_props: b.wrapping_add(5),
+                    shaper_category: b.wrapping_add(6),
+                    shaper_position: b.wrapping_add(7),
+                    shaper_aux: b.wrapping_add(8),
+                });
+            }
+            soa
+        };
+        let snapshot = |soa: &SoaColumns| -> Vec<(u32, u32, u32, u16, u16, u8, ColdInfo)> {
+            (0..soa.len())
+                .map(|i| {
+                    (
+                        soa.codepoints.get(i).copied().unwrap_or(0),
+                        soa.masks.get(i).copied().unwrap_or(0),
+                        soa.clusters.get(i).copied().unwrap_or(0),
+                        soa.glyph_props.get(i).copied().unwrap_or(0),
+                        soa.unicode_props.get(i).copied().unwrap_or(0),
+                        soa.syllables.get(i).copied().unwrap_or(0),
+                        soa.cold.get(i).copied().unwrap_or_default(),
+                    )
+                })
+                .collect()
+        };
+
+        for len in [0usize, 1, 2, 16, 17] {
+            for k in [0usize, 1, 2] {
+                let mut soa = make_soa(len);
+                let mut expected = snapshot(&soa);
+                soa.rotate_right(0, len, k);
+                if len > 0 {
+                    expected.rotate_right(k.checked_rem(len).unwrap_or(0));
+                }
+                let expected_reordered = len > 1 && k != 0;
+                assert_eq!(
+                    soa.reordered, expected_reordered,
+                    "reordered len={len} k={k}"
+                );
+                assert_eq!(snapshot(&soa), expected, "fused rotate len={len} k={k}");
+            }
+        }
+        // Subrange rotate_right with end > soa.len() clamping and reordered flag.
+        {
+            let mut soa = make_soa(10);
+            let mut expected = snapshot(&soa);
+            soa.rotate_right(4, 20, 2);
+            if let Some(sub) = expected.get_mut(4..10) {
+                sub.rotate_right(2);
+            }
+            assert!(soa.reordered);
+            assert_eq!(snapshot(&soa), expected);
+        }
+
+        // merge_clusters_impl: out_soa backtrack propagation + start/end neighbor expansion.
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(8));
+        buf.len = 6;
+        buf.idx = 2;
+        buf.out_len = 2;
+        buf.have_output = true;
+        buf.max_ops = 10;
+        buf.successful = true;
+        if let Some(cls) = buf.soa.clusters.get_mut(..6) {
+            cls.copy_from_slice(&[5, 5, 5, 2, 7, 7]);
+        }
+        buf.merge_clusters(2, 5);
+        assert!(buf.successful);
+        assert_eq!(buf.soa.clusters.get(..6), Some(&[2, 2, 2, 2, 2, 2][..]));
+
+        // merge_clusters_impl: max_ops exhaustion (< 0) marks !successful after expansion.
+        let mut low = Buffer::new();
+        assert!(low.ensure(6));
+        low.len = 5;
+        low.idx = 1;
+        low.max_ops = 1;
+        low.successful = true;
+        if let Some(cls) = low.soa.clusters.get_mut(..5) {
+            cls.copy_from_slice(&[9, 4, 1, 8, 8]);
+        }
+        low.merge_clusters(1, 4);
+        assert!(!low.successful);
+        assert!(low.max_ops < 0);
+        assert_eq!(low.soa.clusters.get(..5), Some(&[9, 1, 1, 1, 1][..]));
+
+        // When already !successful, merge_clusters_impl skips neighbor expansion.
+        let mut not_ok = Buffer::new();
+        assert!(not_ok.ensure(6));
+        not_ok.len = 5;
+        not_ok.idx = 1;
+        not_ok.max_ops = -1;
+        not_ok.successful = false;
+        if let Some(cls) = not_ok.soa.clusters.get_mut(..5) {
+            cls.copy_from_slice(&[9, 4, 1, 8, 8]);
+        }
+        not_ok.merge_clusters(1, 4);
+        assert!(!not_ok.successful);
+        assert_eq!(not_ok.soa.clusters.get(..5), Some(&[9, 1, 1, 1, 8][..]));
     }
 
     /// The measured sizes (ADR 0020, データ構造): HarfBuzz's 20 bytes plus
