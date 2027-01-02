@@ -766,26 +766,33 @@ fn initial_reordering_consonant_syllable(
         has_reph = true;
     }
 
+    let mut skip_back_scan = false;
     if ip.has_consonant_positions() {
         let mut cons = 0usize;
-        let mut has_halant_zwj = false;
+        let mut last_cons = None;
+        let mut any_halant_zwj = false;
         for i in limit..end {
             if is_consonant(&buffer.soa, i) {
                 cons = cons.wrapping_add(1);
-            } else if has_reph
+                last_cons = Some(i);
+            } else if buffer.soa.shaper_category_at(i) == cat::ZWJ
                 && start < i
-                && buffer.soa.shaper_category_at(i) == cat::ZWJ
                 && category(buffer, i.wrapping_sub(1)) == cat::H
             {
-                has_halant_zwj = true;
+                any_halant_zwj = true;
             }
         }
-        if cons >= 2 || (has_reph && cons == 1 && has_halant_zwj) {
+        if cons >= 2 || (has_reph && cons == 1 && any_halant_zwj) {
             update_consonant_positions_range(plan, ip, buffer, limit, end);
+        } else if !any_halant_zwj && limit < end {
+            if let Some(lc) = last_cons {
+                base = lc;
+            }
+            skip_back_scan = true;
         }
     }
 
-    {
+    if !skip_back_scan {
         // Starting from the end of the syllable, move backwards until a
         // consonant without a below-base or post-base form (post-base
         // forms have to follow below-base forms) is found, or the first

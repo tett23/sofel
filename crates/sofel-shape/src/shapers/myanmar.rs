@@ -137,7 +137,7 @@ fn setup_syllables(
 /// `myanmar_position`): a kinzi (Ra, asat, halant) after the main
 /// consonant, what precedes the base before it, medial Ra and pre-base
 /// vowels before it, and the below-base vowels and what follows them.
-fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
+fn set_positions(buffer: &mut Buffer, start: usize, end: usize) -> (usize, bool) {
     let has_reph = start.wrapping_add(3) <= end
         && buffer.soa.shaper_category_at(start) == cat::RA
         && buffer.soa.shaper_category_at(start.wrapping_add(1)) == cat::AS
@@ -151,17 +151,32 @@ fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
         .find(|&i| is_consonant(&buffer.soa, i))
         .unwrap_or(start);
 
+    let mut pre_m_count = 0usize;
+    let mut needs_sort = false;
+    let mut prev_pos = 0u8;
     let mut i = start;
     while i < limit {
         buffer.soa.set_shaper_position_at(i, pos::AFTER_MAIN);
+        if i > start && pos::AFTER_MAIN < prev_pos {
+            needs_sort = true;
+        }
+        prev_pos = pos::AFTER_MAIN;
         i = i.wrapping_add(1);
     }
     while i < base {
         buffer.soa.set_shaper_position_at(i, pos::PRE_C);
+        if i > start && pos::PRE_C < prev_pos {
+            needs_sort = true;
+        }
+        prev_pos = pos::PRE_C;
         i = i.wrapping_add(1);
     }
     if i < end {
         buffer.soa.set_shaper_position_at(i, pos::BASE_C);
+        if i > start && pos::BASE_C < prev_pos {
+            needs_sort = true;
+        }
+        prev_pos = pos::BASE_C;
         i = i.wrapping_add(1);
     }
     let mut p = pos::AFTER_MAIN;
@@ -172,7 +187,7 @@ fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
         } else if category == cat::VPRE {
             pos::PRE_M
         } else if category == cat::VS {
-            buffer.soa.shaper_position_at(i.wrapping_sub(1))
+            prev_pos
         } else if p == pos::AFTER_MAIN && category == cat::VBLW {
             p = pos::BELOW_C;
             p
@@ -186,31 +201,43 @@ fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
         } else {
             p
         };
+        if position == pos::PRE_M {
+            pre_m_count = pre_m_count.wrapping_add(1);
+        }
+        if i > start && position < prev_pos {
+            needs_sort = true;
+        }
+        prev_pos = position;
         buffer.soa.set_shaper_position_at(i, position);
         i = i.wrapping_add(1);
     }
+    (pre_m_count, needs_sort)
 }
 
 /// `initial_reordering_consonant_syllable`: the items sorted by
 /// position (merging the clusters they move across), then the pre-base
 /// vowels put back in their order (HarfBuzz issue 3863).
 fn initial_reordering_consonant_syllable(buffer: &mut Buffer, start: usize, end: usize) {
-    set_positions(buffer, start, end);
-    buffer.sort(start, end, |soa, a, b| {
-        i32::from(soa.shaper_position_at(a)).wrapping_sub(i32::from(soa.shaper_position_at(b)))
-    });
+    let (pre_m_count, needs_sort) = set_positions(buffer, start, end);
+    if needs_sort {
+        buffer.sort(start, end, |soa, a, b| {
+            i32::from(soa.shaper_position_at(a)).wrapping_sub(i32::from(soa.shaper_position_at(b)))
+        });
+    }
 
-    let mut left = (start..end).filter(|&i| buffer.soa.shaper_position_at(i) == pos::PRE_M);
-    let first_left_matra = left.clone().next().unwrap_or(end);
-    let last_left_matra = left.next_back().unwrap_or(end);
-    if first_left_matra < last_left_matra {
-        buffer.reverse_range(first_left_matra, last_left_matra.wrapping_add(1));
-        // Reverse back the variation selectors and the like.
-        let mut i = first_left_matra;
-        for j in first_left_matra..=last_left_matra {
-            if buffer.soa.shaper_category_at(j) == cat::VPRE {
-                buffer.reverse_range(i, j.wrapping_add(1));
-                i = j.wrapping_add(1);
+    if pre_m_count >= 2 {
+        let mut left = (start..end).filter(|&i| buffer.soa.shaper_position_at(i) == pos::PRE_M);
+        let first_left_matra = left.clone().next().unwrap_or(end);
+        let last_left_matra = left.next_back().unwrap_or(end);
+        if first_left_matra < last_left_matra {
+            buffer.reverse_range(first_left_matra, last_left_matra.wrapping_add(1));
+            // Reverse back the variation selectors and the like.
+            let mut i = first_left_matra;
+            for j in first_left_matra..=last_left_matra {
+                if buffer.soa.shaper_category_at(j) == cat::VPRE {
+                    buffer.reverse_range(i, j.wrapping_add(1));
+                    i = j.wrapping_add(1);
+                }
             }
         }
     }
