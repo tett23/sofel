@@ -1,6 +1,6 @@
 # root ADR 0501: AB1 Chain2 2次元平坦参照表および前方決定トライ
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 
 ## 背景
