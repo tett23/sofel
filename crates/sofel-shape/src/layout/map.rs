@@ -73,6 +73,7 @@ pub(crate) struct StageMap {
     /// The number of lookups up to the end of this stage.
     pub(crate) last_lookup: usize,
     pub(crate) pause: Option<PauseFn>,
+    pub(crate) pause_changes_masks: bool,
 }
 
 /// `hb_ot_map_t`.
@@ -158,6 +159,7 @@ struct FeatureInfo {
 struct StageInfo {
     index: usize,
     pause: Option<PauseFn>,
+    pause_changes_masks: bool,
 }
 
 /// `hb_ot_map_builder_t`.
@@ -244,13 +246,18 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
     }
     /// `add_gsub_pause`.
     pub(crate) fn add_gsub_pause(&mut self, pause: Option<PauseFn>) {
-        self.add_pause(GSUB, pause);
+        self.add_pause(GSUB, pause, true);
+    }
+    /// `add_gsub_pause` for a pause callback that never edits glyph masks
+    /// unless it alters buffer glyphs (`changed == true`).
+    pub(crate) fn add_gsub_pause_pure(&mut self, pause: Option<PauseFn>) {
+        self.add_pause(GSUB, pause, false);
     }
     /// `add_gpos_pause`.
     pub(crate) fn add_gpos_pause(&mut self, pause: Option<PauseFn>) {
-        self.add_pause(GPOS, pause);
+        self.add_pause(GPOS, pause, true);
     }
-    fn add_pause(&mut self, table: usize, pause: Option<PauseFn>) {
+    fn add_pause(&mut self, table: usize, pause: Option<PauseFn>, pause_changes_masks: bool) {
         let Some(cur) = self.current_stage.get_mut(table) else {
             return;
         };
@@ -260,7 +267,11 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
             if s.is_empty() && pause.is_some() {
                 s.reserve(if table == GSUB { 16 } else { 4 });
             }
-            s.push(StageInfo { index, pause });
+            s.push(StageInfo {
+                index,
+                pause,
+                pause_changes_masks,
+            });
         }
     }
 
@@ -651,6 +662,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                         stages.push(StageMap {
                             last_lookup: last_num_lookups,
                             pause: s.pause,
+                            pause_changes_masks: s.pause_changes_masks,
                         });
                     }
                     stage_index = stage_index.wrapping_add(1);

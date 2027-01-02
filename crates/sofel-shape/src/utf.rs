@@ -184,6 +184,21 @@ impl Utf for Utf8 {
             if count == avail || units == text.len() {
                 return (units, count);
             }
+        } else if text.first().is_some_and(|&b| (0xC2..=0xDF).contains(&b)) {
+            let (chunks, _) = text.as_chunks::<2>();
+            for ((&[b0, b1], cp), cl) in chunks.iter().zip(dst_cp.iter_mut()).zip(dst_cl.iter_mut())
+            {
+                if !(0xC2..=0xDF).contains(&b0) || (b1 & 0xC0) != 0x80 {
+                    break;
+                }
+                *cp = ((u32::from(b0) & 0x1F) << 6) | (u32::from(b1) & 0x3F);
+                *cl = u32::try_from(base_cluster.wrapping_add(units)).unwrap_or(u32::MAX);
+                units = units.wrapping_add(2);
+                count = count.wrapping_add(1);
+            }
+            if count == avail || units == text.len() {
+                return (units, count);
+            }
         }
         let mut rem = text.get(units..).unwrap_or(&[]);
         if let (Some(tail_cp), Some(tail_cl)) = (dst_cp.get_mut(count..), dst_cl.get_mut(count..)) {
@@ -339,6 +354,51 @@ mod tests {
                     };
                     exp_cps.push(u);
                     exp_cls.push(u32::try_from(7 + off).unwrap_or(u32::MAX));
+                    off += n;
+                }
+                assert_eq!(consumed, off);
+                assert_eq!(written, exp_cps.len());
+                assert_eq!(cps_chunk.get(..written), Some(exp_cps.as_slice()));
+                assert_eq!(cls_chunk.get(..written), Some(exp_cls.as_slice()));
+            }
+        }
+    }
+
+    #[test]
+    fn adr0500_i1_utf8_two_byte_fast_path_matches_next() {
+        let hebrew = "שלום עולם".as_bytes();
+        let arabic = "مرحبا بالعالم".as_bytes();
+        let mixed: &[u8] = &[
+            0xD7, 0x90, b'a', 0xD7, 0x91, 0xE0, 0xA4, 0x95, 0xF0, 0x9F, 0x98, 0x80, 0xD7, 0x92,
+        ];
+        let samples: [&[u8]; 10] = [
+            hebrew,
+            arabic,
+            mixed,
+            &[0xC0, 0x80],
+            &[0xC1, 0xBF],
+            &[0xC2, 0x80, 0xC0, 0x80, 0xC1, 0x80, 0xDF, 0xBF],
+            &[0xC2, 0x7F, 0xDF, 0xC0, 0xD7, 0x90],
+            &[0xD0, 0x90, 0xD0, 0x41, 0xD0, 0x91],
+            &[0xD7, 0x90, 0xD7],
+            &[0xD7, 0x90, b'x'],
+        ];
+        for text in samples {
+            for cap in [0usize, 1, 2, 3, 4, 8, 64] {
+                let mut cps_chunk = alloc::vec![0u32; cap];
+                let mut cls_chunk = alloc::vec![0u32; cap];
+                let (consumed, written) =
+                    Utf8::add_chunk(text, 0xFFFD, &mut cps_chunk, &mut cls_chunk, 13);
+
+                let mut exp_cps = Vec::new();
+                let mut exp_cls = Vec::new();
+                let mut off = 0usize;
+                while exp_cps.len() < cap {
+                    let Some((u, n)) = text.get(off..).and_then(|t| Utf8::next(t, 0xFFFD)) else {
+                        break;
+                    };
+                    exp_cps.push(u);
+                    exp_cls.push(u32::try_from(13 + off).unwrap_or(u32::MAX));
                     off += n;
                 }
                 assert_eq!(consumed, off);

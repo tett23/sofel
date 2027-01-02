@@ -461,10 +461,18 @@ fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         }
         ensure_native_direction(buffer);
         let funcs = plan.funcs();
-        if funcs.preprocess_text.is_some()
-            || funcs.setup_masks.is_some()
-            || !matches!(plan.shaper, Shaper::Default | Shaper::Dumber)
-        {
+        let shaper_dirty = funcs.preprocess_text.is_some()
+            || match plan.shaper {
+                Shaper::Default | Shaper::Dumber => false,
+                Shaper::Hebrew => plan.fallback_mark_positioning,
+                Shaper::Arabic => {
+                    plan.fallback_mark_positioning
+                        || buffer.script.is_some_and(|s| s.tag() == *b"Mong")
+                        || matches!(&plan.data, crate::plan::ShaperData::Arabic(ap) if ap.has_stch)
+                }
+                _ => true,
+            };
+        if shaper_dirty {
             buffer.shaper_dirty = true;
         }
         if let Some(f) = funcs.preprocess_text {

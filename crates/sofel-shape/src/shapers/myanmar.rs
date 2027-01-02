@@ -65,17 +65,17 @@ const OTHER_FEATURES: [[u8; 4]; 4] = [*b"pres", *b"abvs", *b"blws", *b"psts"];
 /// `collect_features_myanmar`.
 fn collect_features(planner: &mut Planner<'_, '_>) {
     let map = &mut planner.map;
-    map.add_gsub_pause(Some(setup_syllables));
+    map.add_gsub_pause_pure(Some(setup_syllables));
     map.enable_feature(Tag(*b"locl"), flags::PER_SYLLABLE, 1);
     // The specifications do not ask for `ccmp`, but it is applied here
     // since its uses are typically at the start.
     map.enable_feature(Tag(*b"ccmp"), flags::PER_SYLLABLE, 1);
-    map.add_gsub_pause(Some(reorder));
+    map.add_gsub_pause_pure(Some(reorder));
     for tag in BASIC_FEATURES {
         map.enable_feature(Tag(tag), flags::MANUAL_ZWJ | flags::PER_SYLLABLE, 1);
         map.add_gsub_pause(None);
     }
-    map.add_gsub_pause(Some(clear_syllables));
+    map.add_gsub_pause_pure(Some(clear_syllables));
     for tag in OTHER_FEATURES {
         map.enable_feature(Tag(tag), flags::MANUAL_ZWJ, 1);
     }

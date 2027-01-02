@@ -128,19 +128,19 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
     map.enable_feature(Tag(*b"akhn"), flags::MANUAL_ZWJ | flags::PER_SYLLABLE, 1);
 
     // The reordering group.
-    map.add_gsub_pause(Some(clear_substitution_flags));
+    map.add_gsub_pause_pure(Some(clear_substitution_flags));
     map.add_feature(Tag(*b"rphf"), flags::MANUAL_ZWJ | flags::PER_SYLLABLE, 1);
-    map.add_gsub_pause(Some(record_rphf));
-    map.add_gsub_pause(Some(clear_substitution_flags));
+    map.add_gsub_pause_pure(Some(record_rphf));
+    map.add_gsub_pause_pure(Some(clear_substitution_flags));
     map.enable_feature(Tag(*b"pref"), flags::MANUAL_ZWJ | flags::PER_SYLLABLE, 1);
-    map.add_gsub_pause(Some(record_pref));
+    map.add_gsub_pause_pure(Some(record_pref));
 
     // The orthographic unit shaping group.
     for tag in BASIC_FEATURES {
         map.enable_feature(Tag(tag), flags::MANUAL_ZWJ | flags::PER_SYLLABLE, 1);
     }
-    map.add_gsub_pause(Some(reorder));
-    map.add_gsub_pause(Some(clear_syllables));
+    map.add_gsub_pause_pure(Some(reorder));
+    map.add_gsub_pause_pure(Some(clear_syllables));
 
     // The topographical features.
     for tag in TOPOGRAPHICAL_FEATURES {
