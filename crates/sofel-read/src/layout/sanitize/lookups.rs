@@ -379,46 +379,50 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                     2 => (4, 3),
                     _ => return true,
                 };
-                let class_at = cw.saturating_mul(2).saturating_add(2);
-                let header = class_at
-                    .saturating_add(2)
-                    .saturating_add(cw.saturating_mul(2));
-                if data.len() < header {
-                    return false;
-                }
-                if TY == gpos::MARK_LIG {
-                    let classes = be::u16_at(data, class_at).unwrap_or(0);
-                    let second_at = class_at.saturating_add(2).saturating_add(cw);
-                    let lig_off = uint(data, second_at, cw).unwrap_or(0);
-                    let mut lig_ok = true;
-                    let lig_offsets = if lig_off != 0 {
-                        be::tail_at(data, be::to_usize(lig_off))
-                            .and_then(|d| counted(d, 0, w, w).ok().map(|(_, offs)| (d, offs)))
-                    } else {
-                        None
-                    };
-                    if let Some((lig_base, offs)) = lig_offsets {
-                        mark_lig_ok = true;
-                        lig_ok = take_rem(rem, offs.len())
-                            && offs.chunks_exact(w).all(|chunk| {
-                                uint(chunk, 0, w).is_some_and(|off| {
-                                    target(lig_base, off, |m| {
-                                        gpos::AnchorMatrix::new(m, classes, 2, w).is_ok_and(|mat| {
-                                            take_rem(
-                                                rem,
-                                                mat.rows()
-                                                    .saturating_mul(usize::from(mat.cols()))
-                                                    .saturating_mul(w),
+                if fmt == 2 || TY == gpos::MARK_LIG {
+                    let class_at = cw.saturating_mul(2).saturating_add(2);
+                    let header = class_at
+                        .saturating_add(2)
+                        .saturating_add(cw.saturating_mul(2));
+                    if data.len() < header {
+                        return false;
+                    }
+                    if TY == gpos::MARK_LIG {
+                        let classes = be::u16_at(data, class_at).unwrap_or(0);
+                        let second_at = class_at.saturating_add(2).saturating_add(cw);
+                        let lig_off = uint(data, second_at, cw).unwrap_or(0);
+                        let mut lig_ok = true;
+                        let lig_offsets = if lig_off != 0 {
+                            be::tail_at(data, be::to_usize(lig_off))
+                                .and_then(|d| counted(d, 0, w, w).ok().map(|(_, offs)| (d, offs)))
+                        } else {
+                            None
+                        };
+                        if let Some((lig_base, offs)) = lig_offsets {
+                            mark_lig_ok = true;
+                            lig_ok = take_rem(rem, offs.len())
+                                && offs.chunks_exact(w).all(|chunk| {
+                                    uint(chunk, 0, w).is_some_and(|off| {
+                                        target(lig_base, off, |m| {
+                                            gpos::AnchorMatrix::new(m, classes, 2, w).is_ok_and(
+                                                |mat| {
+                                                    take_rem(
+                                                        rem,
+                                                        mat.rows()
+                                                            .saturating_mul(usize::from(mat.cols()))
+                                                            .saturating_mul(w),
+                                                    )
+                                                },
                                             )
                                         })
                                     })
-                                })
-                            });
-                    } else if !take_rem(rem, 0) {
-                        lig_ok = false;
-                    }
-                    if !lig_ok {
-                        return false;
+                                });
+                        } else if !take_rem(rem, 0) {
+                            lig_ok = false;
+                        }
+                        if !lig_ok {
+                            return false;
+                        }
                     }
                 }
             }
@@ -1034,22 +1038,21 @@ fn marks_fmt1(
                     let Some(d) = m.get(usize::from(off)..) else {
                         break 'check false;
                     };
-                    if let Some(&[f0, f1, ..]) = d.first_chunk::<6>() {
+                    if let Some(ah) = d.first_chunk::<10>() {
+                        if u16::from_be_bytes([ah[0], ah[1]]) == 3
+                            && u32::from_be_bytes([ah[6], ah[7], ah[8], ah[9]]) != 0
+                        {
+                            let (dev_ok, new_rem) = anchor_fmt3_devices(d, ah, rem);
+                            rem = new_rem;
+                            if !dev_ok {
+                                break 'check false;
+                            }
+                        }
+                    } else if let Some(&[f0, f1, ..]) = d.first_chunk::<6>() {
                         match u16::from_be_bytes([f0, f1]) {
                             1 => {}
                             2 if d.len() < 8 => break 'check false,
-                            3 => {
-                                let Some(ah) = d.first_chunk::<10>() else {
-                                    break 'check false;
-                                };
-                                if [ah[6], ah[7], ah[8], ah[9]] != [0; 4] {
-                                    let (dev_ok, new_rem) = anchor_fmt3_devices(d, ah, rem);
-                                    rem = new_rem;
-                                    if !dev_ok {
-                                        break 'check false;
-                                    }
-                                }
-                            }
+                            3 => break 'check false,
                             _ => {}
                         }
                     } else {
@@ -1218,7 +1221,7 @@ fn anchor_fmt3(data: &[u8], rem: &mut usize) -> bool {
     let Some(hdr) = data.first_chunk::<10>() else {
         return false;
     };
-    if [hdr[6], hdr[7], hdr[8], hdr[9]] == [0; 4] {
+    if u32::from_be_bytes([hdr[6], hdr[7], hdr[8], hdr[9]]) == 0 {
         return true;
     }
     let (ok, new_rem) = anchor_fmt3_devices(data, hdr, *rem);
@@ -2264,5 +2267,81 @@ mod adr0493_tests {
             &mut rem
         ));
         assert_eq!(rem, 46);
+    }
+
+    #[test]
+    fn adr0496_i3_marks_fmt1_anchor_length_boundaries_and_budget() {
+        fn check_anchor_rem(
+            anchor: &[u8],
+            init_rem: usize,
+            expected_ok: bool,
+            expected_rem: usize,
+        ) {
+            let mut buf = [0u8; 40];
+            buf[..18].copy_from_slice(&[
+                0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0,
+                0, // fmt=1, covs=0, class=0, marks=12, base=0
+                0, 1, 0, 0, 0, 6, // markCount=1, class=0, anchorOff=6 -> m+6 = 18
+            ]);
+            let end = 18 + anchor.len();
+            if let Some(slot) = buf.get_mut(18..end) {
+                slot.copy_from_slice(anchor);
+            }
+            let data = buf.get(..end).unwrap_or(&[]);
+            let hdr = data.first_chunk::<12>().unwrap_or(&[0; 12]);
+            let mut rem = init_rem;
+            assert_eq!(
+                marks_fmt1(data, gpos::MARK_BASE, hdr, false, &mut rem),
+                expected_ok
+            );
+            assert_eq!(rem, expected_rem);
+        }
+
+        fn check_anchor(anchor: &[u8], expected_ok: bool, expected_rem: usize) {
+            check_anchor_rem(anchor, 40, expected_ok, expected_rem);
+        }
+
+        // Anchor fmt 1 (6B) at EOF and with >= 10B total must pass, deducting only mark row (4B).
+        check_anchor(&[0, 1, 0, 10, 0, 20], true, 36);
+        check_anchor(&[0, 1, 0, 10, 0, 20, 0, 0, 0, 0], true, 36);
+
+        // Anchor fmt 2: 7B must fail, 8B and 10B must pass.
+        check_anchor(&[0, 2, 0, 10, 0, 20, 0], false, 36);
+        check_anchor(&[0, 2, 0, 10, 0, 20, 0, 1], true, 36);
+        check_anchor(&[0, 2, 0, 10, 0, 20, 0, 1, 0, 0], true, 36);
+
+        // Anchor fmt 3: 9B must fail, 10B zero device passes, non-zero OOB fails, valid/under-budget device.
+        check_anchor(&[0, 3, 0, 10, 0, 20, 0, 0, 0], false, 36);
+        check_anchor(&[0, 3, 0, 10, 0, 20, 0, 0, 0, 0], true, 36);
+        check_anchor(&[0, 3, 0, 10, 0, 20, 0, 20, 0, 0], false, 36);
+        // x_off=10 -> Device(start=10, end=11, fmt=1, delta=0): size = 8B (rem 40 -> 36 -> 28).
+        let fmt3_with_dev = [0, 3, 0, 10, 0, 20, 0, 10, 0, 0, 0, 10, 0, 11, 0, 1, 0, 0];
+        check_anchor(&fmt3_with_dev, true, 28);
+        // Under-budget: mark row takes 4B (11 -> 7), Device needs 8B so take_rem drains rem -> 0.
+        check_anchor_rem(&fmt3_with_dev, 11, false, 0);
+
+        // Unknown anchor format (5) passes at both 2B and 10B.
+        check_anchor(&[0, 5], true, 36);
+        check_anchor(&[0, 5, 0, 0, 0, 0, 0, 0, 0, 0], true, 36);
+
+        // Short (< 12 bytes) vs exact 12-byte MARK_BASE / MARK_MARK subtable in subtable_body_const.
+        let short_hdr = [0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut rem = 40usize;
+        assert!(!subtable_body_const::<true, { gpos::MARK_BASE }>(
+            &short_hdr, &mut rem
+        ));
+        assert!(!subtable_body_const::<true, { gpos::MARK_MARK }>(
+            &short_hdr, &mut rem
+        ));
+        assert_eq!(rem, 40);
+
+        let exact_hdr = [0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(subtable_body_const::<true, { gpos::MARK_BASE }>(
+            &exact_hdr, &mut rem
+        ));
+        assert!(subtable_body_const::<true, { gpos::MARK_MARK }>(
+            &exact_hdr, &mut rem
+        ));
+        assert_eq!(rem, 40);
     }
 }

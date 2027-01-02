@@ -71,14 +71,21 @@ const MYM2: u32 = t(b"mym2");
 
 /// `hb_ot_old_tag_from_script`.
 fn old_tag_from_script(script: u32) -> u32 {
-    match &script.to_be_bytes() {
-        [0, 0, 0, 0] => DFLT,
-        b"Zmth" => MATH,
-        b"Hira" | b"Hrkt" => KANA,
-        b"Laoo" => t(b"lao "),
-        b"Yiii" => t(b"yi  "),
-        b"Nkoo" => t(b"nko "),
-        b"Vaii" => t(b"vai "),
+    const ZMTH: u32 = t(b"Zmth");
+    const HIRA: u32 = t(b"Hira");
+    const HRKT: u32 = t(b"Hrkt");
+    const LAOO: u32 = t(b"Laoo");
+    const YIII: u32 = t(b"Yiii");
+    const NKOO: u32 = t(b"Nkoo");
+    const VAII: u32 = t(b"Vaii");
+    match script {
+        0 => DFLT,
+        ZMTH => MATH,
+        HIRA | HRKT => KANA,
+        LAOO => t(b"lao "),
+        YIII => t(b"yi  "),
+        NKOO => t(b"nko "),
+        VAII => t(b"vai "),
         _ => script | 0x2000_0000,
     }
 }

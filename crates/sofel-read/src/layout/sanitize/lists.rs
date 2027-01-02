@@ -79,26 +79,29 @@ fn feature_rem(tag: u32, data: &[u8], rem: &mut usize) -> bool {
     if offset == 0 {
         return true;
     }
-    let tag = tag.to_be_bytes();
+    const SIZE: u32 = u32::from_be_bytes(*b"size");
+    const SS: u32 = u32::from_be_bytes([0, 0, b's', b's']);
+    const CV: u32 = u32::from_be_bytes([0, 0, b'c', b'v']);
     let params = data.get(usize::from(offset)..).unwrap_or_default();
-    match &tag {
-        b"size" => {
-            let (Some(design), Some(family), Some(name), Some(start), Some(end)) = (
-                u16_at(params, 0),
-                u16_at(params, 2),
-                u16_at(params, 4),
-                u16_at(params, 6),
-                u16_at(params, 8),
-            ) else {
-                return false;
-            };
-            design != 0
-                && ((family, name, start, end) == (0, 0, 0, 0)
-                    || ((start..=end).contains(&design) && (256..=32767).contains(&name)))
-        }
-        [b's', b's', _, _] => params.len() >= 4,
-        [b'c', b'v', _, _] => take_array(params, 12, 3, rem),
-        _ => true,
+    if tag == SIZE {
+        let (Some(design), Some(family), Some(name), Some(start), Some(end)) = (
+            u16_at(params, 0),
+            u16_at(params, 2),
+            u16_at(params, 4),
+            u16_at(params, 6),
+            u16_at(params, 8),
+        ) else {
+            return false;
+        };
+        design != 0
+            && ((family, name, start, end) == (0, 0, 0, 0)
+                || ((start..=end).contains(&design) && (256..=32767).contains(&name)))
+    } else if (tag >> 16) == SS {
+        params.len() >= 4
+    } else if (tag >> 16) == CV {
+        take_array(params, 12, 3, rem)
+    } else {
+        true
     }
 }
 
