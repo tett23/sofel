@@ -261,6 +261,16 @@ impl PairCache {
     }
 
     #[inline(always)]
+    pub(crate) fn raw_mark_slots(&self) -> &[(u64, MarkResult)] {
+        self.marks.raw_slots()
+    }
+
+    #[inline(always)]
+    pub(crate) fn probe_mark_slice(slots: &[(u64, MarkResult)], key: u64) -> Option<MarkResult> {
+        Slots::probe_slice(slots, key)
+    }
+
+    #[inline(always)]
     pub(crate) fn get(&self, key: u64) -> Option<PairResult> {
         self.slots.get(key)
     }

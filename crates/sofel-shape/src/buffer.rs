@@ -483,40 +483,68 @@ pub(crate) struct ColdInfo {
 /// what reordering in a syllable needs, for less than a call to `memmove`.
 const SHORT_ROTATION: (usize, usize) = (16, 2);
 
+#[inline(always)]
+fn rotate_right_1_short<T: Copy>(s: &mut [T]) {
+    let Some(&last) = s.last() else { return };
+    let mut carry = last;
+    for item in s.iter_mut() {
+        core::mem::swap(item, &mut carry);
+    }
+}
+
+#[inline(always)]
+fn rotate_right_2_short<T: Copy>(s: &mut [T]) {
+    let n = s.len();
+    let (Some(&a), Some(&b)) = (s.get(n.wrapping_sub(2)), s.get(n.wrapping_sub(1))) else {
+        return;
+    };
+    let (mut c0, mut c1) = (a, b);
+    for item in s.iter_mut() {
+        core::mem::swap(item, &mut c0);
+        core::mem::swap(&mut c0, &mut c1);
+    }
+}
+
+#[inline(always)]
+fn rotate_right_1_long<T: Copy>(s: &mut [T]) {
+    let len = s.len();
+    let Some(&last) = s.last() else { return };
+    s.copy_within(..len.wrapping_sub(1), 1);
+    if let Some(first) = s.first_mut() {
+        *first = last;
+    }
+}
+
 /// `<[T]>::rotate_right`, fast for a short slice.
+#[cfg(test)]
 #[inline]
 fn rotate_right<T: Copy>(s: &mut [T], k: usize) {
     let len = s.len();
     if len <= 1 || k == 0 {
         return;
     }
+    let k = if k < len {
+        k
+    } else {
+        let Some(r) = k.checked_rem(len) else { return };
+        r
+    };
+    if k == 0 {
+        return;
+    }
     if k == 1 {
         if len <= SHORT_ROTATION.0 {
-            let Some(&last) = s.last() else { return };
-            let mut carry = last;
-            for item in s.iter_mut() {
-                core::mem::swap(item, &mut carry);
-            }
-            return;
-        }
-        let Some(&last) = s.last() else { return };
-        s.copy_within(..len.wrapping_sub(1), 1);
-        if let Some(first) = s.first_mut() {
-            *first = last;
+            rotate_right_1_short(s);
+        } else {
+            rotate_right_1_long(s);
         }
         return;
     }
-    if len > SHORT_ROTATION.0 || k > SHORT_ROTATION.1 {
-        s.rotate_right(k);
+    if k == 2 && len <= SHORT_ROTATION.0 {
+        rotate_right_2_short(s);
         return;
     }
-    for _ in 0..k {
-        let Some(&last) = s.last() else { return };
-        let mut carry = last;
-        for item in s.iter_mut() {
-            core::mem::swap(item, &mut carry);
-        }
-    }
+    s.rotate_right(k);
 }
 
 /// `<[T]>::rotate_left`, fast for a short slice.
@@ -700,6 +728,24 @@ impl SoaColumns {
         if src_start >= end || dst.saturating_add(end.saturating_sub(src_start)) > len {
             return;
         }
+        if dst == src_start {
+            return;
+        }
+        let n = end.wrapping_sub(src_start);
+        if n <= 4 {
+            if dst < src_start {
+                for i in 0..n {
+                    self.copy_item(dst.wrapping_add(i), src_start.wrapping_add(i));
+                }
+            } else {
+                let mut i = n;
+                while i > 0 {
+                    i = i.wrapping_sub(1);
+                    self.copy_item(dst.wrapping_add(i), src_start.wrapping_add(i));
+                }
+            }
+            return;
+        }
         self.codepoints.copy_within(src_start..end, dst);
         self.masks.copy_within(src_start..end, dst);
         self.glyph_props.copy_within(src_start..end, dst);
@@ -790,25 +836,45 @@ impl SoaColumns {
         if start >= end {
             return;
         }
-        if end.wrapping_sub(start) > 1 {
-            self.reordered = true;
+        let len = end.wrapping_sub(start);
+        if len <= 1 {
+            return;
         }
-        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
-            if let Some(s) = v.get_mut(start..end) {
-                s.reverse();
+        self.reordered = true;
+        let (Some(cp), Some(mk), Some(cl), Some(gp), Some(up), Some(sy), Some(cd)) = (
+            self.codepoints.get_mut(start..end),
+            self.masks.get_mut(start..end),
+            self.clusters.get_mut(start..end),
+            self.glyph_props.get_mut(start..end),
+            self.unicode_props.get_mut(start..end),
+            self.syllables.get_mut(start..end),
+            self.cold.get_mut(start..end),
+        ) else {
+            return;
+        };
+        if len <= 32 {
+            let mut lo = 0usize;
+            let mut hi = len.wrapping_sub(1);
+            while lo < hi {
+                cp.swap(lo, hi);
+                mk.swap(lo, hi);
+                cl.swap(lo, hi);
+                gp.swap(lo, hi);
+                up.swap(lo, hi);
+                sy.swap(lo, hi);
+                cd.swap(lo, hi);
+                lo = lo.wrapping_add(1);
+                hi = hi.wrapping_sub(1);
             }
+            return;
         }
-        for v in [&mut self.glyph_props, &mut self.unicode_props] {
-            if let Some(s) = v.get_mut(start..end) {
-                s.reverse();
-            }
-        }
-        if let Some(s) = self.syllables.get_mut(start..end) {
-            s.reverse();
-        }
-        if let Some(s) = self.cold.get_mut(start..end) {
-            s.reverse();
-        }
+        cp.reverse();
+        mk.reverse();
+        cl.reverse();
+        gp.reverse();
+        up.reverse();
+        sy.reverse();
+        cd.reverse();
     }
 
     pub(crate) fn rotate_left(&mut self, start: usize, end: usize, k: usize) {
@@ -844,25 +910,67 @@ impl SoaColumns {
             return;
         }
         let len = end.wrapping_sub(start);
-        if len > 1 {
-            self.reordered = true;
+        if len <= 1 {
+            return;
         }
-        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
-            if let Some(s) = v.get_mut(start..end) {
-                rotate_right(s, k);
+        self.reordered = true;
+        let k = if k < len {
+            k
+        } else {
+            let Some(r) = k.checked_rem(len) else { return };
+            r
+        };
+        if k == 0 {
+            return;
+        }
+        let (Some(cp), Some(mk), Some(cl), Some(gp), Some(up), Some(sy), Some(cd)) = (
+            self.codepoints.get_mut(start..end),
+            self.masks.get_mut(start..end),
+            self.clusters.get_mut(start..end),
+            self.glyph_props.get_mut(start..end),
+            self.unicode_props.get_mut(start..end),
+            self.syllables.get_mut(start..end),
+            self.cold.get_mut(start..end),
+        ) else {
+            return;
+        };
+        if k == 1 {
+            if len <= SHORT_ROTATION.0 {
+                rotate_right_1_short(cp);
+                rotate_right_1_short(mk);
+                rotate_right_1_short(cl);
+                rotate_right_1_short(gp);
+                rotate_right_1_short(up);
+                rotate_right_1_short(sy);
+                rotate_right_1_short(cd);
+            } else {
+                rotate_right_1_long(cp);
+                rotate_right_1_long(mk);
+                rotate_right_1_long(cl);
+                rotate_right_1_long(gp);
+                rotate_right_1_long(up);
+                rotate_right_1_long(sy);
+                rotate_right_1_long(cd);
             }
+            return;
         }
-        for v in [&mut self.glyph_props, &mut self.unicode_props] {
-            if let Some(s) = v.get_mut(start..end) {
-                rotate_right(s, k);
-            }
+        if k == 2 && len <= SHORT_ROTATION.0 {
+            rotate_right_2_short(cp);
+            rotate_right_2_short(mk);
+            rotate_right_2_short(cl);
+            rotate_right_2_short(gp);
+            rotate_right_2_short(up);
+            rotate_right_2_short(sy);
+            rotate_right_2_short(cd);
+            return;
         }
-        if let Some(s) = self.syllables.get_mut(start..end) {
-            rotate_right(s, k);
-        }
-        if let Some(s) = self.cold.get_mut(start..end) {
-            rotate_right(s, k);
-        }
+        cp.rotate_right(k);
+        mk.rotate_right(k);
+        cl.rotate_right(k);
+        gp.rotate_right(k);
+        up.rotate_right(k);
+        sy.rotate_right(k);
+        cd.rotate_right(k);
     }
 
     pub(crate) fn swap_items(&mut self, a: usize, b: usize) {
@@ -4507,6 +4615,134 @@ mod tests {
                 b.rotate_left(k);
                 assert_eq!(a, b);
             }
+        }
+    }
+
+    #[test]
+    fn adr0492_i3_soa_columns_rotate_reverse_copy_within_parity() {
+        use super::{ColdInfo, SoaColumns};
+
+        let make_soa = |n: usize| -> SoaColumns {
+            let mut soa = SoaColumns::default();
+            for i in 0..n {
+                let v = u32::try_from(i).unwrap_or(0);
+                let b = u8::try_from(i & 0xFF).unwrap_or(0);
+                let h = u16::try_from(i & 0xFFFF).unwrap_or(0);
+                soa.codepoints.push(1000u32.wrapping_add(v));
+                soa.masks.push(0x1000_0000u32.wrapping_add(v));
+                soa.clusters.push(2000u32.wrapping_add(v));
+                soa.glyph_props.push(h);
+                soa.unicode_props.push(h.wrapping_add(100));
+                soa.syllables.push(b);
+                soa.cold.push(ColdInfo {
+                    glyph_index: v.wrapping_add(3000),
+                    lig_props: b.wrapping_add(1),
+                    shaper_category: b.wrapping_add(2),
+                    shaper_position: b.wrapping_add(3),
+                    shaper_aux: b.wrapping_add(4),
+                });
+            }
+            soa
+        };
+
+        let snapshot = |soa: &SoaColumns| -> Vec<(u32, u32, u32, u16, u16, u8, ColdInfo)> {
+            (0..soa.len())
+                .map(|i| {
+                    (
+                        soa.codepoints.get(i).copied().unwrap_or(0),
+                        soa.masks.get(i).copied().unwrap_or(0),
+                        soa.clusters.get(i).copied().unwrap_or(0),
+                        soa.glyph_props.get(i).copied().unwrap_or(0),
+                        soa.unicode_props.get(i).copied().unwrap_or(0),
+                        soa.syllables.get(i).copied().unwrap_or(0),
+                        soa.cold.get(i).copied().unwrap_or_default(),
+                    )
+                })
+                .collect()
+        };
+
+        for len in [0usize, 1, 2, 3, 15, 16, 17] {
+            for k in [0usize, 1, 2, 3, len, len.wrapping_add(1)] {
+                let mut soa = make_soa(len);
+                let mut expected = snapshot(&soa);
+                soa.rotate_right(0, len, k);
+                if len > 0 {
+                    expected.rotate_right(k.checked_rem(len).unwrap_or(0));
+                }
+                assert_eq!(snapshot(&soa), expected, "rotate_right len={len} k={k}");
+            }
+        }
+
+        // Subrange rotate_right inside larger buffer, plus end > soa.len() clamping and reordered flag.
+        for (start, end, k) in [
+            (2usize, 18, 2),
+            (3, 19, 1),
+            (1, 18, 2),
+            (0, 2, 5),
+            (20, 30, 2),
+        ] {
+            let mut soa = make_soa(24);
+            let mut expected = snapshot(&soa);
+            soa.rotate_right(start, end, k);
+            let clamped_end = end.min(expected.len());
+            if let Some(sub) = expected.get_mut(start..clamped_end)
+                && !sub.is_empty()
+            {
+                let slen = sub.len();
+                let rem = k.checked_rem(slen).unwrap_or(0);
+                sub.rotate_right(rem);
+                assert_eq!(soa.reordered, slen > 1 && rem != 0);
+            } else {
+                assert!(!soa.reordered);
+            }
+            assert_eq!(snapshot(&soa), expected);
+        }
+
+        // reverse_range across short (<= 32) and long (> 32) boundaries and end > soa.len().
+        for len in [0usize, 1, 2, 31, 32, 33] {
+            let mut soa = make_soa(len.wrapping_add(4));
+            let mut expected = snapshot(&soa);
+            soa.reverse_range(2, 2usize.wrapping_add(len));
+            if let Some(sub) = expected.get_mut(2..2usize.wrapping_add(len)) {
+                sub.reverse();
+            }
+            assert_eq!(snapshot(&soa), expected, "reverse_range len={len}");
+            assert_eq!(soa.reordered, len > 1);
+        }
+        {
+            let mut soa = make_soa(10);
+            let mut expected = snapshot(&soa);
+            soa.reverse_range(6, 20);
+            if let Some(sub) = expected.get_mut(6..10) {
+                sub.reverse();
+            }
+            assert_eq!(snapshot(&soa), expected);
+            assert!(soa.reordered);
+        }
+
+        // copy_within for n = 0..=5 (forward overlap, backward overlap, equal, disjoint, and end > len).
+        for n in 0usize..=5 {
+            for (src_start, dst) in [(2usize, 0), (2, 1), (2, 2), (2, 3), (2, 4), (0, 6)] {
+                let src_end = src_start.wrapping_add(n);
+                let mut soa = make_soa(14);
+                let mut expected = snapshot(&soa);
+                soa.copy_within(src_start, src_end, dst);
+                expected.copy_within(src_start..src_end, dst);
+                assert_eq!(
+                    snapshot(&soa),
+                    expected,
+                    "copy_within n={n} src={src_start} dst={dst}"
+                );
+                assert!(!soa.reordered);
+            }
+        }
+        {
+            let mut soa = make_soa(8);
+            let mut expected = snapshot(&soa);
+            soa.copy_within(5, 20, 1);
+            expected.copy_within(5..8, 1);
+            assert_eq!(snapshot(&soa), expected);
+            assert!(!soa.reordered);
         }
     }
 

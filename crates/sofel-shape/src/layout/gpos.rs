@@ -1139,9 +1139,21 @@ pub(super) fn mark_target(
     kind: Kept,
 ) -> MarkTarget {
     let idx = c.buffer.idx;
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
     if kind == Kept::MarkMark {
-        c.iter_reset_fast(Which::Input, idx);
         let props = c.lookup_props & !IGNORE_FLAGS;
+        if !has_di && props == 0 && idx > 0 {
+            let on = idx.wrapping_sub(1);
+            let soa = &c.buffer.soa;
+            if (soa.masks.get(on).copied().unwrap_or(0) & c.lookup_mask) != 0
+                && soa.is_mark_at(on)
+                && marks_go_together(c.buffer, idx, on)
+            {
+                return MarkTarget::At { on, component: 0 };
+            }
+            return MarkTarget::None;
+        }
+        c.iter_reset_fast(Which::Input, idx);
         c.iter_input.set_lookup_props(props);
         if c.iter_prev(Which::Input).is_err() {
             return MarkTarget::None;
@@ -1152,6 +1164,25 @@ pub(super) fn mark_target(
         } else {
             MarkTarget::None
         };
+    }
+    if !has_di && idx > 0 {
+        let at = idx.wrapping_sub(1);
+        let soa = &c.buffer.soa;
+        let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+        if (u32::from(gp) & IGNORE_MARKS) == 0
+            && (soa.masks.get(at).copied().unwrap_or(0) & c.lookup_mask) != 0
+            && !soa.multiplied_at(at)
+        {
+            c.last_base = Some(at);
+            c.last_base_until = idx;
+            let id = soa.lig_id_at(at);
+            let component = if kind == Kept::MarkLig && id != 0 && id == soa.lig_id_at(idx) {
+                soa.lig_comp_at(idx)
+            } else {
+                0
+            };
+            return MarkTarget::At { on: at, component };
+        }
     }
     // What a glyph out of a multiple substitution is depends on the
     // subtable's coverage.
@@ -1365,7 +1396,18 @@ fn place_mark(
     let idx = c.buffer.idx;
     let direction = c.buffer.direction;
     let len = c.buffer.len;
-    let base_offset = resolve_cross_offset(c.buffer.pos.range(0, len), glyph_pos, direction, false);
+    let horizontal = direction.is_horizontal();
+    let base_offset = match c.buffer.pos.v.get(..len).and_then(|s| s.get(glyph_pos)) {
+        Some(p) if (p.attach_type & ATTACH_TYPE_CURSIVE) == 0 || p.attach_chain == 0 => {
+            if horizontal {
+                p.y_offset
+            } else {
+                p.x_offset
+            }
+        }
+        Some(_) => resolve_cross_offset(c.buffer.pos.range(0, len), glyph_pos, direction, false),
+        None => 0,
+    };
     let chain = i64::try_from(glyph_pos)
         .unwrap_or(0)
         .wrapping_sub(i64::try_from(idx).unwrap_or(0));
