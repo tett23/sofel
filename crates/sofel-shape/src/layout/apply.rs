@@ -1678,6 +1678,8 @@ fn build_lazy_gsub_entry<'a>(
             rule_meta: crate::buffer::RULE_META_UNSET,
             chain_set_off: 0,
             chain_set_len: 0,
+            ab1_off: 0,
+            ab1_len: 0,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -1761,6 +1763,8 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
             rule_meta: crate::buffer::RULE_META_UNSET,
             chain_set_off: 0,
             chain_set_len: 0,
+            ab1_off: 0,
+            ab1_len: 0,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -2541,6 +2545,1031 @@ fn add_rules_mask(
     rules.add_mask_with(list, side, bytes, neighbour, whole)
 }
 
+#[inline(never)]
+fn ab1_maybe_compile<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
+    sub_start: usize,
+    subtable: u16,
+    set_index: u16,
+) -> Option<u32> {
+    let sc_idx = sub_start.wrapping_add(usize::from(subtable));
+    let set_idx = usize::from(set_index);
+    let sub = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        rules_subtable(c.plan, lc, c.table, sub_start, u32::from(subtable))?
+    };
+    let rules::Subtable::Chain(ChainedSequenceContext::Classes {
+        backtrack_class_def,
+        input_class_def,
+        lookahead_class_def,
+        rule_sets,
+        ..
+    }) = sub
+    else {
+        return None;
+    };
+    let set_count = rule_sets.len();
+    if set_idx >= set_count {
+        return None;
+    }
+    if set_count > super::context_trie::MAX_AB1_SETS_PER_SUBTABLE {
+        if let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+            && let Some(sc) = lc.subtables.get_mut(sc_idx)
+        {
+            sc.ab1_len = super::context_trie::AB1_DISABLED;
+        }
+        return None;
+    }
+    let shape_count = c.buffer.shape_count;
+    let slot_idx = {
+        let lc = c.buffer.lazy_cache.as_deref_mut()?;
+        let sc = lc.subtables.get_mut(sc_idx)?;
+        if sc.ab1_len == super::context_trie::AB1_DISABLED {
+            return None;
+        }
+        if sc.ab1_len == 0 {
+            let off = lc.ab1.slots.len();
+            if off
+                .checked_add(set_count)
+                .is_none_or(|n| n > super::context_trie::MAX_AB1_SLOTS)
+            {
+                sc.ab1_len = super::context_trie::AB1_DISABLED;
+                return None;
+            }
+            let (Ok(off_u32), Ok(len_u32)) = (u32::try_from(off), u32::try_from(set_count)) else {
+                sc.ab1_len = super::context_trie::AB1_DISABLED;
+                return None;
+            };
+            lc.ab1.slots.resize(off.saturating_add(set_count), 0);
+            sc.ab1_off = off_u32;
+            sc.ab1_len = len_u32;
+        }
+        if set_idx >= sc.ab1_len as usize {
+            return None;
+        }
+        let slot_idx = (sc.ab1_off as usize).wrapping_add(set_idx);
+        let cur = lc.ab1.slots.get_mut(slot_idx)?;
+        if shape_count == 0 {
+            let next = cur.saturating_add(1);
+            *cur = next;
+            if next < super::context_trie::AB1_COLD_COMPILE_HITS {
+                return None;
+            }
+        }
+        slot_idx
+    };
+
+    let Ok(Some(set)) = rule_sets.get(set_idx) else {
+        if let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+            && let Some(slot) = lc.ab1.slots.get_mut(slot_idx)
+        {
+            *slot = super::context_trie::AB1_UNSUPPORTED;
+        }
+        return None;
+    };
+    let (bt_cd_idx, in_cd_idx, la_cd_idx) = {
+        let lc = c.buffer.lazy_cache.as_deref_mut()?;
+        let meta = lc
+            .subtables
+            .get(sc_idx)
+            .and_then(|sc| {
+                sc.rule_meta
+                    .checked_sub(crate::buffer::RULE_META_CLASSES_BASE)
+            })
+            .and_then(|idx| lc.rule_class_metas.get(idx as usize))
+            .copied();
+        match meta {
+            Some(m) => (m.bt_cd_idx, m.in_cd_idx, m.la_cd_idx),
+            None => (
+                lc.ensure_class_def(&backtrack_class_def),
+                lc.ensure_class_def(&input_class_def),
+                lc.ensure_class_def(&lookahead_class_def),
+            ),
+        }
+    };
+    let raw_bytes = if c.table == GSUB {
+        c.plan.layout.gsub.raw_bytes
+    } else {
+        c.plan.layout.gpos.raw_bytes
+    };
+    let lc = c.buffer.lazy_cache.as_deref_mut()?;
+    let compiled = lc
+        .ab1
+        .try_compile_chain_lut2d(
+            raw_bytes,
+            &set,
+            bt_cd_idx,
+            backtrack_class_def.data().is_empty(),
+            la_cd_idx,
+            lookahead_class_def.data().is_empty(),
+        )
+        .or_else(|| {
+            lc.ab1.try_compile_chain_fore_trie(
+                raw_bytes,
+                &set,
+                in_cd_idx,
+                input_class_def.data().is_empty(),
+                la_cd_idx,
+                lookahead_class_def.data().is_empty(),
+                super::context_trie::MIN_FORE_TRIE_RULES,
+            )
+        });
+
+    let tag = compiled.unwrap_or(super::context_trie::AB1_UNSUPPORTED);
+    if let Some(slot) = lc.ab1.slots.get_mut(slot_idx) {
+        *slot = tag;
+    }
+    compiled
+}
+
+#[inline(never)]
+fn apply_ab1_lut2d<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
+    lut_idx: u32,
+    subtable: u16,
+) -> Option<bool> {
+    let lut = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.ab1.luts.get(lut_idx as usize))
+        .copied()?;
+    let has_di = (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
+    let lprops = c.lookup_props;
+    if lprops != 0 {
+        c.prepare_mark_set_if_needed();
+    }
+    let idx = c.buffer.idx;
+    let len = c.buffer.len;
+    let bl = c.buffer.backtrack_len();
+    let per_syl = c.table == GSUB && c.per_syllable;
+    if has_di {
+        c.ensure_iter_context();
+    }
+    let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+    let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+    let simple_fast = lprops == 0 && !per_syl && !has_di;
+    let gdef = &c.plan.layout.gdef;
+
+    let b = &mut *c.buffer;
+    let links = &mut b.skip_links;
+    let soa = &b.soa;
+    let out_soa = if b.have_separate_output {
+        &b.out_soa
+    } else {
+        &b.soa
+    };
+    let lc = b.lazy_cache.as_deref()?;
+    let mark_pages = Some(&lc.mark_pages);
+
+    let syl = if per_syl {
+        soa.syllables.get(idx).copied().unwrap_or(0)
+    } else {
+        0
+    };
+    let syl_limit = if per_syl && syl != 0 && !has_di {
+        let mut k = idx.wrapping_add(1);
+        let syls = soa.syllables.get(..len).unwrap_or_default();
+        while k < len && syls.get(k).copied() == Some(syl) {
+            k = k.wrapping_add(1);
+        }
+        k
+    } else {
+        len
+    };
+
+    let (cp_a, cp_b, start_index, end_index) = match lut.kind {
+        super::context_trie::Lut2dKind::La2 => {
+            let (p1, p2) = if simple_fast {
+                let p1 = idx.wrapping_add(1);
+                let p2 = idx.wrapping_add(2);
+                if p2 >= len {
+                    return Some(false);
+                }
+                if soa.masks.get(p1).copied().unwrap_or(0) == 0
+                    || soa.masks.get(p2).copied().unwrap_or(0) == 0
+                {
+                    return Some(false);
+                }
+                (p1, p2)
+            } else {
+                let n1 = idx.wrapping_add(1);
+                if n1 >= syl_limit {
+                    return Some(false);
+                }
+                let Some(p1) = step_fore_kept(gdef, mark_pages, lprops, n1, syl_limit, soa, links)
+                else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        soa,
+                        p1,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok1 = !has_di
+                    || !per_syl
+                    || syl == 0
+                    || soa.syllables.get(p1).copied().unwrap_or(0) == syl;
+                if !syl_ok1 || soa.masks.get(p1).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                let n2 = p1.wrapping_add(1);
+                if n2 >= syl_limit {
+                    return Some(false);
+                }
+                let Some(p2) = step_fore_kept(gdef, mark_pages, lprops, n2, syl_limit, soa, links)
+                else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        soa,
+                        p2,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok2 = !has_di
+                    || !per_syl
+                    || syl == 0
+                    || soa.syllables.get(p2).copied().unwrap_or(0) == syl;
+                if !syl_ok2 || soa.masks.get(p2).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                (p1, p2)
+            };
+            (
+                soa.codepoints.get(p1).copied().unwrap_or(0),
+                soa.codepoints.get(p2).copied().unwrap_or(0),
+                bl,
+                p2.wrapping_add(1),
+            )
+        }
+        super::context_trie::Lut2dKind::Bt1La1 => {
+            let (p0, n0) = if simple_fast {
+                if bl == 0 || idx.wrapping_add(1) >= len {
+                    return Some(false);
+                }
+                let p0 = bl.wrapping_sub(1);
+                let n0 = idx.wrapping_add(1);
+                if out_soa.masks.get(p0).copied().unwrap_or(0) == 0
+                    || soa.masks.get(n0).copied().unwrap_or(0) == 0
+                {
+                    return Some(false);
+                }
+                (p0, n0)
+            } else {
+                if bl == 0 || idx.wrapping_add(1) >= syl_limit {
+                    return Some(false);
+                }
+                let Some(p0) =
+                    step_back_kept(gdef, mark_pages, lprops, bl.wrapping_sub(1), out_soa, links)
+                else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        out_soa,
+                        p0,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok =
+                    !per_syl || syl == 0 || out_soa.syllables.get(p0).copied().unwrap_or(0) == syl;
+                if !syl_ok || out_soa.masks.get(p0).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                let Some(n0) = step_fore_kept(
+                    gdef,
+                    mark_pages,
+                    lprops,
+                    idx.wrapping_add(1),
+                    syl_limit,
+                    soa,
+                    links,
+                ) else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        soa,
+                        n0,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok_n = !has_di
+                    || !per_syl
+                    || syl == 0
+                    || soa.syllables.get(n0).copied().unwrap_or(0) == syl;
+                if !syl_ok_n || soa.masks.get(n0).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                (p0, n0)
+            };
+            (
+                out_soa.codepoints.get(p0).copied().unwrap_or(0),
+                soa.codepoints.get(n0).copied().unwrap_or(0),
+                p0,
+                n0.wrapping_add(1),
+            )
+        }
+        super::context_trie::Lut2dKind::Bt2 => {
+            let (p0, p1) = if simple_fast {
+                if bl < 2 {
+                    return Some(false);
+                }
+                let p0 = bl.wrapping_sub(1);
+                let p1 = bl.wrapping_sub(2);
+                if out_soa.masks.get(p0).copied().unwrap_or(0) == 0
+                    || out_soa.masks.get(p1).copied().unwrap_or(0) == 0
+                {
+                    return Some(false);
+                }
+                (p0, p1)
+            } else {
+                if bl < 2 {
+                    return Some(false);
+                }
+                let Some(p0) =
+                    step_back_kept(gdef, mark_pages, lprops, bl.wrapping_sub(1), out_soa, links)
+                else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        out_soa,
+                        p0,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok0 =
+                    !per_syl || syl == 0 || out_soa.syllables.get(p0).copied().unwrap_or(0) == syl;
+                if !syl_ok0 || out_soa.masks.get(p0).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                if p0 == 0 {
+                    return Some(false);
+                }
+                let Some(p1) =
+                    step_back_kept(gdef, mark_pages, lprops, p0.wrapping_sub(1), out_soa, links)
+                else {
+                    return Some(false);
+                };
+                if has_di
+                    && may_skip_kept_flags(
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        out_soa,
+                        p1,
+                    ) == Skip::Maybe
+                {
+                    return None;
+                }
+                let syl_ok1 =
+                    !per_syl || syl == 0 || out_soa.syllables.get(p1).copied().unwrap_or(0) == syl;
+                if !syl_ok1 || out_soa.masks.get(p1).copied().unwrap_or(0) == 0 {
+                    return Some(false);
+                }
+                (p0, p1)
+            };
+            (
+                out_soa.codepoints.get(p0).copied().unwrap_or(0),
+                out_soa.codepoints.get(p1).copied().unwrap_or(0),
+                p1,
+                idx.wrapping_add(1),
+            )
+        }
+    };
+
+    let cls_a = super::context_trie::ab1_class_of(&lc.class_defs, lut.a_cd_idx, cp_a);
+    let cls_b = super::context_trie::ab1_class_of(&lc.class_defs, lut.b_cd_idx, cp_b);
+    if cls_a >= usize::from(lut.a_len) || cls_b >= usize::from(lut.b_len) {
+        return Some(false);
+    }
+    let cell_idx = (lut.cells_start as usize)
+        .wrapping_add(cls_a.wrapping_mul(usize::from(lut.b_len)))
+        .wrapping_add(cls_b);
+    let rule_rel = lc.ab1.lut_cells.get(cell_idx).copied()?;
+    if rule_rel == u16::MAX {
+        return Some(false);
+    }
+    let rule = lc
+        .ab1
+        .rules
+        .get((lut.rules_start as usize).wrapping_add(usize::from(rule_rel)))
+        .copied()?;
+
+    let raw_bytes = if c.table == GSUB {
+        c.plan.layout.gsub.raw_bytes
+    } else {
+        c.plan.layout.gpos.raw_bytes
+    };
+    let records = if rule.rec_bytes == 0 {
+        LookupRecords::from_bytes(&[])
+    } else {
+        lookup_records_slice(raw_bytes, rule.rec_off, u32::from(rule.rec_bytes))?
+    };
+    c.subtable_index = Some(usize::from(subtable));
+    c.buffer
+        .unsafe_to_break_from_outbuffer(start_index, end_index);
+    let mut positions = [idx];
+    apply_lookup_from_slice(
+        c,
+        1,
+        LookupSource::Slice(records),
+        idx.wrapping_add(1),
+        &mut positions,
+    );
+    Some(true)
+}
+
+struct Ab1TrieSearch<'a> {
+    gdef: &'a super::Gdef<'a>,
+    mark_pages: Option<&'a super::MarkSetPages>,
+    soa: &'a SoaColumns,
+    links: &'a mut SkipLinks,
+    lc: &'a LazyLayoutCache,
+    trie: super::context_trie::Ab1Trie,
+    lprops: u32,
+    syl_limit: usize,
+    in_mask: u32,
+    syl: u8,
+    per_syl: bool,
+    has_di: bool,
+    ctx_ignore_zwnj: bool,
+    ctx_ignore_zwj: bool,
+    ctx_ignore_hidden: bool,
+    in_ignore_zwnj: bool,
+    in_ignore_zwj: bool,
+    in_ignore_hidden: bool,
+    in_pos: [u32; super::context_trie::AB1_CAP + 1],
+    in_sym: [u16; super::context_trie::AB1_CAP],
+    in_ready: u16,
+    in_fail: u16,
+    la_pos: [u32; super::context_trie::AB1_CAP],
+    la_sym: [u16; super::context_trie::AB1_CAP],
+    la_ready: u16,
+    la_fail: u16,
+    la_in_done: u8,
+    saw_skip_maybe: bool,
+    best_rule: u16,
+    best_in_len: u8,
+    best_in_end: usize,
+    best_end: usize,
+}
+
+impl<'a> Ab1TrieSearch<'a> {
+    #[inline(always)]
+    fn find_edge(
+        edges: &[super::context_trie::Ab1Edge],
+        sym: u16,
+    ) -> Option<super::context_trie::Ab1Edge> {
+        if edges.len() <= 8 {
+            for &e in edges {
+                if e.sym == sym {
+                    return Some(e);
+                }
+                if e.sym > sym {
+                    break;
+                }
+            }
+            None
+        } else {
+            let idx = edges.binary_search_by_key(&sym, |e| e.sym).ok()?;
+            edges.get(idx).copied()
+        }
+    }
+
+    fn ensure_in(&mut self, step: u8) -> Option<(usize, u16)> {
+        let s = usize::from(step);
+        if s >= super::context_trie::AB1_CAP {
+            return None;
+        }
+        let bit = 1u16 << s;
+        if (self.in_ready & bit) != 0 {
+            let p = self.in_pos.get(s.wrapping_add(1)).copied()? as usize;
+            let sym = self.in_sym.get(s).copied()?;
+            return Some((p, sym));
+        }
+        if (self.in_fail & bit) != 0 {
+            return None;
+        }
+        let prev = self.in_pos.get(s).copied()? as usize;
+        let next = prev.wrapping_add(1);
+        if next >= self.syl_limit {
+            self.in_fail |= bit;
+            return None;
+        }
+        let Some(p) = step_fore_kept(
+            self.gdef,
+            self.mark_pages,
+            self.lprops,
+            next,
+            self.syl_limit,
+            self.soa,
+            self.links,
+        ) else {
+            self.in_fail |= bit;
+            return None;
+        };
+        if self.has_di
+            && may_skip_kept_flags(
+                self.in_ignore_zwnj,
+                self.in_ignore_zwj,
+                self.in_ignore_hidden,
+                self.soa,
+                p,
+            ) == Skip::Maybe
+        {
+            self.saw_skip_maybe = true;
+            return None;
+        }
+        if self.has_di
+            && self.per_syl
+            && self.syl != 0
+            && self.soa.syllables.get(p).copied().unwrap_or(0) != self.syl
+        {
+            self.in_fail |= bit;
+            return None;
+        }
+        if (self.soa.masks.get(p).copied().unwrap_or(0) & self.in_mask) == 0 {
+            self.in_fail |= bit;
+            return None;
+        }
+        let lp = self.soa.lig_props_at(p);
+        if (lp >> 5) != 0 && (lp & crate::buffer::IS_LIG_BASE) == 0 && (lp & 0x0F) != 0 {
+            self.in_fail |= bit;
+            return None;
+        }
+        let cp = self.soa.codepoints.get(p).copied().unwrap_or(0);
+        let sym_usize =
+            super::context_trie::ab1_class_of(&self.lc.class_defs, self.trie.in_cd_idx, cp);
+        let Ok(sym) = u16::try_from(sym_usize) else {
+            self.in_fail |= bit;
+            return None;
+        };
+        let Ok(p_u32) = u32::try_from(p) else {
+            self.in_fail |= bit;
+            return None;
+        };
+        if let Some(slot) = self.in_pos.get_mut(s.wrapping_add(1)) {
+            *slot = p_u32;
+        }
+        if let Some(slot) = self.in_sym.get_mut(s) {
+            *slot = sym;
+        }
+        self.in_ready |= bit;
+        Some((p, sym))
+    }
+
+    fn ensure_la(&mut self, in_done: u8, step: u8) -> Option<(usize, u16)> {
+        let s = usize::from(step);
+        if s >= super::context_trie::AB1_CAP {
+            return None;
+        }
+        if self.la_in_done != in_done {
+            self.la_in_done = in_done;
+            self.la_ready = 0;
+            self.la_fail = 0;
+        }
+        let bit = 1u16 << s;
+        if (self.la_ready & bit) != 0 {
+            let p = self.la_pos.get(s).copied()? as usize;
+            let sym = self.la_sym.get(s).copied()?;
+            return Some((p, sym));
+        }
+        if (self.la_fail & bit) != 0 {
+            return None;
+        }
+        for k in 0..=s {
+            let kbit = 1u16 << k;
+            if (self.la_ready & kbit) != 0 {
+                continue;
+            }
+            if (self.la_fail & kbit) != 0 {
+                self.la_fail |= bit;
+                return None;
+            }
+            let prev = if k == 0 {
+                self.in_pos.get(usize::from(in_done)).copied()? as usize
+            } else {
+                self.la_pos.get(k.wrapping_sub(1)).copied()? as usize
+            };
+            let next = prev.wrapping_add(1);
+            if next >= self.syl_limit {
+                self.la_fail |= bit | kbit;
+                return None;
+            }
+            let Some(p) = step_fore_kept(
+                self.gdef,
+                self.mark_pages,
+                self.lprops,
+                next,
+                self.syl_limit,
+                self.soa,
+                self.links,
+            ) else {
+                self.la_fail |= bit | kbit;
+                return None;
+            };
+            if self.has_di
+                && may_skip_kept_flags(
+                    self.ctx_ignore_zwnj,
+                    self.ctx_ignore_zwj,
+                    self.ctx_ignore_hidden,
+                    self.soa,
+                    p,
+                ) == Skip::Maybe
+            {
+                self.saw_skip_maybe = true;
+                return None;
+            }
+            if self.has_di
+                && self.per_syl
+                && self.syl != 0
+                && self.soa.syllables.get(p).copied().unwrap_or(0) != self.syl
+            {
+                self.la_fail |= bit | kbit;
+                return None;
+            }
+            if self.soa.masks.get(p).copied().unwrap_or(0) == 0 {
+                self.la_fail |= bit | kbit;
+                return None;
+            }
+            let cp = self.soa.codepoints.get(p).copied().unwrap_or(0);
+            let sym_usize =
+                super::context_trie::ab1_class_of(&self.lc.class_defs, self.trie.la_cd_idx, cp);
+            let Ok(sym) = u16::try_from(sym_usize) else {
+                self.la_fail |= bit | kbit;
+                return None;
+            };
+            let Ok(p_u32) = u32::try_from(p) else {
+                self.la_fail |= bit | kbit;
+                return None;
+            };
+            if let Some(slot) = self.la_pos.get_mut(k) {
+                *slot = p_u32;
+            }
+            if let Some(slot) = self.la_sym.get_mut(k) {
+                *slot = sym;
+            }
+            self.la_ready |= kbit;
+        }
+        let p = self.la_pos.get(s).copied()? as usize;
+        let sym = self.la_sym.get(s).copied()?;
+        Some((p, sym))
+    }
+
+    #[inline(always)]
+    fn record_match(
+        &mut self,
+        rule_idx: u16,
+        in_done: u8,
+        la_done: u8,
+        last_in_end: usize,
+        last_la_pos: usize,
+    ) {
+        if rule_idx >= self.best_rule {
+            return;
+        }
+        self.best_rule = rule_idx;
+        self.best_in_len = in_done;
+        self.best_in_end = last_in_end;
+        self.best_end = if la_done == 0 {
+            last_in_end
+        } else {
+            last_la_pos.wrapping_add(1)
+        };
+    }
+
+    #[inline(always)]
+    fn subtree_min_rule(&self, node_or_leaf: u32) -> u16 {
+        if node_or_leaf == u32::MAX {
+            u16::MAX
+        } else if (node_or_leaf & super::context_trie::TRIE_LEAF_BIT) != 0 {
+            u16::try_from(node_or_leaf & !super::context_trie::TRIE_LEAF_BIT).unwrap_or(u16::MAX)
+        } else {
+            self.lc
+                .ab1
+                .nodes
+                .get(node_or_leaf as usize)
+                .map_or(u16::MAX, |n| n.min_rule)
+        }
+    }
+
+    fn search(
+        &mut self,
+        node_or_leaf: u32,
+        in_done: u8,
+        la_done: u8,
+        last_in_end: usize,
+        last_la_pos: usize,
+    ) {
+        if self.saw_skip_maybe || node_or_leaf == u32::MAX {
+            return;
+        }
+        if (node_or_leaf & super::context_trie::TRIE_LEAF_BIT) != 0 {
+            let rule_idx = u16::try_from(node_or_leaf & !super::context_trie::TRIE_LEAF_BIT)
+                .unwrap_or(u16::MAX);
+            self.record_match(rule_idx, in_done, la_done, last_in_end, last_la_pos);
+            return;
+        }
+        let Some(&node) = self.lc.ab1.nodes.get(node_or_leaf as usize) else {
+            return;
+        };
+        if node.min_rule >= self.best_rule {
+            return;
+        }
+        if node.min_term < self.best_rule {
+            self.record_match(node.min_term, in_done, la_done, last_in_end, last_la_pos);
+            if node.min_rule >= self.best_rule {
+                return;
+            }
+        }
+        let step_res = match node.axis {
+            super::context_trie::AXIS_IN => self.ensure_in(node.step),
+            super::context_trie::AXIS_LA => self.ensure_la(in_done, node.step),
+            _ => None,
+        };
+        if self.saw_skip_maybe {
+            return;
+        }
+        let edge_opt = step_res.and_then(|(pos, sym)| {
+            let e_start = node.edge_start as usize;
+            let e_end = e_start.wrapping_add(usize::from(node.edge_len));
+            let edges = self.lc.ab1.edges.get(e_start..e_end)?;
+            Self::find_edge(edges, sym).map(|e| (pos, e))
+        });
+
+        let fb_min = self.subtree_min_rule(node.fallback_node);
+        let edge_min = edge_opt.map_or(u16::MAX, |(_, e)| e.min_rule);
+        let run_edge = |this: &mut Self, pos: usize, edge: super::context_trie::Ab1Edge| {
+            if edge.min_rule >= this.best_rule {
+                return;
+            }
+            match node.axis {
+                super::context_trie::AXIS_IN => {
+                    this.search(
+                        edge.child,
+                        in_done.wrapping_add(1),
+                        la_done,
+                        pos.wrapping_add(1),
+                        last_la_pos,
+                    );
+                }
+                super::context_trie::AXIS_LA => {
+                    this.search(
+                        edge.child,
+                        in_done,
+                        la_done.wrapping_add(1),
+                        last_in_end,
+                        pos,
+                    );
+                }
+                _ => {}
+            }
+        };
+        let run_fb = |this: &mut Self, fb_node: u32, fb_min_rule: u16| {
+            if fb_min_rule < this.best_rule {
+                this.search(fb_node, in_done, la_done, last_in_end, last_la_pos);
+            }
+        };
+
+        if let Some((pos, edge)) = edge_opt {
+            if edge_min <= fb_min {
+                run_edge(self, pos, edge);
+                run_fb(self, node.fallback_node, fb_min);
+            } else {
+                run_fb(self, node.fallback_node, fb_min);
+                run_edge(self, pos, edge);
+            }
+        } else {
+            run_fb(self, node.fallback_node, fb_min);
+        }
+    }
+}
+
+#[inline(never)]
+fn apply_ab1_trie<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
+    trie_idx: u32,
+    subtable: u16,
+) -> Option<bool> {
+    let trie = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.ab1.tries.get(trie_idx as usize))
+        .copied()?;
+    let idx = c.buffer.idx;
+    if trie.has_in && c.buffer.soa.lig_id_at(idx) != 0 {
+        return None;
+    }
+    let has_di = (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
+    let lprops = c.lookup_props;
+    if lprops != 0 {
+        c.prepare_mark_set_if_needed();
+    }
+    let len = c.buffer.len;
+    let Ok(idx_u32) = u32::try_from(idx) else {
+        return None;
+    };
+    if u32::try_from(len).is_err() {
+        return None;
+    }
+    let bl = c.buffer.backtrack_len();
+    let per_syl = c.table == GSUB && c.per_syllable;
+    if has_di {
+        c.ensure_iter_context();
+    }
+    let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+    let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+    let in_ignore_zwnj = c.table == GPOS;
+    let in_ignore_zwj = c.auto_zwj;
+    let in_ignore_hidden = c.table == GPOS;
+    let in_mask = c.lookup_mask;
+    let gdef = &c.plan.layout.gdef;
+
+    let (best_rule, best_in_len, best_in_end, best_end, in_pos_u32, saw_skip_maybe) = {
+        let b = &mut *c.buffer;
+        let links = &mut b.skip_links;
+        let soa = &b.soa;
+        let lc = b.lazy_cache.as_deref()?;
+        let mark_pages = Some(&lc.mark_pages);
+        let syl = if per_syl {
+            soa.syllables.get(idx).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let syl_limit = if per_syl && syl != 0 && !has_di {
+            let mut k = idx.wrapping_add(1);
+            let syls = soa.syllables.get(..len).unwrap_or_default();
+            while k < len && syls.get(k).copied() == Some(syl) {
+                k = k.wrapping_add(1);
+            }
+            k
+        } else {
+            len
+        };
+        let mut in_pos = [0u32; super::context_trie::AB1_CAP + 1];
+        if let Some(first) = in_pos.first_mut() {
+            *first = idx_u32;
+        }
+        let mut search = Ab1TrieSearch {
+            gdef,
+            mark_pages,
+            soa,
+            links,
+            lc,
+            trie,
+            lprops,
+            syl_limit,
+            in_mask,
+            syl,
+            per_syl,
+            has_di,
+            ctx_ignore_zwnj,
+            ctx_ignore_zwj,
+            ctx_ignore_hidden,
+            in_ignore_zwnj,
+            in_ignore_zwj,
+            in_ignore_hidden,
+            in_pos,
+            in_sym: [0; super::context_trie::AB1_CAP],
+            in_ready: 0,
+            in_fail: 0,
+            la_pos: [0; super::context_trie::AB1_CAP],
+            la_sym: [0; super::context_trie::AB1_CAP],
+            la_ready: 0,
+            la_fail: 0,
+            la_in_done: 0,
+            saw_skip_maybe: false,
+            best_rule: u16::MAX,
+            best_in_len: 0,
+            best_in_end: idx.wrapping_add(1),
+            best_end: idx.wrapping_add(1),
+        };
+        search.search(trie.root, 0, 0, idx.wrapping_add(1), 0);
+        (
+            search.best_rule,
+            search.best_in_len,
+            search.best_in_end,
+            search.best_end,
+            search.in_pos,
+            search.saw_skip_maybe,
+        )
+    };
+    if saw_skip_maybe {
+        return None;
+    }
+    if best_rule == u16::MAX {
+        return Some(false);
+    }
+    let rule = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| {
+            lc.ab1
+                .rules
+                .get((trie.rules_start as usize).wrapping_add(usize::from(best_rule)))
+        })
+        .copied()?;
+    let raw_bytes = if c.table == GSUB {
+        c.plan.layout.gsub.raw_bytes
+    } else {
+        c.plan.layout.gpos.raw_bytes
+    };
+    let records = if rule.rec_bytes == 0 {
+        LookupRecords::from_bytes(&[])
+    } else {
+        lookup_records_slice(raw_bytes, rule.rec_off, u32::from(rule.rec_bytes))?
+    };
+    c.subtable_index = Some(usize::from(subtable));
+    c.buffer.unsafe_to_break_from_outbuffer(bl, best_end);
+    let count = usize::from(best_in_len).wrapping_add(1);
+    let mut positions = [0usize; super::context_trie::AB1_CAP + 1];
+    let pos_slice = positions.get_mut(..count)?;
+    for (dst, &src) in pos_slice.iter_mut().zip(in_pos_u32.iter()) {
+        *dst = src as usize;
+    }
+    apply_lookup_from_slice(
+        c,
+        count,
+        LookupSource::Slice(records),
+        best_in_end,
+        pos_slice,
+    );
+    Some(true)
+}
+
+#[inline(never)]
+fn try_ab1_dispatch<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
+    sub_start: usize,
+    list: rules::List,
+) -> Option<bool> {
+    let slot_val = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let sc = lc
+            .subtables
+            .get(sub_start.wrapping_add(usize::from(list.subtable)))?;
+        if sc.ab1_len == super::context_trie::AB1_DISABLED {
+            return None;
+        } else if sc.ab1_len == 0 {
+            0
+        } else if usize::from(list.set_index) >= sc.ab1_len as usize {
+            return None;
+        } else {
+            lc.ab1
+                .slots
+                .get((sc.ab1_off as usize).wrapping_add(usize::from(list.set_index)))
+                .copied()?
+        }
+    };
+    let tag = match super::context_trie::Ab1Cache::decode_slot(slot_val) {
+        super::context_trie::Ab1SlotState::Lut(idx) => {
+            return apply_ab1_lut2d(c, idx, list.subtable);
+        }
+        super::context_trie::Ab1SlotState::Trie(idx) => {
+            return apply_ab1_trie(c, idx, list.subtable);
+        }
+        super::context_trie::Ab1SlotState::Unsupported => return None,
+        super::context_trie::Ab1SlotState::Pending => {
+            ab1_maybe_compile(c, sub_start, list.subtable, list.set_index)?
+        }
+    };
+    match super::context_trie::Ab1Cache::decode_slot(tag) {
+        super::context_trie::Ab1SlotState::Lut(idx) => apply_ab1_lut2d(c, idx, list.subtable),
+        super::context_trie::Ab1SlotState::Trie(idx) => apply_ab1_trie(c, idx, list.subtable),
+        _ => None,
+    }
+}
+
 /// Applies a lookup by the list of its rules that can start at the current
 /// glyph; `None` when there is no list.
 #[inline]
@@ -2560,6 +3589,12 @@ fn apply_by_rules<'a>(
     };
     if list.len == 0 {
         return Some(false);
+    }
+    if list.is_single_class_chain()
+        && list.len >= super::context_trie::MIN_DISPATCH_RULES
+        && let Some(applied) = try_ab1_dispatch(c, subs.0, list)
+    {
+        return Some(applied);
     }
     let mut masks = [rules::Mask::ALL; 4];
     if list.side_mask != 0 {
@@ -2709,8 +3744,8 @@ fn apply_by_rules<'a>(
             }
         }
     }
-    if list.has_packed_classes {
-        if list.trie_fore_candidate
+    if list.has_packed_classes() {
+        if list.trie_fore_candidate()
             && (masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits).count_ones() >= 2
             && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
             && let Some(applied) = try_packed_chain_trie(c, subs.0, glyph, list)
@@ -2721,7 +3756,7 @@ fn apply_by_rules<'a>(
             c, index, subs, glyph, list, &masks,
         ));
     }
-    if list.has_rule_classes {
+    if list.has_rule_classes() {
         return Some(apply_rule_classes_units(
             c, index, subs, glyph, list, &masks,
         ));
@@ -2749,13 +3784,13 @@ fn apply_units<'a>(
     };
     // Of a long list, the words left; else the units left are in one.
     let masks_and = masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits;
-    let (mut words, mut bits) = if list.long {
+    let (mut words, mut bits) = if list.long() {
         (masks_and, 0)
     } else {
         (0, masks_and)
     };
     let mut win_slot: Option<NeighborWindow> = None;
-    let may_share = list.contextual && list.len > 1;
+    let may_share = list.contextual() && list.len > 1;
     let mut first = 0u32;
     loop {
         while bits == 0 {
@@ -2826,7 +3861,7 @@ fn apply_units_tail<'a>(
     mut unit: rules::Unit,
 ) -> bool {
     let mut win_slot: Option<NeighborWindow> = None;
-    let may_share = list.contextual && list.len > 1;
+    let may_share = list.contextual() && list.len > 1;
     loop {
         let win = if may_share
             && (win_slot.is_some() || bits != 0 || words != 0)
@@ -3422,7 +4457,7 @@ fn apply_packed_chain_units<'a>(
         return false;
     };
     let masks_and = masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits;
-    let (mut words, mut bits) = if list.long {
+    let (mut words, mut bits) = if list.long() {
         (masks_and, 0)
     } else {
         (0, masks_and)
@@ -4264,7 +5299,7 @@ fn apply_rule_classes_units<'a>(
         return false;
     };
     let masks_and = masks[0].bits & masks[1].bits & masks[2].bits & masks[3].bits;
-    let (mut words, mut bits) = if list.long {
+    let (mut words, mut bits) = if list.long() {
         (masks_and, 0)
     } else {
         (0, masks_and)
@@ -18658,6 +19693,323 @@ mod class_cache_tests {
                 .map(|lc| (lc.column_word, lc.column_tail_only)),
             Some((usize::MAX, false))
         );
+        Ok(())
+    }
+
+    type ChainRuleSlice<'a> = (&'a [u16], &'a [u16], &'a [u16], &'a [(u16, u16)]);
+
+    fn make_chain2_subtable(
+        cov_glyphs: &[u16],
+        cls_ranges: &[(u16, u16, u16)],
+        sets: &[Option<&[ChainRuleSlice<'_>]>],
+    ) -> Vec<u8> {
+        let mut cov = Vec::new();
+        cov.extend_from_slice(&1u16.to_be_bytes());
+        cov.extend_from_slice(&u16::try_from(cov_glyphs.len()).unwrap_or(0).to_be_bytes());
+        for &g in cov_glyphs {
+            cov.extend_from_slice(&g.to_be_bytes());
+        }
+        let mut cls = Vec::new();
+        cls.extend_from_slice(&2u16.to_be_bytes());
+        cls.extend_from_slice(&u16::try_from(cls_ranges.len()).unwrap_or(0).to_be_bytes());
+        for &(f, l, c) in cls_ranges {
+            cls.extend_from_slice(&f.to_be_bytes());
+            cls.extend_from_slice(&l.to_be_bytes());
+            cls.extend_from_slice(&c.to_be_bytes());
+        }
+        let header = 12usize.saturating_add(2usize.saturating_mul(sets.len()));
+        let mut body = Vec::new();
+        let cov_off = header;
+        body.extend_from_slice(&cov);
+        let cls_off = header.saturating_add(body.len());
+        body.extend_from_slice(&cls);
+        let mut set_offs = Vec::with_capacity(sets.len());
+        for &set_opt in sets {
+            match set_opt {
+                None => set_offs.push(0u16),
+                Some(rules) => {
+                    let at = header.saturating_add(body.len());
+                    set_offs.push(u16::try_from(at).unwrap_or(0));
+                    let mut blobs = Vec::with_capacity(rules.len());
+                    for &(bt, inp, la, recs) in rules {
+                        let mut r = Vec::new();
+                        r.extend_from_slice(&u16::try_from(bt.len()).unwrap_or(0).to_be_bytes());
+                        for &v in bt {
+                            r.extend_from_slice(&v.to_be_bytes());
+                        }
+                        r.extend_from_slice(
+                            &u16::try_from(inp.len().saturating_add(1))
+                                .unwrap_or(1)
+                                .to_be_bytes(),
+                        );
+                        for &v in inp {
+                            r.extend_from_slice(&v.to_be_bytes());
+                        }
+                        r.extend_from_slice(&u16::try_from(la.len()).unwrap_or(0).to_be_bytes());
+                        for &v in la {
+                            r.extend_from_slice(&v.to_be_bytes());
+                        }
+                        r.extend_from_slice(&u16::try_from(recs.len()).unwrap_or(0).to_be_bytes());
+                        for &(seq, lkp) in recs {
+                            r.extend_from_slice(&seq.to_be_bytes());
+                            r.extend_from_slice(&lkp.to_be_bytes());
+                        }
+                        blobs.push(r);
+                    }
+                    let sh = 2usize.saturating_add(2usize.saturating_mul(blobs.len()));
+                    let mut sbody = Vec::new();
+                    body.extend_from_slice(&u16::try_from(blobs.len()).unwrap_or(0).to_be_bytes());
+                    for b in &blobs {
+                        let ro = sh.saturating_add(sbody.len());
+                        body.extend_from_slice(&u16::try_from(ro).unwrap_or(0).to_be_bytes());
+                        sbody.extend_from_slice(b);
+                    }
+                    body.extend_from_slice(&sbody);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(header.saturating_add(body.len()));
+        out.extend_from_slice(&2u16.to_be_bytes());
+        out.extend_from_slice(&u16::try_from(cov_off).unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&u16::try_from(cls_off).unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&u16::try_from(cls_off).unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&u16::try_from(cls_off).unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&u16::try_from(sets.len()).unwrap_or(0).to_be_bytes());
+        for off in set_offs {
+            out.extend_from_slice(&off.to_be_bytes());
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn adr0501_i3_whitebox_ab1_lut_trie_cold_hits_and_disabled_sentinel() -> Result<(), &'static str>
+    {
+        use alloc::vec;
+
+        let make_lookup = |ty: u16, flag: u16, subs: &[&[u8]]| -> Vec<u8> {
+            let lh = 6usize.saturating_add(2usize.saturating_mul(subs.len()));
+            let mut body = Vec::new();
+            let mut out = Vec::with_capacity(lh);
+            out.extend_from_slice(&ty.to_be_bytes());
+            out.extend_from_slice(&flag.to_be_bytes());
+            out.extend_from_slice(&u16::try_from(subs.len()).unwrap_or(0).to_be_bytes());
+            for s in subs {
+                let off = lh.saturating_add(body.len());
+                out.extend_from_slice(&u16::try_from(off).unwrap_or(0).to_be_bytes());
+                body.extend_from_slice(s);
+            }
+            out.extend_from_slice(&body);
+            out
+        };
+
+        let make_layout = |feat_tag: &[u8; 4], feat_lkps: &[u16], lkps: &[&[u8]]| -> Vec<u8> {
+            let sl = [
+                0u8, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+            ];
+            let mut fl = Vec::new();
+            fl.extend_from_slice(&1u16.to_be_bytes());
+            fl.extend_from_slice(feat_tag);
+            fl.extend_from_slice(&8u16.to_be_bytes());
+            fl.extend_from_slice(&0u16.to_be_bytes());
+            fl.extend_from_slice(&u16::try_from(feat_lkps.len()).unwrap_or(0).to_be_bytes());
+            for &li in feat_lkps {
+                fl.extend_from_slice(&li.to_be_bytes());
+            }
+            let llh = 2usize.saturating_add(2usize.saturating_mul(lkps.len()));
+            let mut ll_body = Vec::new();
+            let mut ll = Vec::new();
+            ll.extend_from_slice(&u16::try_from(lkps.len()).unwrap_or(0).to_be_bytes());
+            for l in lkps {
+                let off = llh.saturating_add(ll_body.len());
+                ll.extend_from_slice(&u16::try_from(off).unwrap_or(0).to_be_bytes());
+                ll_body.extend_from_slice(l);
+            }
+            ll.extend_from_slice(&ll_body);
+            let s_off = 10usize;
+            let f_off = s_off.saturating_add(sl.len());
+            let l_off = f_off.saturating_add(fl.len());
+            let mut out = Vec::new();
+            out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            out.extend_from_slice(&u16::try_from(s_off).unwrap_or(0).to_be_bytes());
+            out.extend_from_slice(&u16::try_from(f_off).unwrap_or(0).to_be_bytes());
+            out.extend_from_slice(&u16::try_from(l_off).unwrap_or(0).to_be_bytes());
+            out.extend_from_slice(&sl);
+            out.extend_from_slice(&fl);
+            out.extend_from_slice(&ll);
+            out
+        };
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 40];
+
+        // SingleSubst lookup 0: g10->30, g11->31, g12->32, g13->33.
+        let mut sub_ss = Vec::new();
+        sub_ss.extend([0, 2, 0, 14, 0, 4, 0, 30, 0, 31, 0, 32, 0, 33]);
+        sub_ss.extend([0, 1, 0, 4, 0, 10, 0, 11, 0, 12, 0, 13]);
+
+        let cls = [
+            (10u16, 10u16, 1u16),
+            (11, 11, 2),
+            (12, 12, 3),
+            (13, 13, 4),
+            (14, 14, 5),
+        ];
+        // Subtable 0: Bt1La1 (>=8 rules) on g10 (class 1).
+        let bt1_rules: Vec<ChainRuleSlice<'_>> = vec![
+            (&[2], &[], &[3], &[(0, 0)]),
+            (&[3], &[], &[4], &[(0, 0)]),
+            (&[4], &[], &[5], &[(0, 0)]),
+            (&[5], &[], &[2], &[(0, 0)]),
+            (&[2], &[], &[5], &[(0, 0)]),
+            (&[3], &[], &[2], &[(0, 0)]),
+            (&[4], &[], &[3], &[(0, 0)]),
+            (&[5], &[], &[4], &[(0, 0)]),
+        ];
+        let sub0 = make_chain2_subtable(&[10], &cls, &[None, Some(&bt1_rules)]);
+
+        // Subtable 1: Fore65 (>=65 rules) on g13 (class 4).
+        let mut fore_rules: Vec<ChainRuleSlice<'_>> = Vec::with_capacity(65);
+        fore_rules.push((&[], &[2], &[3], &[(0, 0)]));
+        for _ in 1..65 {
+            fore_rules.push((&[], &[5], &[5], &[(0, 0)]));
+        }
+        let sub1 = make_chain2_subtable(&[13], &cls, &[None, None, None, None, Some(&fore_rules)]);
+
+        // Subtable 2: oversized set_count (> 8192) on g14 (class 5) to verify `AB1_DISABLED`.
+        let small8: Vec<ChainRuleSlice<'_>> = vec![(&[1], &[], &[1], &[(0, 0)]); 8];
+        let mut big_sets: Vec<Option<&[ChainRuleSlice<'_>]>> =
+            vec![None; crate::layout::context_trie::MAX_AB1_SETS_PER_SUBTABLE.saturating_add(1)];
+        if let Some(slot) = big_sets.get_mut(5) {
+            *slot = Some(&small8);
+        }
+        let sub2 = make_chain2_subtable(&[14], &cls, &big_sets);
+
+        let lkp0 = make_lookup(1, 0, &[&sub_ss]);
+        let lkp1 = make_lookup(6, 0, &[&sub0, &sub1, &sub2]);
+        let gsub = make_layout(b"calt", &[1], &[&lkp0, &lkp1]);
+
+        let tables: &[(&[u8; 4], &[u8])] = &[
+            (b"GSUB", &gsub),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt_bytes = Vec::new();
+        let dir_end = 12usize.saturating_add(tables.len().saturating_mul(16));
+        sfnt_bytes.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt_bytes.extend_from_slice(&u16::try_from(tables.len()).unwrap_or(0).to_be_bytes());
+        sfnt_bytes.extend_from_slice(&[0u8; 6]);
+        let mut off = dir_end;
+        for (tag, data) in tables {
+            sfnt_bytes.extend_from_slice(*tag);
+            sfnt_bytes.extend_from_slice(&0u32.to_be_bytes());
+            sfnt_bytes.extend_from_slice(&u32::try_from(off).unwrap_or(0).to_be_bytes());
+            sfnt_bytes.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+            off = off.saturating_add((data.len().saturating_add(3)) & !3);
+        }
+        for (_, data) in tables {
+            sfnt_bytes.extend_from_slice(data);
+            while sfnt_bytes.len() % 4 != 0 {
+                sfnt_bytes.push(0);
+            }
+        }
+
+        let font = sofel_font::Font::new(&sfnt_bytes, 0)
+            .map_err(|_| "font")?
+            .with_shaping_tables();
+        let inst = font.default_instance();
+        let plan = ShapePlan::new(
+            inst,
+            crate::ResolvedProperties {
+                script: crate::Script::from_iso15924(b"Latn"),
+                direction: crate::Direction::Ltr,
+                language: None,
+            },
+            &[],
+        );
+        let sf = ShapeFont::new(inst, crate::Scale::unscaled(&font), None, None, None);
+
+        let run_buf = |prefix: &[u32], shape_count: u32, buf: &mut Buffer| {
+            let mut glyphs = vec![11u32; WARM_RUN];
+            if let Some(dst) = glyphs.get_mut(..prefix.len()) {
+                dst.copy_from_slice(prefix);
+            }
+            buf.idx = 0;
+            buf.len = 0;
+            buf.out_len = 0;
+            buf.have_output = false;
+            buf.have_separate_output = false;
+            buf.shape_count = shape_count;
+            assert!(buf.ensure(glyphs.len()));
+            buf.len = glyphs.len();
+            if let Some(cps) = buf.soa.codepoints.get_mut(..glyphs.len()) {
+                cps.copy_from_slice(&glyphs);
+            }
+            if let Some(ms) = buf.soa.masks.get_mut(..glyphs.len()) {
+                ms.fill(plan.map.global_mask);
+            }
+            buf.digest = crate::digest::Digest::default();
+            for &cp in &glyphs {
+                buf.digest.add(cp);
+            }
+            apply_map::<false>(GSUB, &plan, &sf, buf);
+        };
+
+        // Cold run (`shape_count == 0`, `len >= WARM_RUN`) with 3 hits keeps `luts` empty (`3 < AB1_COLD_COMPILE_HITS == 4`),
+        // then 4th hit in the same cold run reaches `AB1_COLD_COMPILE_HITS == 4` and compiles the LUT.
+        let mut buf_cold3 = Buffer::new();
+        run_buf(&[11, 10, 12, 11, 10, 12, 11, 10, 12], 0, &mut buf_cold3);
+        let lc3 = buf_cold3.lazy_cache.as_deref().ok_or("lc3")?;
+        assert!(lc3.ab1.luts.is_empty(), "hits < 4 must not compile on cold");
+        assert!(lc3.ab1.tries.is_empty());
+
+        let mut buf_cold4 = Buffer::new();
+        run_buf(
+            &[11, 10, 12, 11, 10, 12, 11, 10, 12, 11, 10, 12],
+            0,
+            &mut buf_cold4,
+        );
+        let lc4 = buf_cold4.lazy_cache.as_deref().ok_or("lc4")?;
+        assert_eq!(
+            lc4.ab1.luts.len(),
+            1,
+            "4th cold hit must compile Bt1La1 LUT"
+        );
+
+        // Warm run (`shape_count > 0`) builds both `Bt1La1` LUT and `Fore65` trie on 1st hit,
+        // and permanently marks subtable 2 (`set_count > 8192`) as `AB1_DISABLED` without allocating slots.
+        let mut buf_warm = Buffer::new();
+        run_buf(&[11, 10, 12, 13, 11, 12, 14, 14], 1, &mut buf_warm);
+        let lc_warm = buf_warm.lazy_cache.as_deref().ok_or("lc_warm")?;
+        assert_eq!(lc_warm.ab1.luts.len(), 1);
+        assert_eq!(lc_warm.ab1.tries.len(), 1);
+        assert!(lc_warm.ab1.bytes_used > 0);
+        let lkp1_sub_start = lc_warm
+            .gsub
+            .get(1)
+            .and_then(|o| o.as_ref())
+            .map(|c| c.sub_start as usize)
+            .ok_or("lkp1 cache")?;
+        let sc2 = lc_warm
+            .subtables
+            .get(lkp1_sub_start.saturating_add(2))
+            .ok_or("sc2")?;
+        assert_eq!(sc2.ab1_len, crate::layout::context_trie::AB1_DISABLED);
+        let slots_before = lc_warm.ab1.slots.len();
+
+        // Re-running on subtable 2 must short-circuit via `AB1_DISABLED` without allocating slots.
+        run_buf(&[14, 14], 1, &mut buf_warm);
+        let lc_after = buf_warm.lazy_cache.as_deref().ok_or("lc_after")?;
+        assert_eq!(lc_after.ab1.slots.len(), slots_before);
         Ok(())
     }
 }
