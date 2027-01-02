@@ -254,6 +254,7 @@ pub(crate) fn apply_sequence(
         0
     };
     let lig_id = c.buffer.soa.lig_id_at(idx);
+    let base_props = c.prepare_sequence_component_props(klass);
     if seq.width() == 2 {
         let (chunks, _) = seq.data().as_chunks::<2>();
         for (i, &bytes) in chunks.iter().enumerate() {
@@ -261,7 +262,7 @@ pub(crate) fn apply_sequence(
                 let comp = u8::try_from(i & 0x0F).unwrap_or(0);
                 c.buffer.soa.set_lig_props_for_component_at(idx, comp);
             }
-            c.output_glyph_for_component(u32::from(u16::from_be_bytes(bytes)), klass);
+            c.output_glyph_for_component_synced(u32::from(u16::from_be_bytes(bytes)), base_props);
         }
     } else {
         for i in 0..count {
@@ -270,7 +271,7 @@ pub(crate) fn apply_sequence(
                 c.buffer.soa.set_lig_props_for_component_at(idx, comp);
             }
             let g = seq.get(i).unwrap_or(0);
-            c.output_glyph_for_component(g, klass);
+            c.output_glyph_for_component_synced(g, base_props);
         }
     }
     c.buffer.skip_glyph();
