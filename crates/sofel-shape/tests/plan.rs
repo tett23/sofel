@@ -273,11 +273,11 @@ fn mask_bits_and_lookup_order() {
     // kern has a fallback, so it stays without a lookup.
     assert_eq!(get(b"kern").unwrap(), (Tag(*b"kern"), 1 << 31, 31, false));
     assert_eq!(plan.global_mask(), (1 << 31) | (0xFF << 5));
-    // Stage 0 has rvrn; then the rest, by lookup index.
+    // Stage 0 (empty `rvrn` with `pause: None`) is omitted; the remaining stage has the rest, by lookup index.
     let stages = plan.stage_lookups(0);
     let lookups: Vec<u16> = stages.iter().flatten().map(|l| l.0).collect();
     assert_eq!(lookups, [0, 1, 2, 4]);
-    assert_eq!(stages[0], []);
+    assert_eq!(stages.len(), 1);
     let gpos_stages = plan.stage_lookups(1);
     assert!(gpos_stages.iter().all(Vec::is_empty));
 
