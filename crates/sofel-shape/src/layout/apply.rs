@@ -2761,11 +2761,11 @@ fn apply_units<'a>(
             let word = words.trailing_zeros();
             words &= words.wrapping_sub(1);
             first = word.wrapping_mul(64);
-            bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
-                masks
-                    .iter()
-                    .fold(u64::MAX, |bits, &m| bits & lc.rules.word(m, word))
-            });
+            bits = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .map_or(0, |lc| lc.rules.word_and4(masks, word));
         }
         let i = first.wrapping_add(bits.trailing_zeros());
         bits &= bits.wrapping_sub(1);
@@ -2849,11 +2849,11 @@ fn apply_units_tail<'a>(
             let word = words.trailing_zeros();
             words &= words.wrapping_sub(1);
             first = word.wrapping_mul(64);
-            bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
-                masks
-                    .iter()
-                    .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word))
-            });
+            bits = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .map_or(0, |lc| lc.rules.word_and4(masks, word));
         }
         let i = first.wrapping_add(bits.trailing_zeros());
         bits &= bits.wrapping_sub(1);
@@ -3403,6 +3403,11 @@ fn apply_packed_chain_units<'a>(
     list: rules::List,
     masks: &[rules::Mask; 4],
 ) -> bool {
+    debug_assert!(
+        !c.buffer
+            .flags
+            .contains(crate::BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
+    );
     let plan = c.plan;
     let table = c.table;
     let Some(bytes) = (if table == GSUB {
@@ -3426,11 +3431,11 @@ fn apply_packed_chain_units<'a>(
         let word = words.trailing_zeros();
         words &= words.wrapping_sub(1);
         first = word.wrapping_mul(64);
-        bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
-            masks
-                .iter()
-                .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word))
-        });
+        bits = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .map_or(0, |lc| lc.rules.word_and4(masks, word));
     }
     let i = first.wrapping_add(bits.trailing_zeros());
     bits &= bits.wrapping_sub(1);
@@ -3528,30 +3533,6 @@ fn apply_packed_chain_units<'a>(
                 break 'rules None;
             }
 
-            if unit.subtable != cur_subtable {
-                let Some((next_bt, next_in, next_la)) =
-                    resolve_packed_subtable(lc, bytes, subs.0, unit.subtable)
-                else {
-                    fallback = Some(unit);
-                    break 'rules None;
-                };
-                if cur_subtable != u16::MAX {
-                    if !cur_bt_cd.same_source(&next_bt) {
-                        cache.back_cls_ready = 0;
-                    }
-                    if !cur_in_cd.same_source(&next_in) {
-                        cache.fore_in_cls_ready = 0;
-                    }
-                    if !cur_la_cd.same_source(&next_la) {
-                        cache.fore_la_cls_ready = 0;
-                    }
-                }
-                cur_subtable = unit.subtable;
-                cur_bt_cd = next_bt;
-                cur_in_cd = next_in;
-                cur_la_cd = next_la;
-            }
-
             'try_rule: {
                 if bt_n > bl
                     || idx.wrapping_add(1).wrapping_add(in_n).wrapping_add(la_n) > len
@@ -3559,6 +3540,29 @@ fn apply_packed_chain_units<'a>(
                     || (cache.fore_exhausted && in_n.wrapping_add(la_n) > cache.fore_len)
                 {
                     break 'try_rule;
+                }
+                if unit.subtable != cur_subtable {
+                    let Some((next_bt, next_in, next_la)) =
+                        resolve_packed_subtable(lc, bytes, subs.0, unit.subtable)
+                    else {
+                        fallback = Some(unit);
+                        break 'rules None;
+                    };
+                    if cur_subtable != u16::MAX {
+                        if !cur_bt_cd.same_source(&next_bt) {
+                            cache.back_cls_ready = 0;
+                        }
+                        if !cur_in_cd.same_source(&next_in) {
+                            cache.fore_in_cls_ready = 0;
+                        }
+                        if !cur_la_cd.same_source(&next_la) {
+                            cache.fore_la_cls_ready = 0;
+                        }
+                    }
+                    cur_subtable = unit.subtable;
+                    cur_bt_cd = next_bt;
+                    cur_in_cd = next_in;
+                    cur_la_cd = next_la;
                 }
                 let bt_off = 2usize;
                 let bt_end = bt_off.wrapping_add(bt_n.wrapping_mul(2));
@@ -3943,9 +3947,7 @@ fn apply_packed_chain_units<'a>(
                 let word = words.trailing_zeros();
                 words &= words.wrapping_sub(1);
                 first = word.wrapping_mul(64);
-                bits = masks
-                    .iter()
-                    .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word));
+                bits = lc.rules.word_and4(masks, word);
             }
             let i = first.wrapping_add(bits.trailing_zeros());
             bits &= bits.wrapping_sub(1);
@@ -4271,11 +4273,11 @@ fn apply_rule_classes_units<'a>(
         let word = words.trailing_zeros();
         words &= words.wrapping_sub(1);
         first = word.wrapping_mul(64);
-        bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
-            masks
-                .iter()
-                .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word))
-        });
+        bits = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .map_or(0, |lc| lc.rules.word_and4(masks, word));
     }
     let i = first.wrapping_add(bits.trailing_zeros());
     bits &= bits.wrapping_sub(1);
@@ -4530,9 +4532,7 @@ fn apply_rule_classes_units<'a>(
                 let word = words.trailing_zeros();
                 words &= words.wrapping_sub(1);
                 first = word.wrapping_mul(64);
-                bits = masks
-                    .iter()
-                    .fold(u64::MAX, |b, &m| b & lc.rules.word(m, word));
+                bits = lc.rules.word_and4(masks, word);
             }
             let i = first.wrapping_add(bits.trailing_zeros());
             bits &= bits.wrapping_sub(1);
@@ -5066,10 +5066,10 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
 
 /// Reads the bits of the lookups `64 * word..` for every glyph of the
 /// buffer, and makes `present` exact for them.
-fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
+fn load_column(table: usize, word: usize, buffer: &mut Buffer) -> u64 {
     let len = buffer.len;
     let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
-        return;
+        return 0;
     };
     if lc.column.len() < len {
         lc.column.resize(len, 0);
@@ -5080,17 +5080,15 @@ fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
         buffer.soa.codepoints.get(..len),
         lc.column.get_mut(..len),
     ) else {
-        return;
+        return 0;
     };
-    let mut all = 0u64;
-    for (&cp, slot) in cps.iter().zip(dst) {
-        let bits = g.word(cp, word);
-        all |= bits;
-        *slot = bits;
-    }
+    let all = g.load_word_into(word, cps, dst);
     lc.column_word = word;
     if let Some(p) = lc.present.get_mut(word) {
         *p = all;
+        all
+    } else {
+        0
     }
 }
 
@@ -12932,14 +12930,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                     continue;
                 }
                 if (TABLE == GSUB || words > 1) && col_word != w {
-                    load_column(TABLE, w, c.buffer);
-                    present = c
-                        .buffer
-                        .lazy_cache
-                        .as_deref()
-                        .and_then(|lc| lc.present.get(w))
-                        .copied()
-                        .unwrap_or(0);
+                    present = load_column(TABLE, w, c.buffer);
                     if stage_bits & present == 0 {
                         continue;
                     }
@@ -12952,14 +12943,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                         break;
                     }
                     if TABLE == GSUB && col_dirty {
-                        load_column(TABLE, w, c.buffer);
-                        present = c
-                            .buffer
-                            .lazy_cache
-                            .as_deref()
-                            .and_then(|lc| lc.present.get(w))
-                            .copied()
-                            .unwrap_or(0);
+                        present = load_column(TABLE, w, c.buffer);
                         col_dirty = false;
                         continue;
                     }
@@ -13866,8 +13850,251 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
     }
 
     #[inline]
+    fn hit_mask_memo_raw(&mut self, cov_data: &[u8], base_addr: usize, active_props: M) -> M {
+        if cov_data.is_empty() || self.len == 0 {
+            return M::ZERO;
+        }
+        if base_addr != 0
+            && let Some(rel) = cov_data
+                .as_ptr()
+                .addr()
+                .checked_sub(base_addr)
+                .and_then(|o| o.checked_add(1))
+                .and_then(|v| u32::try_from(v).ok())
+        {
+            let slot = ((rel as usize >> 1) ^ (rel as usize >> 7)) & 63;
+            if self.cov_keys.get(slot).copied() == Some(rel) {
+                return self
+                    .cov_hits
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(M::ZERO)
+                    .and(active_props);
+            }
+            let full = self.hit_mask_raw(cov_data, M::range_mask(0, self.buf_len));
+            if let (Some(k), Some(v)) = (self.cov_keys.get_mut(slot), self.cov_hits.get_mut(slot)) {
+                *k = rel;
+                *v = full;
+            }
+            return full.and(active_props);
+        }
+        self.hit_mask_raw(cov_data, active_props)
+    }
+
+    #[inline]
+    fn hit_mask_fmt1(&self, records: &[[u8; 2]], active_props: M) -> M {
+        if self.min_cp > u32::from(u16::MAX) {
+            return M::ZERO;
+        }
+        let pairs = self
+            .cps
+            .get(..self.len)
+            .unwrap_or(&[])
+            .iter()
+            .zip(self.masks.get(..self.len).unwrap_or(&[]));
+        let mut hit_mask = M::ZERO;
+        if let [only] = records {
+            let target = u32::from(u16::from_be_bytes(*only));
+            if target < self.min_cp || target > self.max_cp {
+                return M::ZERO;
+            }
+            for (&cp, &mask) in pairs {
+                let m = mask.and(active_props);
+                if !m.is_zero() && cp == target {
+                    hit_mask.or_assign(m);
+                }
+            }
+        } else {
+            let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
+                return M::ZERO;
+            };
+            let first = u32::from(u16::from_be_bytes(first_b));
+            let last = u32::from(u16::from_be_bytes(last_b));
+            let mid_v = records
+                .get(records.len() >> 1)
+                .map_or(first, |&b| u32::from(u16::from_be_bytes(b)));
+            let bounded = first <= mid_v && mid_v <= last;
+            if bounded && (self.max_cp < first || self.min_cp > last) {
+                return M::ZERO;
+            }
+            let all_u16 = self.max_cp <= u32::from(u16::MAX);
+            for (&cp, &mask) in pairs {
+                let m = mask.and(active_props);
+                if m.is_zero()
+                    || (if bounded {
+                        cp < first || cp > last
+                    } else {
+                        !all_u16 && cp > u32::from(u16::MAX)
+                    })
+                {
+                    continue;
+                }
+                let (mut lo, mut hi) = (0usize, records.len());
+                while lo < hi {
+                    let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                    let Some(&[a, b]) = records.get(mid) else {
+                        break;
+                    };
+                    match cp.cmp(&u32::from(u16::from_be_bytes([a, b]))) {
+                        core::cmp::Ordering::Less => hi = mid,
+                        core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
+                        core::cmp::Ordering::Equal => {
+                            hit_mask.or_assign(m);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        hit_mask
+    }
+
+    #[inline]
+    fn hit_mask_fmt2(&self, records: &[[u8; 6]], active_props: M) -> M {
+        if self.min_cp > u32::from(u16::MAX) {
+            return M::ZERO;
+        }
+        let pairs = self
+            .cps
+            .get(..self.len)
+            .unwrap_or(&[])
+            .iter()
+            .zip(self.masks.get(..self.len).unwrap_or(&[]));
+        let mut hit_mask = M::ZERO;
+        if let [[a, b, c, d, ..]] = records {
+            let first = u16::from_be_bytes([*a, *b]);
+            let last = u16::from_be_bytes([*c, *d]);
+            if first <= last {
+                let (lo_g, hi_g) = (u32::from(first), u32::from(last));
+                if self.max_cp < lo_g || self.min_cp > hi_g {
+                    return M::ZERO;
+                }
+                for (&cp, &mask) in pairs {
+                    let m = mask.and(active_props);
+                    if !m.is_zero() && cp >= lo_g && cp <= hi_g {
+                        hit_mask.or_assign(m);
+                    }
+                }
+            }
+        } else {
+            let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
+                return M::ZERO;
+            };
+            let first_cov = u32::from(u16::from_be_bytes([first_b[0], first_b[1]]));
+            let last_cov = u32::from(u16::from_be_bytes([last_b[2], last_b[3]]));
+            let mid_cov = records
+                .get(records.len() >> 1)
+                .map_or(first_cov, |b| u32::from(u16::from_be_bytes([b[0], b[1]])));
+            let bounded = first_cov <= mid_cov && mid_cov <= last_cov;
+            if bounded && (self.max_cp < first_cov || self.min_cp > last_cov) {
+                return M::ZERO;
+            }
+            let all_u16 = self.max_cp <= u32::from(u16::MAX);
+            for (&cp, &mask) in pairs {
+                let m = mask.and(active_props);
+                if m.is_zero()
+                    || (if bounded {
+                        cp < first_cov || cp > last_cov
+                    } else {
+                        !all_u16 && cp > u32::from(u16::MAX)
+                    })
+                {
+                    continue;
+                }
+                let (mut lo, mut hi) = (0usize, records.len());
+                while lo < hi {
+                    let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                    let Some(&[a, b, c, d, ..]) = records.get(mid) else {
+                        break;
+                    };
+                    let first = u32::from(u16::from_be_bytes([a, b]));
+                    let last = u32::from(u16::from_be_bytes([c, d]));
+                    if cp < first {
+                        hi = mid;
+                    } else if cp > last {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        if first <= last {
+                            hit_mask.or_assign(m);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        hit_mask
+    }
+
+    #[inline]
+    fn hit_mask_raw(&self, cov_data: &[u8], active_props: M) -> M {
+        if self.len == 0 {
+            return M::ZERO;
+        }
+        let Some(&[f0, f1]) = cov_data.first_chunk::<2>() else {
+            return M::ZERO;
+        };
+        match u16::from_be_bytes([f0, f1]) {
+            1 => {
+                let Some(&[_, _, c0, c1]) = cov_data.first_chunk::<4>() else {
+                    return M::ZERO;
+                };
+                let count = usize::from(u16::from_be_bytes([c0, c1]));
+                if count == 0 {
+                    return M::ZERO;
+                }
+                let Some(rec) = cov_data
+                    .get(4..)
+                    .and_then(|s| s.get(..count.saturating_mul(2)))
+                else {
+                    return M::ZERO;
+                };
+                self.hit_mask_fmt1(rec.as_chunks::<2>().0, active_props)
+            }
+            2 => {
+                let Some(&[_, _, c0, c1]) = cov_data.first_chunk::<4>() else {
+                    return M::ZERO;
+                };
+                let count = usize::from(u16::from_be_bytes([c0, c1]));
+                if count == 0 {
+                    return M::ZERO;
+                }
+                let Some(rec) = cov_data
+                    .get(4..)
+                    .and_then(|s| s.get(..count.saturating_mul(6)))
+                else {
+                    return M::ZERO;
+                };
+                self.hit_mask_fmt2(rec.as_chunks::<6>().0, active_props)
+            }
+            3 | 4 => {
+                let Ok(cov) = Coverage::new(cov_data) else {
+                    return M::ZERO;
+                };
+                if cov.num_records() == 0 {
+                    return M::ZERO;
+                }
+                let pairs = self
+                    .cps
+                    .get(..self.len)
+                    .unwrap_or(&[])
+                    .iter()
+                    .zip(self.masks.get(..self.len).unwrap_or(&[]));
+                let mut hit_mask = M::ZERO;
+                for (&cp, &mask) in pairs {
+                    let m = mask.and(active_props);
+                    if !m.is_zero() && cov.get(GlyphId(cp)).is_some() {
+                        hit_mask.or_assign(m);
+                    }
+                }
+                hit_mask
+            }
+            _ => M::ZERO,
+        }
+    }
+
+    #[inline]
     fn hit_mask_memo(&mut self, cov: &Coverage<'_>, base_addr: usize, active_props: M) -> M {
-        if cov.format() == 0 || cov.num_records() == 0 || self.len == 0 {
+        if cov.data().is_empty() || self.len == 0 {
             return M::ZERO;
         }
         if base_addr != 0
@@ -13904,141 +14131,116 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
         if count == 0 || self.len == 0 {
             return M::ZERO;
         }
-        let pairs = self
-            .cps
-            .get(..self.len)
-            .unwrap_or(&[])
-            .iter()
-            .zip(self.masks.get(..self.len).unwrap_or(&[]));
-        let mut hit_mask = M::ZERO;
         match cov.format() {
-            0 => return M::ZERO,
-            1 => {
-                if self.min_cp > u32::from(u16::MAX) {
-                    return M::ZERO;
-                }
-                let records = cov.records_bytes().as_chunks::<2>().0;
-                if let [only] = records {
-                    let target = u32::from(u16::from_be_bytes(*only));
-                    if target < self.min_cp || target > self.max_cp {
-                        return M::ZERO;
-                    }
-                    for (&cp, &mask) in pairs {
-                        let m = mask.and(active_props);
-                        if !m.is_zero() && cp == target {
-                            hit_mask.or_assign(m);
-                        }
-                    }
-                } else {
-                    let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
-                        return M::ZERO;
-                    };
-                    let first = u32::from(u16::from_be_bytes(first_b));
-                    let last = u32::from(u16::from_be_bytes(last_b));
-                    let mid_v = records
-                        .get(records.len() >> 1)
-                        .map_or(first, |&b| u32::from(u16::from_be_bytes(b)));
-                    let bounded = first <= mid_v && mid_v <= last;
-                    if bounded && (self.max_cp < first || self.min_cp > last) {
-                        return M::ZERO;
-                    }
-                    for (&cp, &mask) in pairs {
-                        let m = mask.and(active_props);
-                        if m.is_zero() || (bounded && (cp < first || cp > last)) {
-                            continue;
-                        }
-                        if let Ok(g16) = u16::try_from(cp) {
-                            let (mut lo, mut hi) = (0usize, records.len());
-                            while lo < hi {
-                                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
-                                let Some(&[a, b]) = records.get(mid) else {
-                                    break;
-                                };
-                                match g16.cmp(&u16::from_be_bytes([a, b])) {
-                                    core::cmp::Ordering::Less => hi = mid,
-                                    core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
-                                    core::cmp::Ordering::Equal => {
-                                        hit_mask.or_assign(m);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            2 => {
-                if self.min_cp > u32::from(u16::MAX) {
-                    return M::ZERO;
-                }
-                let records = cov.records_bytes().as_chunks::<6>().0;
-                if let [[a, b, c, d, ..]] = records {
-                    let first = u16::from_be_bytes([*a, *b]);
-                    let last = u16::from_be_bytes([*c, *d]);
-                    if first <= last {
-                        let (lo_g, hi_g) = (u32::from(first), u32::from(last));
-                        if self.max_cp < lo_g || self.min_cp > hi_g {
-                            return M::ZERO;
-                        }
-                        for (&cp, &mask) in pairs {
-                            let m = mask.and(active_props);
-                            if !m.is_zero() && cp >= lo_g && cp <= hi_g {
-                                hit_mask.or_assign(m);
-                            }
-                        }
-                    }
-                } else {
-                    let (Some(&first_b), Some(&last_b)) = (records.first(), records.last()) else {
-                        return M::ZERO;
-                    };
-                    let first_cov = u32::from(u16::from_be_bytes([first_b[0], first_b[1]]));
-                    let last_cov = u32::from(u16::from_be_bytes([last_b[2], last_b[3]]));
-                    let mid_cov = records
-                        .get(records.len() >> 1)
-                        .map_or(first_cov, |b| u32::from(u16::from_be_bytes([b[0], b[1]])));
-                    let bounded = first_cov <= mid_cov && mid_cov <= last_cov;
-                    if bounded && (self.max_cp < first_cov || self.min_cp > last_cov) {
-                        return M::ZERO;
-                    }
-                    for (&cp, &mask) in pairs {
-                        let m = mask.and(active_props);
-                        if m.is_zero() || (bounded && (cp < first_cov || cp > last_cov)) {
-                            continue;
-                        }
-                        if let Ok(g16) = u16::try_from(cp) {
-                            let (mut lo, mut hi) = (0usize, records.len());
-                            while lo < hi {
-                                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
-                                let Some(&[a, b, c, d, ..]) = records.get(mid) else {
-                                    break;
-                                };
-                                let first = u16::from_be_bytes([a, b]);
-                                let last = u16::from_be_bytes([c, d]);
-                                if g16 < first {
-                                    hi = mid;
-                                } else if g16 > last {
-                                    lo = mid.wrapping_add(1);
-                                } else {
-                                    if first <= last {
-                                        hit_mask.or_assign(m);
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            0 => M::ZERO,
+            1 => self.hit_mask_fmt1(cov.records_bytes().as_chunks::<2>().0, active_props),
+            2 => self.hit_mask_fmt2(cov.records_bytes().as_chunks::<6>().0, active_props),
             _ => {
+                let pairs = self
+                    .cps
+                    .get(..self.len)
+                    .unwrap_or(&[])
+                    .iter()
+                    .zip(self.masks.get(..self.len).unwrap_or(&[]));
+                let mut hit_mask = M::ZERO;
                 for (&cp, &mask) in pairs {
                     let m = mask.and(active_props);
                     if !m.is_zero() && cov.get(GlyphId(cp)).is_some() {
                         hit_mask.or_assign(m);
                     }
                 }
+                hit_mask
             }
         }
-        hit_mask
+    }
+}
+
+#[inline]
+fn cov_raw_contains(cov_data: &[u8], cp: u32) -> bool {
+    let Some(&[f0, f1]) = cov_data.first_chunk::<2>() else {
+        return false;
+    };
+    match u16::from_be_bytes([f0, f1]) {
+        1 => {
+            let Some(&[_, _, c0, c1]) = cov_data.first_chunk::<4>() else {
+                return false;
+            };
+            let count = usize::from(u16::from_be_bytes([c0, c1]));
+            if count == 0 {
+                return false;
+            }
+            let Ok(g16) = u16::try_from(cp) else {
+                return false;
+            };
+            let Some(rec) = cov_data
+                .get(4..)
+                .and_then(|s| s.get(..count.saturating_mul(2)))
+            else {
+                return false;
+            };
+            let chunks = rec.as_chunks::<2>().0;
+            if let [only] = chunks {
+                return u16::from_be_bytes(*only) == g16;
+            }
+            let (mut lo, mut hi) = (0usize, chunks.len());
+            while lo < hi {
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                let Some(&b) = chunks.get(mid) else {
+                    break;
+                };
+                match g16.cmp(&u16::from_be_bytes(b)) {
+                    core::cmp::Ordering::Less => hi = mid,
+                    core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
+                    core::cmp::Ordering::Equal => return true,
+                }
+            }
+            false
+        }
+        2 => {
+            let Some(&[_, _, c0, c1]) = cov_data.first_chunk::<4>() else {
+                return false;
+            };
+            let count = usize::from(u16::from_be_bytes([c0, c1]));
+            if count == 0 {
+                return false;
+            }
+            let Ok(g16) = u16::try_from(cp) else {
+                return false;
+            };
+            let Some(rec) = cov_data
+                .get(4..)
+                .and_then(|s| s.get(..count.saturating_mul(6)))
+            else {
+                return false;
+            };
+            let chunks = rec.as_chunks::<6>().0;
+            if let [[a, b, c, d, ..]] = chunks {
+                let first = u16::from_be_bytes([*a, *b]);
+                let last = u16::from_be_bytes([*c, *d]);
+                return first <= g16 && g16 <= last;
+            }
+            let (mut lo, mut hi) = (0usize, chunks.len());
+            while lo < hi {
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                let Some(&[a, b, c, d, ..]) = chunks.get(mid) else {
+                    break;
+                };
+                let first = u16::from_be_bytes([a, b]);
+                let last = u16::from_be_bytes([c, d]);
+                if g16 < first {
+                    hi = mid;
+                } else if g16 > last {
+                    lo = mid.wrapping_add(1);
+                } else {
+                    return first <= last;
+                }
+            }
+            false
+        }
+        3 | 4 => Coverage::new(cov_data)
+            .ok()
+            .is_some_and(|c| c.get(GlyphId(cp)).is_some()),
+        _ => false,
     }
 }
 
@@ -14073,9 +14275,6 @@ impl<M: ColdMask> ColdGlyphs<M> {
         base_addr: usize,
         unique_opt: &mut Option<ColdBufferUnique<M, N>>,
     ) -> M {
-        if cov.format() == 0 || cov.num_records() == 0 {
-            return M::ZERO;
-        }
         match self {
             Self::Single { cp, bit } => {
                 if cov.get(GlyphId(*cp)).is_some() {
@@ -14086,6 +14285,30 @@ impl<M: ColdMask> ColdGlyphs<M> {
             }
             Self::Unique { active_props } => unique_opt.as_mut().map_or(M::ZERO, |unique| {
                 unique.hit_mask_memo(cov, base_addr, *active_props)
+            }),
+        }
+    }
+
+    #[inline]
+    fn hit_mask_raw<const N: usize>(
+        &self,
+        cov_data: &[u8],
+        base_addr: usize,
+        unique_opt: &mut Option<ColdBufferUnique<M, N>>,
+    ) -> M {
+        if cov_data.is_empty() {
+            return M::ZERO;
+        }
+        match self {
+            Self::Single { cp, bit } => {
+                if cov_raw_contains(cov_data, *cp) {
+                    *bit
+                } else {
+                    M::ZERO
+                }
+            }
+            Self::Unique { active_props } => unique_opt.as_mut().map_or(M::ZERO, |unique| {
+                unique.hit_mask_memo_raw(cov_data, base_addr, *active_props)
             }),
         }
     }
@@ -14193,6 +14416,107 @@ fn prefilter_cold_chain_parts<M: ColdMask, const N: usize>(
     {
         hit_mask =
             prefilter_cold_forward_array(unique, base_addr, len, hit_mask, la, 0, la_len, in_len);
+    }
+    hit_mask
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn prefilter_cold_forward_u16_raw<M: ColdMask, const N: usize>(
+    unique: &mut ColdBufferUnique<M, N>,
+    sub_slice: &[u8],
+    base_addr: usize,
+    len: usize,
+    mut hit_mask: M,
+    offsets: &[[u8; 2]],
+    base_offset: usize,
+) -> M {
+    for (k, &b) in offsets.iter().enumerate() {
+        let off = usize::from(u16::from_be_bytes(b));
+        let Some(cov_data) = (off != 0).then(|| sub_slice.get(off..)).flatten() else {
+            return M::ZERO;
+        };
+        let min_at = hit_mask.trailing_zeros();
+        let offset = base_offset.wrapping_add(k);
+        let m = unique.hit_mask_memo_raw(
+            cov_data,
+            base_addr,
+            M::range_mask(min_at.wrapping_add(offset), len),
+        );
+        if m.is_zero() {
+            return M::ZERO;
+        }
+        let last_j = N.wrapping_sub(1).wrapping_sub(m.leading_zeros());
+        let hi_excl = last_j.saturating_add(1).saturating_sub(offset);
+        hit_mask.and_assign(M::range_mask(min_at, hi_excl));
+        if hit_mask.is_zero() {
+            return M::ZERO;
+        }
+    }
+    hit_mask
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn prefilter_cold_chain_fmt3_raw<M: ColdMask, const N: usize>(
+    cps: &[u32],
+    sub_slice: &[u8],
+    base_addr: usize,
+    unique_opt: &mut Option<ColdBufferUnique<M, N>>,
+    mut hit_mask: M,
+    bt_chunks: &[[u8; 2]],
+    in_chunks: &[[u8; 2]],
+    la_chunks: &[[u8; 2]],
+) -> M {
+    let len = cps.len();
+    let bt_len = bt_chunks.len();
+    let in_len = in_chunks.len();
+    let la_len = la_chunks.len();
+    let hi_excl = len
+        .saturating_add(1)
+        .saturating_sub(in_len.saturating_add(la_len));
+    hit_mask.and_assign(M::range_mask(bt_len, hi_excl));
+    if hit_mask.is_zero() {
+        return M::ZERO;
+    }
+    let in_rest = in_chunks.get(1..).unwrap_or(&[]);
+    if bt_chunks.is_empty() && in_rest.is_empty() && la_chunks.is_empty() {
+        return hit_mask;
+    }
+    let unique = unique_opt.get_or_insert_with(ColdBufferUnique::new);
+    unique.ensure(cps);
+    for (i, &b) in bt_chunks.iter().enumerate() {
+        let off = usize::from(u16::from_be_bytes(b));
+        let Some(cov_data) = (off != 0).then(|| sub_slice.get(off..)).flatten() else {
+            return M::ZERO;
+        };
+        let max_at = N.wrapping_sub(1).wrapping_sub(hit_mask.leading_zeros());
+        let m = unique.hit_mask_memo_raw(
+            cov_data,
+            base_addr,
+            M::range_mask(0, max_at.saturating_sub(i)),
+        );
+        if m.is_zero() {
+            return M::ZERO;
+        }
+        let first_j = m.trailing_zeros();
+        let lo_next = first_j.wrapping_add(i).wrapping_add(1);
+        hit_mask.and_assign(M::range_mask(lo_next, max_at.wrapping_add(1)));
+        if hit_mask.is_zero() {
+            return M::ZERO;
+        }
+    }
+    if !in_rest.is_empty() {
+        hit_mask =
+            prefilter_cold_forward_u16_raw(unique, sub_slice, base_addr, len, hit_mask, in_rest, 1);
+        if hit_mask.is_zero() {
+            return M::ZERO;
+        }
+    }
+    if !la_chunks.is_empty() {
+        hit_mask = prefilter_cold_forward_u16_raw(
+            unique, sub_slice, base_addr, len, hit_mask, la_chunks, in_len,
+        );
     }
     hit_mask
 }
@@ -14658,56 +14982,97 @@ fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool, M: ColdMask>(
     ret
 }
 
+#[cfg(test)]
 enum ChainFmt3Primary<'a> {
     Cov(Coverage<'a>),
     ExceedsLen,
     None,
 }
 
-#[inline]
+#[cfg(test)]
 fn chain_fmt3_primary_coverage_within<'a>(data: &'a [u8], max_len: usize) -> ChainFmt3Primary<'a> {
-    let Some(&[f0, f1]) = data.first_chunk::<2>() else {
-        return ChainFmt3Primary::None;
+    match chain_fmt3_raw(data, max_len) {
+        ChainFmt3Raw::Fmt3 { inp, .. } => {
+            let &[a, b] = inp.first_chunk::<2>().unwrap_or(&[0, 0]);
+            let cov_off = usize::from(u16::from_be_bytes([a, b]));
+            let cov = if cov_off != 0 {
+                data.get(cov_off..)
+                    .and_then(|d| Coverage::new(d).ok())
+                    .unwrap_or(Coverage::empty())
+            } else {
+                Coverage::empty()
+            };
+            ChainFmt3Primary::Cov(cov)
+        }
+        ChainFmt3Raw::Other(cov) => ChainFmt3Primary::Cov(cov),
+        ChainFmt3Raw::ExceedsLen => ChainFmt3Primary::ExceedsLen,
+        ChainFmt3Raw::None => ChainFmt3Primary::None,
+    }
+}
+
+enum ChainFmt3Raw<'a> {
+    Fmt3 {
+        bt: &'a [u8],
+        inp: &'a [u8],
+        la: &'a [u8],
+    },
+    Other(Coverage<'a>),
+    ExceedsLen,
+    None,
+}
+
+#[inline]
+fn chain_fmt3_raw<'a>(data: &'a [u8], max_len: usize) -> ChainFmt3Raw<'a> {
+    let Some((&[f0, f1, b0, b1], rest)) = data.split_first_chunk::<4>() else {
+        return match ChainedSequenceContext::primary_coverage(data) {
+            Some(cov) => ChainFmt3Raw::Other(cov),
+            None => ChainFmt3Raw::None,
+        };
     };
     if u16::from_be_bytes([f0, f1]) != 3 {
         return match ChainedSequenceContext::primary_coverage(data) {
-            Some(cov) => ChainFmt3Primary::Cov(cov),
-            None => ChainFmt3Primary::None,
+            Some(cov) => ChainFmt3Raw::Other(cov),
+            None => ChainFmt3Raw::None,
         };
     }
-    let Some(&[_, _, b0, b1]) = data.first_chunk::<4>() else {
-        return ChainFmt3Primary::None;
+    let bt_count = usize::from(u16::from_be_bytes([b0, b1]));
+    let bt_bytes = bt_count.saturating_mul(2);
+    let Some((bt, rest)) = rest.split_at_checked(bt_bytes) else {
+        return ChainFmt3Raw::None;
     };
-    let bt = usize::from(u16::from_be_bytes([b0, b1]));
-    let in_off = bt.saturating_mul(2).saturating_add(4);
-    let Some(in_hdr) = data.get(in_off..).and_then(|s| s.first_chunk::<4>()) else {
-        return ChainFmt3Primary::None;
+    let Some((&[i0, i1], rest)) = rest.split_first_chunk::<2>() else {
+        return ChainFmt3Raw::None;
     };
-    let in_len = usize::from(u16::from_be_bytes([in_hdr[0], in_hdr[1]]));
-    if in_len == 0 {
-        return ChainFmt3Primary::None;
+    let in_count = usize::from(u16::from_be_bytes([i0, i1]));
+    if in_count == 0 {
+        return ChainFmt3Raw::None;
     }
-    if bt >= max_len || bt.saturating_add(in_len) > max_len {
-        return ChainFmt3Primary::ExceedsLen;
-    }
-    let la_off = in_off
-        .saturating_add(2)
-        .saturating_add(in_len.saturating_mul(2));
-    if let Some(&[l0, l1]) = data.get(la_off..).and_then(|s| s.first_chunk::<2>()) {
-        let la = usize::from(u16::from_be_bytes([l0, l1]));
-        if bt.saturating_add(in_len).saturating_add(la) > max_len {
-            return ChainFmt3Primary::ExceedsLen;
-        }
-    }
-    let cov_off = usize::from(u16::from_be_bytes([in_hdr[2], in_hdr[3]]));
-    let cov = if cov_off != 0 {
-        data.get(cov_off..)
-            .and_then(|d| Coverage::new(d).ok())
-            .unwrap_or(Coverage::empty())
-    } else {
-        Coverage::empty()
+    let in_bytes = in_count.saturating_mul(2);
+    let Some((inp, rest)) = rest.split_at_checked(in_bytes) else {
+        return ChainFmt3Raw::None;
     };
-    ChainFmt3Primary::Cov(cov)
+    let Some((&[l0, l1], rest)) = rest.split_first_chunk::<2>() else {
+        return ChainFmt3Raw::None;
+    };
+    let la_count = usize::from(u16::from_be_bytes([l0, l1]));
+    let la_bytes = la_count.saturating_mul(2);
+    let Some((la, rest)) = rest.split_at_checked(la_bytes) else {
+        return ChainFmt3Raw::None;
+    };
+    let Some((&[r0, r1], rest)) = rest.split_first_chunk::<2>() else {
+        return ChainFmt3Raw::None;
+    };
+    let rec_bytes = usize::from(u16::from_be_bytes([r0, r1])).saturating_mul(4);
+    if rest.len() < rec_bytes {
+        return ChainFmt3Raw::None;
+    }
+    if bt_count >= max_len
+        || bt_count.saturating_add(in_count) > max_len
+        || bt_count.saturating_add(in_count).saturating_add(la_count) > max_len
+    {
+        return ChainFmt3Raw::ExceedsLen;
+    }
+    ChainFmt3Raw::Fmt3 { bt, inp, la }
 }
 
 fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
@@ -14740,21 +15105,80 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
             };
             pair
         };
-        let cov = if !TRACK_UNSAFE && can_prefilter && eff_type == gsub_view::CHAIN_CONTEXT {
-            match chain_fmt3_primary_coverage_within(sub_slice, cps.len()) {
-                ChainFmt3Primary::Cov(cov) => cov,
-                ChainFmt3Primary::ExceedsLen => {
+        if !TRACK_UNSAFE && can_prefilter && eff_type == gsub_view::CHAIN_CONTEXT {
+            match chain_fmt3_raw(sub_slice, cps.len()) {
+                ChainFmt3Raw::Fmt3 { bt, inp, la } => {
+                    let in_chunks = inp.as_chunks::<2>().0;
+                    let first_off = in_chunks
+                        .first()
+                        .map_or(0, |&b| usize::from(u16::from_be_bytes(b)));
+                    let primary_hit = if first_off != 0
+                        && let Some(cov_data) = sub_slice.get(first_off..)
+                    {
+                        glyphs.hit_mask_raw(cov_data, base_addr, unique_opt)
+                    } else {
+                        M::ZERO
+                    };
+                    let hit_mask = if primary_hit.is_zero() {
+                        M::ZERO
+                    } else {
+                        prefilter_cold_chain_fmt3_raw(
+                            cps,
+                            sub_slice,
+                            base_addr,
+                            unique_opt,
+                            primary_hit,
+                            bt.as_chunks::<2>().0,
+                            in_chunks,
+                            la.as_chunks::<2>().0,
+                        )
+                    };
+                    if hit_mask.is_zero() {
+                        skipped_any = true;
+                    } else {
+                        let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
+                            continue;
+                        };
+                        has_context = true;
+                        union_hit_mask.or_assign(hit_mask);
+                        scratch.push(ColdEntry {
+                            pos,
+                            table,
+                            hit_mask,
+                        });
+                    }
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Raw::Other(cov) => {
+                    let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
+                    if !hit_mask.is_zero() {
+                        let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
+                            continue;
+                        };
+                        has_context = true;
+                        union_hit_mask.or_assign(hit_mask);
+                        scratch.push(ColdEntry {
+                            pos,
+                            table,
+                            hit_mask,
+                        });
+                    } else {
+                        skipped_any = true;
+                    }
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Raw::ExceedsLen => {
                     skipped_any = true;
                     pos = pos.wrapping_add(1);
                     continue;
                 }
-                ChainFmt3Primary::None => continue,
+                ChainFmt3Raw::None => continue,
             }
-        } else {
-            let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
-                continue;
-            };
-            cov
+        }
+        let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
+            continue;
         };
         let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
@@ -14946,20 +15370,73 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
             };
             pair
         };
-        let cov = if !TRACK_UNSAFE && eff_type == gpos_view::CHAIN_CONTEXT {
-            match chain_fmt3_primary_coverage_within(sub_slice, cps.len()) {
-                ChainFmt3Primary::Cov(cov) => cov,
-                ChainFmt3Primary::ExceedsLen => {
+        if !TRACK_UNSAFE && eff_type == gpos_view::CHAIN_CONTEXT {
+            match chain_fmt3_raw(sub_slice, cps.len()) {
+                ChainFmt3Raw::Fmt3 { bt, inp, la } => {
+                    let in_chunks = inp.as_chunks::<2>().0;
+                    let first_off = in_chunks
+                        .first()
+                        .map_or(0, |&b| usize::from(u16::from_be_bytes(b)));
+                    let primary_hit = if first_off != 0
+                        && let Some(cov_data) = sub_slice.get(first_off..)
+                    {
+                        glyphs.hit_mask_raw(cov_data, base_addr, unique_opt)
+                    } else {
+                        M::ZERO
+                    };
+                    let hit_mask = if primary_hit.is_zero() {
+                        M::ZERO
+                    } else {
+                        prefilter_cold_chain_fmt3_raw(
+                            cps,
+                            sub_slice,
+                            base_addr,
+                            unique_opt,
+                            primary_hit,
+                            bt.as_chunks::<2>().0,
+                            in_chunks,
+                            la.as_chunks::<2>().0,
+                        )
+                    };
+                    if !hit_mask.is_zero() {
+                        let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
+                            continue;
+                        };
+                        union_hit_mask.or_assign(hit_mask);
+                        scratch.push(ColdEntry {
+                            pos,
+                            table,
+                            hit_mask,
+                        });
+                    }
                     pos = pos.wrapping_add(1);
                     continue;
                 }
-                ChainFmt3Primary::None => continue,
+                ChainFmt3Raw::Other(cov) => {
+                    let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
+                    if !hit_mask.is_zero() {
+                        let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
+                            continue;
+                        };
+                        union_hit_mask.or_assign(hit_mask);
+                        scratch.push(ColdEntry {
+                            pos,
+                            table,
+                            hit_mask,
+                        });
+                    }
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Raw::ExceedsLen => {
+                    pos = pos.wrapping_add(1);
+                    continue;
+                }
+                ChainFmt3Raw::None => continue,
             }
-        } else {
-            let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
-                continue;
-            };
-            cov
+        }
+        let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
+            continue;
         };
         let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
@@ -17367,6 +17844,287 @@ mod class_cache_tests {
         assert_eq!(stop, KNOWN_FALLBACK);
         assert_eq!(ctx.last_base, Some(0));
         assert_eq!(ctx.last_base_until, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0498_i1_chain_fmt3_raw_prefilter_truncation_coverage_and_unsafe_parity()
+    -> Result<(), &'static str> {
+        // Build a valid format 3 subtable: bt=1, in=2, la=1, rec=1.
+        // Header: fmt=3, bt=1, btCov[0]=24, in=2, inCov=[30, 36], la=1, laCov[0]=42, rec=1, (seq=0, lid=0).
+        // Offsets: 2 + 2 + 2 + 2 + 4 + 2 + 2 + 2 + 4 = 22 bytes; pad to 24.
+        let mut valid = Vec::new();
+        valid.extend([
+            0u8, 3, 0, 1, 0, 24, 0, 2, 0, 30, 0, 36, 0, 1, 0, 42, 0, 1, 0, 0, 0, 0,
+        ]);
+        while valid.len() < 24 {
+            valid.push(0);
+        }
+        // @24: Coverage1([10]) (6 bytes)
+        valid.extend([0u8, 1, 0, 1, 0, 10]);
+        // @30: Coverage1([11]) (6 bytes)
+        valid.extend([0u8, 1, 0, 1, 0, 11]);
+        // @36: Coverage1([12]) (6 bytes)
+        valid.extend([0u8, 1, 0, 1, 0, 12]);
+        // @42: Coverage3([13]) (fmt=3, count=1 (3B), gid=13 (3B) = 8 bytes) -> tests fmt 3 Coverage fallback!
+        valid.extend([0u8, 3, 0, 0, 1, 0, 0, 13]);
+
+        // Truncated bt, truncated in, in_count=0, truncated la, truncated rec_len all match context.rs -> None.
+        assert!(matches!(
+            chain_fmt3_raw(valid.get(..4).unwrap_or(&[]), 8),
+            ChainFmt3Raw::None
+        ));
+        assert!(matches!(
+            chain_fmt3_raw(valid.get(..6).unwrap_or(&[]), 8),
+            ChainFmt3Raw::None
+        ));
+        let mut zero_in = valid.clone();
+        if let Some(s) = zero_in.get_mut(6..8) {
+            s.copy_from_slice(&[0, 0]);
+        }
+        assert!(matches!(chain_fmt3_raw(&zero_in, 8), ChainFmt3Raw::None));
+        assert!(matches!(
+            chain_fmt3_raw(valid.get(..14).unwrap_or(&[]), 8),
+            ChainFmt3Raw::None
+        ));
+        assert!(matches!(
+            chain_fmt3_raw(valid.get(..20).unwrap_or(&[]), 8),
+            ChainFmt3Raw::None
+        ));
+        assert!(matches!(
+            chain_fmt3_raw(&valid, 3),
+            ChainFmt3Raw::ExceedsLen
+        ));
+        assert!(matches!(
+            chain_fmt3_raw(&valid, 4),
+            ChainFmt3Raw::Fmt3 { .. }
+        ));
+
+        // Verify cov_raw_contains + hit_mask_raw / hit_mask_memo_raw across fmt 1, 2, 3, 4, empty, and truncated.
+        let cov1: [u8; 8] = [0, 1, 0, 2, 0, 10, 0, 12];
+        let cov2: [u8; 10] = [0, 2, 0, 1, 0, 20, 0, 22, 0, 0];
+        let cov2_inv: [u8; 10] = [0, 2, 0, 1, 0, 22, 0, 20, 0, 0];
+        let cov3: [u8; 8] = [0, 3, 0, 0, 1, 0, 0, 13];
+        let cov4: [u8; 14] = [0, 4, 0, 0, 1, 0, 0, 30, 0, 0, 32, 0, 0, 0];
+        let cov2_empty: [u8; 4] = [0, 2, 0, 0];
+        let cov1_trunc: [u8; 6] = [0, 1, 0, 2, 0, 10];
+        let cov2_trunc: [u8; 6] = [0, 2, 0, 1, 0, 10];
+        assert!(cov_raw_contains(&cov1, 10));
+        assert!(!cov_raw_contains(&cov1, 11));
+        assert!(cov_raw_contains(&cov2, 21));
+        assert!(!cov_raw_contains(&cov2_inv, 21));
+        assert!(cov_raw_contains(&cov3, 13));
+        assert!(cov_raw_contains(&cov4, 31));
+        assert!(!cov_raw_contains(&[], 10));
+        assert!(!cov_raw_contains(&[0, 1, 0, 1], 10));
+        assert!(!cov_raw_contains(&cov2_empty, 10));
+        assert!(!cov_raw_contains(&cov1_trunc, 10));
+        assert!(!cov_raw_contains(&cov2_trunc, 10));
+
+        let mut uniq = ColdBufferUnique::<u32, 32>::new();
+        uniq.ensure(&[10, 12, 13, 21, 31]);
+        assert_eq!(uniq.hit_mask_raw(&cov1, 0b1_1111), 0b0_0011);
+        assert_eq!(uniq.hit_mask_raw(&cov2, 0b1_1111), 0b0_1000);
+        assert_eq!(uniq.hit_mask_raw(&cov2_inv, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask_raw(&cov3, 0b1_1111), 0b0_0100);
+        assert_eq!(uniq.hit_mask_raw(&cov4, 0b1_1111), 0b1_0000);
+        assert_eq!(uniq.hit_mask_raw(&[0, 1, 0, 0], 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask_raw(&cov2_empty, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask_raw(&cov1_trunc, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask_raw(&cov2_trunc, 0b1_1111), 0);
+
+        // Direct hit_mask_memo_raw miss -> cache hit -> active_props masking with base_addr != 0.
+        let memo_base = cov1.as_ptr().addr();
+        assert_eq!(uniq.hit_mask_memo_raw(&cov1, memo_base, 0b1_1111), 0b0_0011);
+        assert_eq!(uniq.hit_mask_memo_raw(&cov1, memo_base, 0b0_0010), 0b0_0010);
+        assert_eq!(uniq.hit_mask_memo_raw(&cov1, memo_base, 0b0_0001), 0b0_0001);
+
+        // Verify collect_cold_gsub_subtables<false> vs <true> on:
+        // sub0 = invalid (in_count=0), sub1 = primary hits (11) but la (13) misses -> prefilter drops before parse,
+        // sub2 = valid surviving fmt 3 (10, 11, 12, 13) with fmt 3 Coverage fallback.
+        let mut no_la_hit = valid.clone();
+        if let Some(s) = no_la_hit.get_mut(14..16) {
+            s.copy_from_slice(&[0, 24]); // la = 10, not 13
+        }
+        let subs: [&[u8]; 3] = [&zero_in, &no_la_hit, &valid];
+        let hdr_len = 6usize.wrapping_add(subs.len().wrapping_mul(2));
+        let mut lookup_buf = alloc::vec![0u8; hdr_len];
+        if let Some(hdr) = lookup_buf.get_mut(0..6) {
+            hdr.copy_from_slice(&[0, 6, 0, 0, 0, 3]);
+        }
+        let mut off = hdr_len;
+        for (i, s) in subs.iter().enumerate() {
+            let at = 6usize.wrapping_add(i.wrapping_mul(2));
+            let off_b = u16::try_from(off).unwrap_or(0).to_be_bytes();
+            if let Some(dst) = lookup_buf.get_mut(at..at + 2) {
+                dst.copy_from_slice(&off_b);
+            }
+            lookup_buf.extend_from_slice(s);
+            off = off.wrapping_add(s.len());
+        }
+        let raw_lookup =
+            sofel_font::read::layout::Lookup::new(&lookup_buf).map_err(|_| "lookup")?;
+        let base_addr = lookup_buf.as_ptr().addr();
+        let mut sc_f = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let mut sc_t = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let mut u_f = None;
+        let mut u_t = None;
+        let res_f = collect_cold_gsub_subtables::<false, u32, 32>(
+            raw_lookup,
+            base_addr,
+            &[10, 11, 12, 13],
+            0b1111,
+            true,
+            &mut sc_f,
+            &mut u_f,
+        );
+        let res_t = collect_cold_gsub_subtables::<true, u32, 32>(
+            raw_lookup,
+            base_addr,
+            &[10, 11, 12, 13],
+            0b1111,
+            true,
+            &mut sc_t,
+            &mut u_t,
+        );
+        assert_eq!(res_f.0, res_t.0);
+        assert!(res_f.1);
+        assert!(!res_t.1);
+        assert_eq!(res_f.2, res_t.2);
+        assert_eq!(sc_f.inline_len, 1);
+        assert_eq!(sc_t.inline_len, 2);
+        assert_eq!(
+            sc_f.inline.first().and_then(|o| o.as_ref()).map(|e| e.pos),
+            Some(1)
+        );
+        assert_eq!(
+            sc_t.inline.get(1).and_then(|o| o.as_ref()).map(|e| e.pos),
+            Some(1)
+        );
+
+        // With invalid [in_count=0, truncated rec_len] before valid fmt 3, both agree on pos=0 and skipped_any=false.
+        // Place trunc_rec at the end of lookup_buf2 so `subtable_data(1)` is truly 20 bytes long.
+        let trunc_rec: [u8; 20] = [0, 3, 0, 0, 0, 1, 0, 14, 0, 0, 0, 3, 0, 0, 0, 1, 0, 1, 0, 10];
+        let hdr_len2 = 12usize;
+        let off0 = hdr_len2;
+        let off2 = off0.wrapping_add(zero_in.len());
+        let off1 = off2.wrapping_add(valid.len());
+        let mut lookup_buf2 = alloc::vec![0u8; hdr_len2];
+        if let Some(hdr) = lookup_buf2.get_mut(0..12) {
+            let b0 = u16::try_from(off0).unwrap_or(0).to_be_bytes();
+            let b1 = u16::try_from(off1).unwrap_or(0).to_be_bytes();
+            let b2 = u16::try_from(off2).unwrap_or(0).to_be_bytes();
+            hdr.copy_from_slice(&[0, 6, 0, 0, 0, 3, b0[0], b0[1], b1[0], b1[1], b2[0], b2[1]]);
+        }
+        lookup_buf2.extend_from_slice(&zero_in);
+        lookup_buf2.extend_from_slice(&valid);
+        lookup_buf2.extend_from_slice(&trunc_rec);
+        let raw_lookup2 =
+            sofel_font::read::layout::Lookup::new(&lookup_buf2).map_err(|_| "lookup2")?;
+        let mut sc_f2 = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let mut sc_t2 = ColdScratch::<sofel_font::read::gsub::SubstSubtable<'_>, u32>::new();
+        let r_f2 = collect_cold_gsub_subtables::<false, u32, 32>(
+            raw_lookup2,
+            0,
+            &[10, 11, 12, 13],
+            0b1111,
+            true,
+            &mut sc_f2,
+            &mut None,
+        );
+        let r_t2 = collect_cold_gsub_subtables::<true, u32, 32>(
+            raw_lookup2,
+            0,
+            &[10, 11, 12, 13],
+            0b1111,
+            true,
+            &mut sc_t2,
+            &mut None,
+        );
+        assert_eq!(r_f2, r_t2);
+        assert_eq!(
+            sc_f2.inline.first().and_then(|o| o.as_ref()).map(|e| e.pos),
+            Some(0)
+        );
+        assert_eq!(
+            sc_t2.inline.first().and_then(|o| o.as_ref()).map(|e| e.pos),
+            Some(0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adr0498_i2_hit_mask_max_cp_over_u16_and_fmt2_inverted_range_parity()
+    -> Result<(), &'static str> {
+        let oracle = |cov: &Coverage<'_>, cps: &[u32]| -> u32 {
+            cps.iter().enumerate().fold(0u32, |acc, (i, &cp)| {
+                if cov.get(GlyphId(cp)).is_some() {
+                    acc | (1u32 << i)
+                } else {
+                    acc
+                }
+            })
+        };
+        let cps_u16 = [0x1_0001u32, 5, 10, 20, 25];
+        let mut uniq = ColdBufferUnique::<u32, 32>::new();
+        // max_cp > 0xFFFF triggers !all_u16 path.
+        uniq.ensure(&cps_u16);
+        // Fmt 1 multi-record (sorted) and unsorted (bounded = false).
+        let cov1_sorted =
+            Coverage::new(&[0, 1, 0, 3, 0, 5, 0, 15, 0, 25]).map_err(|_| "cov1_sorted")?;
+        let cov1_unsorted_bytes = [0u8, 1, 0, 3, 0, 25, 0, 5, 0, 10];
+        let cov1_unsorted = Coverage::new(&cov1_unsorted_bytes).map_err(|_| "cov1_unsorted")?;
+        assert_eq!(uniq.hit_mask(&cov1_sorted, 0b1_1111), 0b1_0010);
+        // Unsorted fmt 1 matches Coverage::get oracle (cp=5 and cp=10 hit -> 0b0_0110).
+        assert_eq!(
+            uniq.hit_mask(&cov1_unsorted, 0b1_1111),
+            oracle(&cov1_unsorted, &cps_u16)
+        );
+        assert_eq!(uniq.hit_mask(&cov1_unsorted, 0b1_1111), 0b0_0110);
+        assert_eq!(
+            cov_raw_contains(&cov1_unsorted_bytes, 5),
+            cov1_unsorted.get(GlyphId(5)).is_some()
+        );
+
+        // Fmt 2 multi-record: [10..12], inverted [22..18] (must NOT match 20!), [24..26].
+        let cov2_multi = Coverage::new(&[
+            0, 2, 0, 3, 0, 10, 0, 12, 0, 0, 0, 22, 0, 18, 0, 3, 0, 24, 0, 26, 0, 10,
+        ])
+        .map_err(|_| "cov2_multi")?;
+        // Fmt 2 with an inverted middle record [(10, 20), (22, 18), (24, 26)] and cp=19.
+        let cps_inv2 = [19u32, 20, 22, 25];
+        let mut uniq_inv2 = ColdBufferUnique::<u32, 32>::new();
+        uniq_inv2.ensure(&cps_inv2);
+        let cov2_inv_mid_bytes = [
+            0u8, 2, 0, 3, 0, 10, 0, 20, 0, 0, 0, 22, 0, 18, 0, 11, 0, 24, 0, 26, 0, 11,
+        ];
+        let cov2_inv_mid = Coverage::new(&cov2_inv_mid_bytes).map_err(|_| "cov2_inv_mid")?;
+        assert_eq!(
+            uniq_inv2.hit_mask(&cov2_inv_mid, 0b1111),
+            oracle(&cov2_inv_mid, &cps_inv2)
+        );
+        assert_eq!(
+            cov_raw_contains(&cov2_inv_mid_bytes, 19),
+            cov2_inv_mid.get(GlyphId(19)).is_some()
+        );
+        // Inverted single-record [22..18].
+        let cov2_single_inv =
+            Coverage::new(&[0, 2, 0, 1, 0, 22, 0, 18, 0, 0]).map_err(|_| "cov2_single_inv")?;
+        // Empty coverages.
+        let cov1_empty = Coverage::new(&[0, 1, 0, 0]).map_err(|_| "cov1_empty")?;
+        let cov2_empty = Coverage::new(&[0, 2, 0, 0]).map_err(|_| "cov2_empty")?;
+        assert_eq!(uniq.hit_mask(&cov2_multi, 0b1_1111), 0b1_0100);
+        assert_eq!(uniq.hit_mask(&cov2_single_inv, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask(&Coverage::empty(), 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask(&cov1_empty, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask(&cov2_empty, 0b1_1111), 0);
+        assert_eq!(uniq.hit_mask_memo(&Coverage::empty(), 1, 0b1_1111), 0);
+
+        // min_cp > 0xFFFF returns 0 immediately.
+        let mut high = ColdBufferUnique::<u32, 32>::new();
+        high.ensure(&[0x1_0001, 0x1_0002]);
+        assert_eq!(high.hit_mask(&cov1_sorted, 0b11), 0);
+        assert_eq!(high.hit_mask(&cov2_multi, 0b11), 0);
         Ok(())
     }
 }

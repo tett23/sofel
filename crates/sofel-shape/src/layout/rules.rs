@@ -233,6 +233,7 @@ impl Rules {
     }
 
     /// The bits of units `64 * word..` of a long list.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn word(&self, mask: Mask, word: u32) -> u64 {
         if mask.at == 0 {
@@ -243,6 +244,28 @@ impl Rules {
             .get(mask.at.wrapping_add(before.count_ones()) as usize)
             .copied()
             .unwrap_or(u64::MAX)
+    }
+
+    /// Bitwise AND of units `64 * word..` across four masks of a long list.
+    #[inline(always)]
+    pub(crate) fn word_and4(&self, masks: &[Mask; 4], word: u32) -> u64 {
+        let before_mask = 1u64.wrapping_shl(word).wrapping_sub(1);
+        let wide = self.wide.as_slice();
+        let mut out = u64::MAX;
+        for &m in masks {
+            if m.at != 0 {
+                let before = m.bits & before_mask;
+                let w = wide
+                    .get(m.at.wrapping_add(before.count_ones()) as usize)
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                out &= w;
+                if out == 0 {
+                    return 0;
+                }
+            }
+        }
+        out
     }
 
     /// Adds a list. Each subtable that covers the glyph comes as its
@@ -1240,5 +1263,53 @@ mod tests {
             .unwrap();
         assert_eq!(m_yes.bits, 1);
         assert_eq!(m_no.bits, 0);
+    }
+
+    #[test]
+    fn adr0498_i4_word_and4_matches_fold_word() {
+        let mut rules = Rules::default();
+        let key = list_key(0, 1, 5).unwrap();
+        let units: alloc::vec::Vec<(u32, u32, Subtable<'_>)> =
+            (0u32..130).map(|i| (i, 0, Subtable::Single(i))).collect();
+        let list = rules.add(key, GlyphId(5), &[], units.into_iter()).unwrap();
+        assert!(list.long);
+        let m_all = Mask::ALL;
+        let m_even = rules
+            .add_mask_with(
+                list,
+                Side::Prev(0, Some(GlyphId(1))),
+                &[],
+                |_, _| Some((None, None)),
+                |pos, _| Some((pos & 2) == 0),
+            )
+            .unwrap();
+        let m_mod3 = rules
+            .add_mask_with(
+                list,
+                Side::Next(0, Some(GlyphId(2))),
+                &[],
+                |_, _| Some((None, None)),
+                |pos, _| Some((pos % 6) == 0),
+            )
+            .unwrap();
+        let m_zero = rules
+            .add_mask_with(
+                list,
+                Side::Next(1, Some(GlyphId(3))),
+                &[],
+                |_, _| Some((None, None)),
+                |_, _| Some(false),
+            )
+            .unwrap();
+        for masks in [
+            [m_all, m_even, m_mod3, m_all],
+            [m_even, m_mod3, m_zero, m_all],
+            [m_all, m_all, m_all, m_all],
+        ] {
+            for w in 0..4u32 {
+                let expected = masks.iter().fold(u64::MAX, |b, &m| b & rules.word(m, w));
+                assert_eq!(rules.word_and4(&masks, w), expected);
+            }
+        }
     }
 }
