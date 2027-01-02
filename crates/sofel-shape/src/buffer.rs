@@ -1740,6 +1740,8 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) gpos_len1_known: u64,
     /// Bit `i` is set when `GPOS` lookup `i` (< 64) has effective type `1`, `7`, or `8`.
     pub(crate) gpos_len1_possible: u64,
+    /// Cached `(lookup_indices, len, union_digest)` for Hebrew GSUB `<= 4` lookups.
+    pub(crate) hebrew_gsub_union: Option<([u16; 4], u8, Digest)>,
     /// The nominal glyphs of the other characters.
     pub(crate) wide_cmap: Option<Box<NominalGlyphCache>>,
     pub(crate) gdef_var_coords: Vec<i32>,
@@ -1826,6 +1828,7 @@ impl LazyLayoutCache {
             tables_synced: false,
             gpos_len1_known: 0,
             gpos_len1_possible: 0,
+            hebrew_gsub_union: None,
             wide_cmap: None,
             gdef_var_coords: Vec::new(),
             gdef_var_keys: Vec::new(),
@@ -2110,6 +2113,7 @@ impl LazyLayoutCache {
         self.tables_synced = false;
         self.gpos_len1_known = 0;
         self.gpos_len1_possible = 0;
+        self.hebrew_gsub_union = None;
         for g in &mut self.glyph_lookups {
             g.clear();
         }

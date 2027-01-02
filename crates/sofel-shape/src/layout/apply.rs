@@ -16820,6 +16820,45 @@ fn skip_gpos_short<const TRACK_UNSAFE: bool>(
     true
 }
 
+#[inline]
+fn hebrew_gsub_non_intersecting(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    lookups: &[super::map::LookupMap],
+) -> bool {
+    let warm = buffer.shape_count > 0 || buffer.len >= WARM_RUN;
+    let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
+        return false;
+    };
+    lc.warm |= warm;
+    if lookups.is_empty() {
+        return true;
+    }
+    let mut key = [u16::MAX; 4];
+    for (dst, lookup) in key.iter_mut().zip(lookups.iter()) {
+        *dst = lookup.index;
+    }
+    let key_len = u8::try_from(lookups.len()).unwrap_or(0);
+    let union_digest = match lc.hebrew_gsub_union {
+        Some((cached_key, cached_len, digest)) if cached_key == key && cached_len == key_len => {
+            digest
+        }
+        _ => {
+            let mut d = crate::digest::Digest::default();
+            for lookup in lookups {
+                if let Some(entry) =
+                    ensure_lazy_gsub_entry(plan, Some(lc), usize::from(lookup.index))
+                {
+                    d.union(&entry.digest);
+                }
+            }
+            lc.hebrew_gsub_union = Some((key, key_len, d));
+            d
+        }
+    };
+    !union_digest.may_intersect(&buffer.digest)
+}
+
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
 /// pauses between stages.
 pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
@@ -16833,6 +16872,16 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
         return;
     };
     let use_lazy = ensure_buffer_lazy_cache(plan, buffer);
+    if use_lazy
+        && table == GSUB
+        && plan.shaper == crate::plan::Shaper::Hebrew
+        && lookups.len() <= 4
+        && !plan.fast_caps.has_range_user_features
+        && stages.iter().all(|s| s.pause.is_none())
+        && hebrew_gsub_non_intersecting(plan, buffer, lookups)
+    {
+        return;
+    }
     buffer.skip_links.reset();
     if use_lazy {
         let warm = buffer.shape_count > 0 || buffer.len >= WARM_RUN;
@@ -20216,6 +20265,176 @@ mod class_cache_tests {
         run_buf(&[14, 14], 1, &mut buf_warm);
         let lc_after = buf_warm.lazy_cache.as_deref().ok_or("lc_after")?;
         assert_eq!(lc_after.ab1.slots.len(), slots_before);
+        Ok(())
+    }
+
+    #[test]
+    fn ae3_hebrew_gsub_union_digest_skip_and_font_serial_invalidation() -> Result<(), &'static str>
+    {
+        let make_single_font = |src_glyph: u16, dst_glyph: u16| -> Result<Vec<u8>, &'static str> {
+            let mut head = [0u8; 54];
+            head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+            head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+            head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+            let mut hhea = [0u8; 36];
+            hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+            hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+            let hmtx = [1u8, 0xF4, 0, 0];
+            let maxp = [0u8, 0, 0x50, 0, 0, 32];
+
+            // Coverage format 1: [1, 1, src_glyph], SingleSubst format 2: [2, cov_off=6, 1, dst_glyph]
+            let mut sub_ss = Vec::new();
+            sub_ss.extend_from_slice(&2u16.to_be_bytes());
+            sub_ss.extend_from_slice(&8u16.to_be_bytes());
+            sub_ss.extend_from_slice(&1u16.to_be_bytes());
+            sub_ss.extend_from_slice(&dst_glyph.to_be_bytes());
+            sub_ss.extend_from_slice(&1u16.to_be_bytes());
+            sub_ss.extend_from_slice(&1u16.to_be_bytes());
+            sub_ss.extend_from_slice(&src_glyph.to_be_bytes());
+
+            let mut lkp0 = Vec::new();
+            lkp0.extend_from_slice(&1u16.to_be_bytes()); // SingleSubst
+            lkp0.extend_from_slice(&0u16.to_be_bytes()); // flag
+            lkp0.extend_from_slice(&1u16.to_be_bytes()); // subTableCount
+            lkp0.extend_from_slice(&8u16.to_be_bytes());
+            lkp0.extend_from_slice(&sub_ss);
+
+            let sl = [
+                0u8, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+            ];
+            let fl = [0u8, 1, b'r', b'l', b'i', b'g', 0, 8, 0, 0, 0, 1, 0, 0];
+            let mut ll = Vec::new();
+            ll.extend_from_slice(&1u16.to_be_bytes());
+            ll.extend_from_slice(&4u16.to_be_bytes());
+            ll.extend_from_slice(&lkp0);
+
+            let s_off = 10usize;
+            let f_off = s_off.saturating_add(sl.len());
+            let l_off = f_off.saturating_add(fl.len());
+            let mut gsub = Vec::new();
+            gsub.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            gsub.extend_from_slice(&u16::try_from(s_off).unwrap_or(0).to_be_bytes());
+            gsub.extend_from_slice(&u16::try_from(f_off).unwrap_or(0).to_be_bytes());
+            gsub.extend_from_slice(&u16::try_from(l_off).unwrap_or(0).to_be_bytes());
+            gsub.extend_from_slice(&sl);
+            gsub.extend_from_slice(&fl);
+            gsub.extend_from_slice(&ll);
+
+            let mut sfnt = Vec::new();
+            sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            sfnt.extend_from_slice(&5u16.to_be_bytes());
+            sfnt.extend_from_slice(&64u16.to_be_bytes());
+            sfnt.extend_from_slice(&2u16.to_be_bytes());
+            sfnt.extend_from_slice(&16u16.to_be_bytes());
+            let records = [
+                (b"GSUB", gsub.as_slice()),
+                (b"head", &head),
+                (b"hhea", &hhea),
+                (b"hmtx", &hmtx),
+                (b"maxp", &maxp),
+            ];
+            let mut off = 12usize.saturating_add(records.len().saturating_mul(16));
+            let mut offs = [0usize; 5];
+            for (i, (_, data)) in records.iter().enumerate() {
+                if let Some(slot) = offs.get_mut(i) {
+                    *slot = off;
+                }
+                off = off.saturating_add((data.len().saturating_add(3)) & !3);
+            }
+            for ((tag, data), &table_off) in records.iter().zip(offs.iter()) {
+                sfnt.extend_from_slice(*tag);
+                sfnt.extend_from_slice(&0u32.to_be_bytes());
+                sfnt.extend_from_slice(&u32::try_from(table_off).unwrap_or(0).to_be_bytes());
+                sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+            }
+            for ((_, data), &table_off) in records.iter().zip(offs.iter()) {
+                while sfnt.len() < table_off {
+                    sfnt.push(0);
+                }
+                sfnt.extend_from_slice(data);
+            }
+            while sfnt.len() < off {
+                sfnt.push(0);
+            }
+            Ok(sfnt)
+        };
+
+        let bytes1 = make_single_font(10, 20)?;
+        let bytes2 = make_single_font(11, 21)?;
+        let font1 = sofel_font::Font::new(&bytes1, 0).map_err(|_| "font1")?;
+        let font2 = sofel_font::Font::new(&bytes2, 0).map_err(|_| "font2")?;
+        let props = crate::ResolvedProperties {
+            direction: crate::Direction::Rtl,
+            script: crate::Script::from_iso15924(b"Hebr"),
+            language: None,
+        };
+        let inst1 = font1.default_instance();
+        let inst2 = font2.default_instance();
+        let plan1 = crate::ShapePlan::new(inst1, props.clone(), &[]);
+        let plan2 = crate::ShapePlan::new(inst2, props, &[]);
+        let sf1 = crate::font::ShapeFont::new(
+            inst1,
+            crate::scale::Scale::unscaled(inst1.font()),
+            None,
+            None,
+            None,
+        );
+        let sf2 = crate::font::ShapeFont::new(
+            inst2,
+            crate::scale::Scale::unscaled(inst2.font()),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(plan1.shaper, crate::plan::Shaper::Hebrew);
+        assert!(plan1.map.lookups.get(GSUB).is_some_and(|l| l.len() == 1));
+        assert_ne!(plan1.layout.font_serial, plan2.layout.font_serial);
+
+        let setup_buf = |buf: &mut Buffer, cps: &[u32], mask: u32| {
+            buf.idx = 0;
+            buf.len = 0;
+            buf.out_len = 0;
+            buf.have_output = false;
+            buf.have_separate_output = false;
+            buf.shape_count = 1;
+            assert!(buf.ensure(cps.len()));
+            buf.len = cps.len();
+            if let Some(dst) = buf.soa.codepoints.get_mut(..cps.len()) {
+                dst.copy_from_slice(cps);
+            }
+            if let Some(ms) = buf.soa.masks.get_mut(..cps.len()) {
+                ms.fill(mask);
+            }
+            buf.digest = crate::digest::Digest::default();
+            for &cp in cps {
+                buf.digest.add(cp);
+            }
+        };
+
+        let mut buf = Buffer::new();
+        // 1. Non-intersecting with font1 (lookup 10): returns early without collect_present
+        setup_buf(&mut buf, &[5, 6, 7], plan1.map.global_mask);
+        apply_map::<false>(GSUB, &plan1, &sf1, &mut buf);
+        assert_eq!(buf.soa.codepoints.get(..3), Some([5, 6, 7].as_slice()));
+        let lc = buf.lazy_cache.as_deref().ok_or("lc")?;
+        assert!(lc.hebrew_gsub_union.is_some());
+        assert!(lc.present.is_empty());
+
+        // 2. Intersecting with font1 (lookup 10): substitutes 10 -> 20
+        setup_buf(&mut buf, &[10, 6, 7], plan1.map.global_mask);
+        apply_map::<false>(GSUB, &plan1, &sf1, &mut buf);
+        assert_eq!(buf.soa.codepoints.get(..3), Some([20, 6, 7].as_slice()));
+
+        // 3. Switch to font2 (lookup 11, different font_serial): invalidates cached union digest
+        setup_buf(&mut buf, &[10, 6, 7], plan2.map.global_mask);
+        apply_map::<false>(GSUB, &plan2, &sf2, &mut buf);
+        assert_eq!(buf.soa.codepoints.get(..3), Some([10, 6, 7].as_slice()));
+
+        // 4. Intersecting with font2 (lookup 11): substitutes 11 -> 21
+        setup_buf(&mut buf, &[11, 6, 7], plan2.map.global_mask);
+        apply_map::<false>(GSUB, &plan2, &sf2, &mut buf);
+        assert_eq!(buf.soa.codepoints.get(..3), Some([21, 6, 7].as_slice()));
+
         Ok(())
     }
 }
