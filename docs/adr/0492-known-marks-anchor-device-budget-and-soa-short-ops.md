@@ -1,6 +1,6 @@
 # ADR 0492: `apply_known_marks` 走査、`anchor_fmt3_devices` 直接検証、および `SoaColumns` 短区間演算
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, read, gpos, sanitize, buffer, performance
 
