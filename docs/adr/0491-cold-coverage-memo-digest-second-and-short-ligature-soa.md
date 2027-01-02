@@ -1,6 +1,6 @@
 # ADR 0491: コールド `Coverage` メモ、`digest_second` の既定無視文字解禁、および短文字列単一 `Ligature` 直走査
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance, gsub, gpos
 
