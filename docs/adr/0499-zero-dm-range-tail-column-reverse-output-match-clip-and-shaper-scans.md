@@ -1,6 +1,6 @@
 # ADR 0499: 分解写像ゼロ範囲判定、後尾限定列無効化、最終出力限定逆順、照合境界前絞り、および指示文字シェーパ走査削減
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance
 
