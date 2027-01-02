@@ -8,7 +8,8 @@
 use core::cell::Cell;
 
 use sofel_font::read::gpos::{
-    Anchor, AnchorMatrix, AnchorResult, MarkArray, PosSubtable, ValueFormat, ValueRecord,
+    Anchor, AnchorMatrix, AnchorResult, LigatureArray, MarkArray, PairSet, PosSubtable,
+    ValueFormat, ValueRecord,
 };
 use sofel_font::read::{GlyphId, ReadError, be, device::Device, layout::lookup_flag};
 use sofel_font::var::{HbF32, StoreKind};
@@ -676,6 +677,28 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     }
 }
 
+#[inline]
+fn read_uint(data: &[u8], at: usize, width: usize) -> Option<u32> {
+    match width {
+        2 => be::u16_at(data, at).map(u32::from),
+        3 => be::u24_at(data, at),
+        4 => be::u32_at(data, at),
+        _ => None,
+    }
+}
+
+#[inline]
+pub(super) fn apply_single_value(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    value: &ValueRecord<'_>,
+) -> bool {
+    let mut p = *c.buffer.cur_pos_mut();
+    apply_value(c, value, &mut p);
+    *c.buffer.cur_pos_mut() = p;
+    c.buffer.idx = c.buffer.idx.wrapping_add(1);
+    true
+}
+
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_single_pos<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
@@ -688,11 +711,7 @@ fn apply_single_pos<'a>(
             if cov_index.is_none() && coverage.get(glyph).is_none() {
                 return false;
             }
-            let mut p = *c.buffer.cur_pos_mut();
-            apply_value(c, value, &mut p);
-            *c.buffer.cur_pos_mut() = p;
-            c.buffer.idx = c.buffer.idx.wrapping_add(1);
-            true
+            apply_single_value(c, value)
         }
         PosSubtable::SingleArray { coverage, values } => {
             let Some(index) = cov_index.or_else(|| coverage.get(glyph)) else {
@@ -701,14 +720,106 @@ fn apply_single_pos<'a>(
             let Some(v) = usize::try_from(index).ok().and_then(|i| values.get(i)) else {
                 return false;
             };
-            let mut p = *c.buffer.cur_pos_mut();
-            apply_value(c, &v, &mut p);
-            *c.buffer.cur_pos_mut() = p;
-            c.buffer.idx = c.buffer.idx.wrapping_add(1);
-            true
+            apply_single_value(c, &v)
         }
         _ => false,
     }
+}
+
+#[inline]
+pub(super) fn apply_pair_glyph_set<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    set: Option<PairSet<'_>>,
+    idx: usize,
+    pos: usize,
+    second: GlyphId,
+    format1: ValueFormat,
+    format2: ValueFormat,
+) -> bool {
+    if let Some(s) = set
+        && s.is_x_advance_only()
+    {
+        let Some(adv) = s.find_x_advance(second) else {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return false;
+        };
+        apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+        return true;
+    }
+    let Some((v1, v2)) = set.and_then(|s| s.find(second)) else {
+        if TRACK_UNSAFE {
+            c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+        }
+        return false;
+    };
+    apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
+    true
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_pair_class_values<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    idx: usize,
+    pos: usize,
+    k1: u32,
+    k2: u32,
+    c1: u16,
+    c2: u16,
+    format1: ValueFormat,
+    format2: ValueFormat,
+    base: &[u8],
+    values: &[u8],
+) -> bool {
+    if k1 >= u32::from(c1) || k2 >= u32::from(c2) {
+        if TRACK_UNSAFE {
+            c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+        }
+        return false;
+    }
+    if format1.0 == ValueFormat::X_ADVANCE && format2.0 == 0 {
+        let adv = u16::try_from(k1)
+            .ok()
+            .zip(u16::try_from(k2).ok())
+            .and_then(|(a, b)| {
+                let index = usize::from(a)
+                    .checked_mul(usize::from(c2))?
+                    .checked_add(usize::from(b))?;
+                be::i16_at(values, index.checked_mul(2)?)
+            })
+            .unwrap_or(0);
+        apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+        return true;
+    }
+    let s1 = format1.size();
+    let size = s1.saturating_add(format2.size());
+    let pair = u16::try_from(k1)
+        .ok()
+        .zip(u16::try_from(k2).ok())
+        .and_then(|(a, b)| {
+            let index = usize::from(a)
+                .checked_mul(usize::from(c2))?
+                .checked_add(usize::from(b))?;
+            let v1 = values.get(index.checked_mul(size)?..)?;
+            let v2 = v1.get(s1..)?;
+            Some((
+                ValueRecord::read(v1, base, format1),
+                ValueRecord::read(v2, base, format2),
+            ))
+        });
+    match pair {
+        Some((v1, v2)) => {
+            apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
+        }
+        None => {
+            let v1 = ValueRecord::read(&[], &[], format1);
+            let v2 = ValueRecord::read(&[], &[], format2);
+            apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
+        }
+    }
+    true
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -760,26 +871,7 @@ fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
             let set = usize::try_from(index)
                 .ok()
                 .and_then(|i| pair_sets.get(i).ok().flatten());
-            if let Some(s) = set
-                && s.is_x_advance_only()
-            {
-                let Some(adv) = s.find_x_advance(second) else {
-                    if TRACK_UNSAFE {
-                        c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
-                    }
-                    return false;
-                };
-                apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
-                return true;
-            }
-            let Some((v1, v2)) = set.and_then(|s| s.find(second)) else {
-                if TRACK_UNSAFE {
-                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
-                }
-                return false;
-            };
-            apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
-            true
+            apply_pair_glyph_set::<TRACK_UNSAFE>(c, set, idx, pos, second, *format1, *format2)
         }
         PosSubtable::PairClasses {
             coverage,
@@ -938,6 +1030,174 @@ pub(super) fn prev_cursive_pos<const TRACK_UNSAFE: bool>(
     }
 }
 
+pub(super) fn apply_cursive_raw<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    entry_idx: u32,
+    base: &[u8],
+    records: &[u8],
+    width: usize,
+    prev_cov: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    let read_anchor = |idx: u32, is_exit: bool| -> Option<AnchorRef<'_>> {
+        let i = usize::try_from(idx).ok()?;
+        let stride = width.checked_mul(2)?;
+        let off_at = i
+            .checked_mul(stride)?
+            .checked_add(if is_exit { width } else { 0 })?;
+        let offset = read_uint(records, off_at, width)?;
+        if offset == 0 {
+            return None;
+        }
+        let slice = base.get(usize::try_from(offset).ok()?..)?;
+        anchor(Anchor::new(slice).map(Some))
+    };
+    let Some(entry) = read_anchor(entry_idx, false) else {
+        return false;
+    };
+    let idx = c.buffer.idx;
+    let Some(i) = prev_cursive_pos::<TRACK_UNSAFE>(c, idx) else {
+        return false;
+    };
+    let prev_glyph = c.buffer.soa.codepoint_at(i);
+    let Some(exit) = prev_cov(prev_glyph).and_then(|k| read_anchor(k, true)) else {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(i, idx.wrapping_add(1));
+        }
+        return false;
+    };
+    apply_cursive(c, exit, entry, i);
+    true
+}
+
+pub(super) fn apply_mark_base_with<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    mark_index: u32,
+    class_count: u16,
+    marks: &MarkArray<'_>,
+    bases: &AnchorMatrix<'_>,
+    base_cov: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    let accept = |b: &Buffer, i: usize| {
+        let soa = &b.soa;
+        let prev = i.wrapping_sub(1);
+        !soa.multiplied_at(i)
+            || soa.lig_comp_at(i) == 0
+            || i == 0
+            || soa.is_mark_at(prev)
+            || !soa.multiplied_at(prev)
+            || soa.lig_id_at(i) != soa.lig_id_at(prev)
+            || soa.lig_comp_at(i) != soa.lig_comp_at(prev).wrapping_add(1)
+    };
+    let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
+        accept(b, i) || base_cov(b.soa.codepoint_at(i)).is_some()
+    }) else {
+        return false;
+    };
+    let Some(base_index) = base_cov(c.buffer.soa.codepoint_at(idx)) else {
+        if TRACK_UNSAFE {
+            let cur = c.buffer.idx;
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+        }
+        return false;
+    };
+    mark_array_apply(c, marks, mark_index, base_index, bases, class_count, idx)
+}
+
+pub(super) fn apply_mark_lig_with<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    mark_index: u32,
+    class_count: u16,
+    marks: &MarkArray<'_>,
+    ligatures: &LigatureArray<'_>,
+    lig_cov: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
+        let soa = &b.soa;
+        !soa.multiplied_at(i) || soa.lig_comp_at(i) == 0 || lig_cov(soa.codepoint_at(i)).is_some()
+    }) else {
+        return false;
+    };
+    let cur = c.buffer.idx;
+    let Some(lig_index) = lig_cov(c.buffer.soa.codepoint_at(idx)) else {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+        }
+        return false;
+    };
+    let attach = usize::try_from(lig_index)
+        .ok()
+        .and_then(|i| ligatures.get(i).ok().flatten())
+        .unwrap_or(AnchorMatrix::empty());
+    let comp_count = attach.rows();
+    if comp_count == 0 {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+        }
+        return false;
+    }
+    let lig_id = c.buffer.soa.lig_id_at(idx);
+    let mark_id = c.buffer.soa.lig_id_at(cur);
+    let mark_comp = usize::from(c.buffer.soa.lig_comp_at(cur));
+    let comp_index = if lig_id != 0 && lig_id == mark_id && mark_comp > 0 {
+        comp_count.min(mark_comp).wrapping_sub(1)
+    } else {
+        comp_count.wrapping_sub(1)
+    };
+    let row = u32::try_from(comp_index).unwrap_or(u32::MAX);
+    mark_array_apply(c, marks, mark_index, row, &attach, class_count, idx)
+}
+
+pub(super) fn apply_mark_mark_with<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    mark1_index: u32,
+    class_count: u16,
+    marks: &MarkArray<'_>,
+    mark2s: &AnchorMatrix<'_>,
+    mark2_cov: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    let idx = c.buffer.idx;
+    c.iter_reset_fast(Which::Input, idx);
+    let props = c.lookup_props & !IGNORE_FLAGS;
+    c.iter_input.set_lookup_props(props);
+    let j = match c.iter_prev(Which::Input) {
+        Ok(()) => c.iter_input.idx,
+        Err(unsafe_from) => {
+            if TRACK_UNSAFE {
+                c.buffer
+                    .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+            }
+            return false;
+        }
+    };
+    if !c.buffer.soa.is_mark_at(j) {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+        }
+        return false;
+    }
+    if !marks_go_together(c.buffer, idx, j) {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+        }
+        return false;
+    }
+    let prev_cp = c.buffer.soa.codepoint_at(j);
+    let Some(mark2_index) = mark2_cov(prev_cp) else {
+        if TRACK_UNSAFE {
+            c.buffer
+                .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+        }
+        return false;
+    };
+    mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, class_count, j)
+}
+
 #[cfg_attr(debug_assertions, inline(never))]
 fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_, '_>,
@@ -988,32 +1248,9 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             let Some(mark_index) = cov_index.or_else(|| mark_coverage.get(glyph)) else {
                 return false;
             };
-            let accept = |b: &Buffer, i: usize| {
-                let soa = &b.soa;
-                let prev = i.wrapping_sub(1);
-                !soa.multiplied_at(i)
-                    || soa.lig_comp_at(i) == 0
-                    || i == 0
-                    || soa.is_mark_at(prev)
-                    || !soa.multiplied_at(prev)
-                    || soa.lig_id_at(i) != soa.lig_id_at(prev)
-                    || soa.lig_comp_at(i) != soa.lig_comp_at(prev).wrapping_add(1)
-            };
-            let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
-                accept(b, i) || base_coverage.get(GlyphId(b.soa.codepoint_at(i))).is_some()
-            }) else {
-                return false;
-            };
-            let Some(base_index) = base_coverage.get(GlyphId(c.buffer.soa.codepoint_at(idx)))
-            else {
-                if TRACK_UNSAFE {
-                    let cur = c.buffer.idx;
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
-                }
-                return false;
-            };
-            mark_array_apply(c, marks, mark_index, base_index, bases, *class_count, idx)
+            apply_mark_base_with::<TRACK_UNSAFE>(c, mark_index, *class_count, marks, bases, |g| {
+                base_coverage.get(GlyphId(g))
+            })
         }
         PosSubtable::MarkLig {
             mark_coverage,
@@ -1025,47 +1262,14 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             let Some(mark_index) = cov_index.or_else(|| mark_coverage.get(glyph)) else {
                 return false;
             };
-            let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
-                let soa = &b.soa;
-                !soa.multiplied_at(i)
-                    || soa.lig_comp_at(i) == 0
-                    || ligature_coverage
-                        .get(GlyphId(soa.codepoint_at(i)))
-                        .is_some()
-            }) else {
-                return false;
-            };
-            let cur = c.buffer.idx;
-            let Some(lig_index) = ligature_coverage.get(GlyphId(c.buffer.soa.codepoint_at(idx)))
-            else {
-                if TRACK_UNSAFE {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
-                }
-                return false;
-            };
-            let attach = usize::try_from(lig_index)
-                .ok()
-                .and_then(|i| ligatures.get(i).ok().flatten())
-                .unwrap_or(AnchorMatrix::empty());
-            let comp_count = attach.rows();
-            if comp_count == 0 {
-                if TRACK_UNSAFE {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
-                }
-                return false;
-            }
-            let lig_id = c.buffer.soa.lig_id_at(idx);
-            let mark_id = c.buffer.soa.lig_id_at(cur);
-            let mark_comp = usize::from(c.buffer.soa.lig_comp_at(cur));
-            let comp_index = if lig_id != 0 && lig_id == mark_id && mark_comp > 0 {
-                comp_count.min(mark_comp).wrapping_sub(1)
-            } else {
-                comp_count.wrapping_sub(1)
-            };
-            let row = u32::try_from(comp_index).unwrap_or(u32::MAX);
-            mark_array_apply(c, marks, mark_index, row, &attach, *class_count, idx)
+            apply_mark_lig_with::<TRACK_UNSAFE>(
+                c,
+                mark_index,
+                *class_count,
+                marks,
+                ligatures,
+                |g| ligature_coverage.get(GlyphId(g)),
+            )
         }
         PosSubtable::MarkMark {
             mark1_coverage,
@@ -1077,43 +1281,9 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             let Some(mark1_index) = cov_index.or_else(|| mark1_coverage.get(glyph)) else {
                 return false;
             };
-            let idx = c.buffer.idx;
-            c.iter_reset_fast(Which::Input, idx);
-            let props = c.lookup_props & !IGNORE_FLAGS;
-            c.iter_input.set_lookup_props(props);
-            let j = match c.iter_prev(Which::Input) {
-                Ok(()) => c.iter_input.idx,
-                Err(unsafe_from) => {
-                    if TRACK_UNSAFE {
-                        c.buffer
-                            .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
-                    }
-                    return false;
-                }
-            };
-            if !c.buffer.soa.is_mark_at(j) {
-                if TRACK_UNSAFE {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
-                }
-                return false;
-            }
-            if !marks_go_together(c.buffer, idx, j) {
-                if TRACK_UNSAFE {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
-                }
-                return false;
-            }
-            let prev_cp = c.buffer.soa.codepoint_at(j);
-            let Some(mark2_index) = mark2_coverage.get(GlyphId(prev_cp)) else {
-                if TRACK_UNSAFE {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
-                }
-                return false;
-            };
-            mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
+            apply_mark_mark_with::<TRACK_UNSAFE>(c, mark1_index, *class_count, marks, mark2s, |g| {
+                mark2_coverage.get(GlyphId(g))
+            })
         }
         _ => false,
     }

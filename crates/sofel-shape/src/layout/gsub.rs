@@ -3,9 +3,9 @@
 //! Ported from HarfBuzz 15.1.0 `src/OT/Layout/GSUB/` and HarfRust 0.15.0
 //! `src/ot/lookup/gsub.rs`, MIT; see THIRD_PARTY_NOTICES.md.
 
-use sofel_font::read::GlyphId;
 use sofel_font::read::gsub::{Ligature, SubstSubtable};
 use sofel_font::read::layout::GlyphArray;
+use sofel_font::read::{GlyphId, be};
 
 use super::apply::{
     ApplyContext, LAZY_PART_REV_BT, LAZY_PART_REV_LA, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL,
@@ -56,7 +56,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
     cov_index: Option<u32>,
-    mut win: Option<&mut NeighborWindow>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     let glyph = c.buffer.soa.codepoint_at(c.buffer.idx);
     let g = GlyphId(glyph);
@@ -196,31 +196,9 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
                 )
             };
             let idx = c.buffer.idx;
-            let back = match_backtrack_win::<TRACK_UNSAFE>(c, bt_len, bt_match, win.as_deref_mut());
-            let (start, end, ok) = match back {
-                Ok(start) => match match_lookahead_win::<TRACK_UNSAFE>(
-                    c,
-                    la_len,
-                    la_match,
-                    idx.wrapping_add(1),
-                    win,
-                    Some(0),
-                ) {
-                    Ok(end) => (start, end, true),
-                    Err(end) => (start, end, false),
-                },
-                Err(start) => (start, 0, false),
-            };
-            if ok {
-                c.buffer.unsafe_to_break_from_outbuffer(start, end);
-                c.replace_glyph_inplace(sub);
-                true
-            } else {
-                if TRACK_UNSAFE {
-                    c.buffer.unsafe_to_concat_from_outbuffer(start, end);
-                }
-                false
-            }
+            apply_reverse_chain_with::<TRACK_UNSAFE>(
+                c, sub, bt_len, bt_match, la_len, la_match, idx, win,
+            )
         }
     }
 }
@@ -236,6 +214,55 @@ fn set_sequence_component_lig_props(buffer: &mut Buffer, idx: usize, lig_id: u8,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_reverse_chain_with<'p, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_, '_>,
+    sub: u32,
+    bt_len: usize,
+    bt_match: MatchFn<'p>,
+    la_len: usize,
+    la_match: MatchFn<'p>,
+    idx: usize,
+    mut win: Option<&mut NeighborWindow>,
+) -> bool {
+    let back = match_backtrack_win::<TRACK_UNSAFE>(c, bt_len, bt_match, win.as_deref_mut());
+    let (start, end, ok) = match back {
+        Ok(start) => match match_lookahead_win::<TRACK_UNSAFE>(
+            c,
+            la_len,
+            la_match,
+            idx.wrapping_add(1),
+            win,
+            Some(0),
+        ) {
+            Ok(end) => (start, end, true),
+            Err(end) => (start, end, false),
+        },
+        Err(start) => (start, 0, false),
+    };
+    if ok {
+        c.buffer.unsafe_to_break_from_outbuffer(start, end);
+        c.replace_glyph_inplace(sub);
+        true
+    } else {
+        if TRACK_UNSAFE {
+            c.buffer.unsafe_to_concat_from_outbuffer(start, end);
+        }
+        false
+    }
+}
+
+#[inline]
+fn glyph_at(data: &[u8], width: usize, i: usize) -> Option<u32> {
+    if width == 2 {
+        be::u16_at(data, i.checked_mul(2)?).map(u32::from)
+    } else if width == 3 {
+        be::u24_at(data, i.checked_mul(3)?)
+    } else {
+        None
+    }
+}
+
 /// `Sequence::apply`.
 pub(crate) fn apply_sequence(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
@@ -245,9 +272,18 @@ pub(crate) fn apply_sequence(
         c.buffer.delete_glyph();
         return true;
     };
-    let count = seq.len();
+    apply_sequence_data(c, seq.data(), seq.width())
+}
+
+/// Applies `Multiple` sequence substitution directly from raw glyph-array bytes.
+pub(super) fn apply_sequence_data(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    data: &[u8],
+    width: usize,
+) -> bool {
+    let count = data.len().checked_div(width).unwrap_or(0);
     if count == 1 {
-        let g = seq.get(0).unwrap_or(0);
+        let g = glyph_at(data, width, 0).unwrap_or(0);
         c.replace_glyph(g);
         return true;
     }
@@ -266,8 +302,8 @@ pub(crate) fn apply_sequence(
     };
     let lig_id = c.buffer.soa.lig_id_at(idx);
     let base_props = c.prepare_sequence_component_props(klass);
-    if seq.width() == 2 {
-        let (chunks, _) = seq.data().as_chunks::<2>();
+    if width == 2 {
+        let (chunks, _) = data.as_chunks::<2>();
         for (i, &bytes) in chunks.iter().enumerate() {
             set_sequence_component_lig_props(c.buffer, idx, lig_id, i);
             c.output_glyph_for_component_synced(u32::from(u16::from_be_bytes(bytes)), base_props);
@@ -275,7 +311,7 @@ pub(crate) fn apply_sequence(
     } else {
         for i in 0..count {
             set_sequence_component_lig_props(c.buffer, idx, lig_id, i);
-            let g = seq.get(i).unwrap_or(0);
+            let g = glyph_at(data, width, i).unwrap_or(0);
             c.output_glyph_for_component_synced(g, base_props);
         }
     }
@@ -289,7 +325,16 @@ fn apply_alternates(
     set: Option<GlyphArray<'_>>,
 ) -> bool {
     let Some(set) = set else { return false };
-    let count = u32::try_from(set.len()).unwrap_or(0);
+    apply_alternates_data(c, set.data(), set.width())
+}
+
+/// Applies `Alternate` substitution directly from raw glyph-array bytes.
+pub(super) fn apply_alternates_data(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    data: &[u8],
+    width: usize,
+) -> bool {
+    let count = u32::try_from(data.len().checked_div(width).unwrap_or(0)).unwrap_or(0);
     if count == 0 {
         return false;
     }
@@ -307,7 +352,7 @@ fn apply_alternates(
     }
     let Some(g) = usize::try_from(alt_index.wrapping_sub(1))
         .ok()
-        .and_then(|i| set.get(i))
+        .and_then(|i| glyph_at(data, width, i))
     else {
         return false;
     };
@@ -346,7 +391,7 @@ pub(super) fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
 
 /// `LigatureSet::apply`, with HarfBuzz's fast path for more than one
 /// ligature.
-fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
+pub(super) fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_, '_>,
     ligs: impl Iterator<Item = Ligature<'a>> + Clone,
     digest_second: Digest,
