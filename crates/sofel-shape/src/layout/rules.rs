@@ -79,24 +79,56 @@ pub(crate) const SIDE_NEXT1: u8 = 1 << 2;
 pub(crate) const SIDE_PREV1: u8 = 1 << 3;
 pub(crate) const SIDE_ALL: u8 = SIDE_NEXT0 | SIDE_PREV0 | SIDE_NEXT1 | SIDE_PREV1;
 
+const LIST_CONTEXTUAL: u8 = 1 << 0;
+const LIST_LONG: u8 = 1 << 1;
+const LIST_HAS_PACKED_CLASSES: u8 = 1 << 2;
+const LIST_TRIE_FORE_CANDIDATE: u8 = 1 << 3;
+const LIST_HAS_RULE_CLASSES: u8 = 1 << 4;
+const LIST_SINGLE_CLASS_CHAIN: u8 = 1 << 5;
+
 /// The units of a lookup and a glyph.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct List {
     pub(crate) start: u32,
     pub(crate) len: u32,
-    /// Whether some unit asks for a neighbour.
-    pub(crate) contextual: bool,
-    /// Whether it has more units than a word has bits.
-    pub(crate) long: bool,
-    /// Whether any unit is a class-based `ChainRulePacked` (`width == 2`).
-    pub(crate) has_packed_classes: bool,
-    /// Whether all units come from one `ChainedSequenceContext::Classes` set (`width == 2`),
-    /// have `bt == 0`, forward depth > 2, and `len > 64`.
-    pub(crate) trie_fore_candidate: bool,
-    /// Whether any unit is a class-based `Rule(2)` (`SequenceContext::Classes`).
-    pub(crate) has_rule_classes: bool,
+    /// When all units come from one subtable and set, their subtable and set indices.
+    pub(crate) subtable: u16,
+    pub(crate) set_index: u16,
     /// Bitmask of `SIDE_*` sides any unit in this list may inspect.
     pub(crate) side_mask: u8,
+    flags: u8,
+}
+
+impl List {
+    #[inline(always)]
+    pub(crate) fn contextual(self) -> bool {
+        self.flags & LIST_CONTEXTUAL != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn long(self) -> bool {
+        self.flags & LIST_LONG != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_packed_classes(self) -> bool {
+        self.flags & LIST_HAS_PACKED_CLASSES != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn trie_fore_candidate(self) -> bool {
+        self.flags & LIST_TRIE_FORE_CANDIDATE != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_rule_classes(self) -> bool {
+        self.flags & LIST_HAS_RULE_CLASSES != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_single_class_chain(self) -> bool {
+        self.flags & LIST_SINGLE_CLASS_CHAIN != 0
+    }
 }
 
 /// The units of a list that one or two neighbours leave.
@@ -222,7 +254,7 @@ impl Rules {
     #[inline(always)]
     pub(crate) fn mask(&self, list: List, side: Side) -> Option<Mask> {
         let value = self.masks.get(mask_key(list, side)?)?;
-        if !list.long {
+        if !list.long() {
             return Some(Mask { bits: value, at: 0 });
         }
         let at = u32::try_from(value).ok()?;
@@ -289,28 +321,40 @@ impl Rules {
         let mut all_packed_classes = true;
         let mut non_empty_subtables = 0u32;
         let mut has_rule_classes = false;
+        let mut only_subtable = u16::MAX;
+        let mut only_set = u16::MAX;
         for (subtable, index, s) in subtables.clone() {
             let sub_u16 = u16::try_from(subtable).ok()?;
             let before = self.units.len();
-            if let Some((sub_packed_classes, sub_rule_classes, sub_all_packed_classes)) =
-                push_rules(&mut self.units, table, glyph, sub_u16, index, &s)
-            {
-                has_packed_classes |= sub_packed_classes;
-                has_rule_classes |= sub_rule_classes;
+            if let Some(info) = push_rules(&mut self.units, table, glyph, sub_u16, index, &s) {
+                has_packed_classes |= info.has_packed_classes;
+                has_rule_classes |= info.has_rule_classes;
                 if self.units.len() > before {
                     non_empty_subtables = non_empty_subtables.saturating_add(1);
-                    all_packed_classes &= sub_all_packed_classes;
+                    all_packed_classes &= info.all_packed_classes;
+                    if non_empty_subtables == 1 {
+                        only_subtable = sub_u16;
+                        only_set = info.set_index;
+                    } else {
+                        only_subtable = u16::MAX;
+                        only_set = u16::MAX;
+                    }
                 }
             } else {
                 all_packed_classes = false;
                 self.units.truncate(before);
                 self.units.push(whole(sub_u16, &s));
+                non_empty_subtables = non_empty_subtables.saturating_add(1);
+                only_subtable = u16::MAX;
+                only_set = u16::MAX;
             }
         }
         if self.units.len().wrapping_sub(start) > MAX_LIST {
             has_packed_classes = false;
             all_packed_classes = false;
             has_rule_classes = false;
+            only_subtable = u16::MAX;
+            only_set = u16::MAX;
             self.units.truncate(start);
             for (subtable, _, s) in subtables {
                 let sub_u16 = u16::try_from(subtable).ok()?;
@@ -407,20 +451,42 @@ impl Rules {
                 start
             }
         };
+        let mut flags = 0u8;
+        if contextual {
+            flags |= LIST_CONTEXTUAL;
+        }
+        if len > 64 {
+            flags |= LIST_LONG;
+        }
+        if has_packed_classes {
+            flags |= LIST_HAS_PACKED_CLASSES;
+        }
+        if non_empty_subtables == 1
+            && all_packed_classes
+            && has_packed_classes
+            && len > 64
+            && (side_mask & (SIDE_PREV0 | SIDE_PREV1)) == 0
+            && has_deep_fore
+        {
+            flags |= LIST_TRIE_FORE_CANDIDATE;
+        }
+        if has_rule_classes {
+            flags |= LIST_HAS_RULE_CLASSES;
+        }
+        if non_empty_subtables == 1
+            && only_set != u16::MAX
+            && all_packed_classes
+            && has_packed_classes
+        {
+            flags |= LIST_SINGLE_CLASS_CHAIN;
+        }
         let list = List {
             start,
             len: u32::try_from(len).ok()?,
-            contextual,
-            long: len > 64,
-            has_packed_classes,
-            trie_fore_candidate: non_empty_subtables == 1
-                && all_packed_classes
-                && has_packed_classes
-                && len > 64
-                && (side_mask & (SIDE_PREV0 | SIDE_PREV1)) == 0
-                && has_deep_fore,
-            has_rule_classes,
+            subtable: only_subtable,
+            set_index: only_set,
             side_mask,
+            flags,
         };
         self.lists.put(key, list, MAX_LISTS);
         Some(list)
@@ -439,14 +505,14 @@ impl Rules {
         let key = mask_key(list, side)?;
         // The words of a long list, and which of them have bits.
         let first = self.wide.len();
-        if list.long && first > MAX_WIDE - MAX_LIST / 64 - 1 {
+        if list.long() && first > MAX_WIDE - MAX_LIST / 64 - 1 {
             self.refused = self.refused.saturating_add(1);
             if self.refused > MAX_REFUSED {
                 self.ready = false;
             }
             return None;
         }
-        if list.long {
+        if list.long() {
             self.wide.push(0);
         }
         let mut words = 0u64;
@@ -481,7 +547,7 @@ impl Rules {
                 mask |= 1u64 << (i & 63);
             }
         }
-        if !list.long {
+        if !list.long() {
             self.masks.put(key, mask, MAX_MASKS);
             return Some(Mask { bits: mask, at: 0 });
         }
@@ -544,7 +610,26 @@ fn offset_in(table: &[u8], part: &[u8]) -> Option<usize> {
     (at.checked_add(part.len())? <= table.len()).then_some(at)
 }
 
-/// Adds the rules of a subtable; returns `(has_packed_classes, has_rule_classes, all_packed_classes)`,
+#[derive(Default)]
+struct PushInfo {
+    has_packed_classes: bool,
+    has_rule_classes: bool,
+    all_packed_classes: bool,
+    set_index: u16,
+}
+
+impl PushInfo {
+    const fn empty() -> Self {
+        Self {
+            has_packed_classes: false,
+            has_rule_classes: false,
+            all_packed_classes: false,
+            set_index: u16::MAX,
+        }
+    }
+}
+
+/// Adds the rules of a subtable; returns [`PushInfo`],
 /// or `None` when they cannot be listed.
 fn push_rules(
     units: &mut Vec<Unit>,
@@ -553,10 +638,8 @@ fn push_rules(
     subtable: u16,
     index: u32,
     s: &Subtable<'_>,
-) -> Option<(bool, bool, bool)> {
-    let mut has_packed_classes = false;
-    let mut all_packed_classes = false;
-    let mut has_rule_classes = false;
+) -> Option<PushInfo> {
+    let mut info = PushInfo::empty();
     let mut push = |set: &[u8], offset: u32, kind: UnitKind| -> Option<()> {
         let at = offset_in(table, set)?.checked_add(offset as usize)?;
         units.push(Unit {
@@ -569,10 +652,10 @@ fn push_rules(
     match s {
         Subtable::Ligature(SubstSubtable::Ligature { ligature_sets, .. }) => {
             if index as usize >= ligature_sets.len() {
-                return Some((false, false, false));
+                return Some(info);
             }
             let Some(set) = ligature_sets.get(index as usize).ok()? else {
-                return Some((false, false, false));
+                return Some(info);
             };
             for i in 0..set.len().min(MAX_LIST) {
                 if set.get(i).ok()?.is_some() {
@@ -599,18 +682,19 @@ fn push_rules(
                 SequenceContext::Coverages { .. } => return None,
             };
             if set as usize >= sets.len() {
-                return Some((false, false, false));
+                return Some(info);
             }
-            let Some(set) = sets.get(set as usize).ok()? else {
-                return Some((false, false, false));
+            let Some(set_val) = sets.get(set as usize).ok()? else {
+                return Some(info);
             };
-            for i in 0..set.len().min(MAX_LIST) {
-                if set.get(i).ok()?.is_some() {
+            info.set_index = u16::try_from(set).unwrap_or(u16::MAX);
+            for i in 0..set_val.len().min(MAX_LIST) {
+                if set_val.get(i).ok()?.is_some() {
                     let w = u8::try_from(width).ok()?;
                     if is_classes && w == 2 {
-                        has_rule_classes = true;
+                        info.has_rule_classes = true;
                     }
-                    push(set.data(), set.offset(i)?, UnitKind::Rule(w))?;
+                    push(set_val.data(), set_val.offset(i)?, UnitKind::Rule(w))?;
                 }
             }
         }
@@ -696,18 +780,21 @@ fn push_rules(
                             anchor_depth,
                         },
                     });
-                    return Some((false, false, false));
+                    return Some(info);
                 }
             };
             if set as usize >= sets.len() {
-                return Some((false, false, false));
+                return Some(info);
             }
-            let Some(set) = sets.get(set as usize).ok()? else {
-                return Some((false, false, false));
+            let Some(set_val) = sets.get(set as usize).ok()? else {
+                return Some(info);
             };
-            all_packed_classes = is_classes && width == 2 && set.len() <= MAX_LIST;
-            for i in 0..set.len().min(MAX_LIST) {
-                if let Some(rule) = set.get(i).ok()? {
+            info.set_index = u16::try_from(set).unwrap_or(u16::MAX);
+            info.all_packed_classes =
+                is_classes && width == 2 && !set_val.is_empty() && set_val.len() <= MAX_LIST;
+            let mut pushed = 0usize;
+            for i in 0..set_val.len().min(MAX_LIST) {
+                if let Some(rule) = set_val.get(i).ok()? {
                     let w = u8::try_from(width).ok()?;
                     let kind = match (
                         u8::try_from(rule.backtrack.len()),
@@ -717,7 +804,7 @@ fn push_rules(
                     ) {
                         (Ok(bt), Ok(inp), Ok(la), Ok(rec)) => {
                             if is_classes && w == 2 {
-                                has_packed_classes = true;
+                                info.has_packed_classes = true;
                             }
                             UnitKind::ChainRulePacked {
                                 width: w,
@@ -728,17 +815,23 @@ fn push_rules(
                             }
                         }
                         _ => {
-                            all_packed_classes = false;
+                            info.all_packed_classes = false;
                             UnitKind::ChainRule(w)
                         }
                     };
-                    push(set.data(), set.offset(i)?, kind)?;
+                    push(set_val.data(), set_val.offset(i)?, kind)?;
+                    pushed = pushed.wrapping_add(1);
+                } else {
+                    info.all_packed_classes = false;
                 }
+            }
+            if pushed != set_val.len() {
+                info.all_packed_classes = false;
             }
         }
         _ => return None,
     }
-    Some((has_packed_classes, has_rule_classes, all_packed_classes))
+    Some(info)
 }
 
 fn covers(coverage: Option<Coverage<'_>>, glyph: Option<GlyphId>) -> bool {
@@ -983,7 +1076,7 @@ mod tests {
         let list = rules
             .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
             .unwrap();
-        assert!(list.long);
+        assert!(list.long());
         assert_eq!(list.len, 200);
         for next in [0u32, 1, 63, 64, 100, 149, 150] {
             let side = Side::Next(0, Some(GlyphId(next)));
@@ -1078,7 +1171,7 @@ mod tests {
         let list = rules
             .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
             .unwrap();
-        assert!(list.contextual);
+        assert!(list.contextual());
         let mut ask = |side| {
             let m = rules.add_mask(list, side, &data, |_| Some(s()));
             m.unwrap().bits
@@ -1272,7 +1365,7 @@ mod tests {
         let units: alloc::vec::Vec<(u32, u32, Subtable<'_>)> =
             (0u32..130).map(|i| (i, 0, Subtable::Single(i))).collect();
         let list = rules.add(key, GlyphId(5), &[], units.into_iter()).unwrap();
-        assert!(list.long);
+        assert!(list.long());
         let m_all = Mask::ALL;
         let m_even = rules
             .add_mask_with(

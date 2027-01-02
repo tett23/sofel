@@ -16,6 +16,7 @@
 pub(crate) mod apply;
 pub(crate) mod chain_rules;
 pub(crate) mod context_index;
+pub(crate) mod context_trie;
 pub(crate) mod glyph_lookups;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
