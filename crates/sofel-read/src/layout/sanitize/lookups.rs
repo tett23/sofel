@@ -59,49 +59,61 @@ pub(super) fn coverage_rem(data: &[u8], rem: &mut usize) -> bool {
 
 #[inline(always)]
 pub(super) fn class_bytes_cost(data: &[u8]) -> Cost {
+    if let Some(&[f0, f1, a2, a3, b4, b5]) = data.first_chunk::<6>() {
+        let format = u16::from_be_bytes([f0, f1]);
+        return match format {
+            1 => {
+                let len = usize::from(u16::from_be_bytes([b4, b5])).saturating_mul(2);
+                if data.len().saturating_sub(6) < len {
+                    Cost::Invalid
+                } else {
+                    Cost::Bytes(len)
+                }
+            }
+            2 => {
+                let len = usize::from(u16::from_be_bytes([a2, a3])).saturating_mul(6);
+                if data.len().saturating_sub(4) < len {
+                    Cost::Invalid
+                } else {
+                    Cost::Bytes(len)
+                }
+            }
+            3 | 4 => {
+                let (at, size) = if format == 3 {
+                    (5usize, 3usize)
+                } else {
+                    (2, 8)
+                };
+                let Ok((_, records)) = counted(data, at, 3, size) else {
+                    return Cost::Invalid;
+                };
+                Cost::Bytes(records.len())
+            }
+            _ => Cost::Unknown,
+        };
+    }
     let Some(&[f0, f1]) = data.first_chunk::<2>() else {
         return Cost::Invalid;
     };
-    let format = u16::from_be_bytes([f0, f1]);
-    match format {
-        1 => {
-            let Some(&[_, _, _, _, c0, c1]) = data.first_chunk::<6>() else {
-                return Cost::Invalid;
-            };
-            let n = usize::from(u16::from_be_bytes([c0, c1]));
-            let len = n.saturating_mul(2);
-            if data.len().saturating_sub(6) < len {
-                Cost::Invalid
-            } else {
-                Cost::Bytes(len)
-            }
-        }
+    match u16::from_be_bytes([f0, f1]) {
         2 => {
             let Some(&[_, _, c0, c1]) = data.first_chunk::<4>() else {
                 return Cost::Invalid;
             };
-            let n = usize::from(u16::from_be_bytes([c0, c1]));
-            let len = n.saturating_mul(6);
+            let len = usize::from(u16::from_be_bytes([c0, c1])).saturating_mul(6);
             if data.len().saturating_sub(4) < len {
                 Cost::Invalid
             } else {
                 Cost::Bytes(len)
             }
         }
-        3 | 4 => {
-            let (at, size) = if format == 3 {
-                if data.len() < 5 {
-                    return Cost::Invalid;
-                }
-                (5usize, 3usize)
-            } else {
-                (2, 8)
-            };
-            let Ok((_, records)) = counted(data, at, 3, size) else {
+        4 => {
+            let Ok((_, records)) = counted(data, 2, 3, 8) else {
                 return Cost::Invalid;
             };
             Cost::Bytes(records.len())
         }
+        1 | 3 => Cost::Invalid,
         _ => Cost::Unknown,
     }
 }
@@ -185,14 +197,14 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
             },
             gpos::PAIR => match fmt {
                 1 => {
-                    let Some(hdr) = data.first_chunk::<10>() else {
+                    let Some((hdr, rest)) = data.split_first_chunk::<10>() else {
                         return false;
                     };
                     let f1 = crate::gpos::ValueFormat(u16::from_be_bytes([hdr[4], hdr[5]])).size();
                     let f2 = crate::gpos::ValueFormat(u16::from_be_bytes([hdr[6], hdr[7]])).size();
                     let off_len =
                         usize::from(u16::from_be_bytes([hdr[8], hdr[9]])).saturating_mul(2);
-                    let Some(offsets) = data.get(10..10usize.saturating_add(off_len)) else {
+                    let Some(offsets) = rest.get(..off_len) else {
                         return false;
                     };
                     let stride = 2usize.saturating_add(f1).saturating_add(f2);
@@ -209,13 +221,14 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                             take_rem(rem, total);
                             return false;
                         };
-                        let Some(&[sc0, sc1]) = set_data.first_chunk::<2>() else {
+                        let Some((&[sc0, sc1], set_rest)) = set_data.split_first_chunk::<2>()
+                        else {
                             take_rem(rem, total);
                             return false;
                         };
                         let len =
                             usize::from(u16::from_be_bytes([sc0, sc1])).saturating_mul(stride);
-                        if set_data.len().saturating_sub(2) < len {
+                        if set_rest.len() < len {
                             take_rem(rem, total);
                             return false;
                         }
@@ -251,7 +264,7 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                     }
                 }
                 2 => {
-                    let Some(hdr) = data.first_chunk::<16>() else {
+                    let Some((hdr, rest)) = data.split_first_chunk::<16>() else {
                         return false;
                     };
                     let f1 = crate::gpos::ValueFormat(u16::from_be_bytes([hdr[4], hdr[5]])).size();
@@ -261,7 +274,7 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
                     let len = usize::from(c1)
                         .saturating_mul(usize::from(c2))
                         .saturating_mul(f1.saturating_add(f2));
-                    if data.len().saturating_sub(16) < len || !take_rem(rem, len) {
+                    if rest.len() < len || !take_rem(rem, len) {
                         return false;
                     }
                     let cd1 = u16::from_be_bytes([hdr[8], hdr[9]]);
@@ -640,10 +653,10 @@ fn subtable_body_const<const POSITIONING: bool, const TY: u16>(
     };
     let width: usize = if wide { 4 } else { 2 };
     if !wide {
-        if POSITIONING
-            && matches!(TY, 4..=6)
-            && let Some(hdr) = data.first_chunk::<12>()
-        {
+        if POSITIONING && matches!(TY, 4..=6) {
+            let Some(hdr) = data.first_chunk::<12>() else {
+                return false;
+            };
             let cov_off = u16::from_be_bytes([hdr[2], hdr[3]]);
             if cov_off != 0 {
                 let Some(d) = data.get(usize::from(cov_off)..) else {
@@ -833,27 +846,18 @@ fn check_chunks<const POSITIONING: bool, const TY: u16>(
 }
 
 fn lookup_bytes(data: &[u8], positioning: bool, visited: &mut usize, rem: &mut usize) -> bool {
-    let Some(&[t0, t1, f0, f1, c0, c1]) = data.first_chunk::<6>() else {
+    let Some((&[t0, t1, f0, f1, c0, c1], rest)) = data.split_first_chunk::<6>() else {
         return false;
     };
     let ty = u16::from_be_bytes([t0, t1]);
     let flag = u16::from_be_bytes([f0, f1]);
     let n = usize::from(u16::from_be_bytes([c0, c1]));
     let offsets_len = n.saturating_mul(2);
-    let mark_extra = if flag & lookup_flag::USE_MARK_FILTERING_SET != 0 {
-        2usize
-    } else {
-        0
-    };
-    let Some(offsets) = data
-        .len()
-        .checked_sub(
-            6usize
-                .saturating_add(offsets_len)
-                .saturating_add(mark_extra),
-        )
-        .and(data.get(6..6usize.saturating_add(offsets_len)))
-    else {
+    if flag & lookup_flag::USE_MARK_FILTERING_SET != 0 && rest.len() < offsets_len.saturating_add(2)
+    {
+        return false;
+    }
+    let Some(offsets) = rest.get(..offsets_len) else {
         return false;
     };
     let extension = if positioning {
@@ -1014,11 +1018,11 @@ fn marks_fmt1(
             let Some(m) = data.get(usize::from(marks_off)..) else {
                 break 'check false;
             };
-            let Some(&[mc0, mc1]) = m.first_chunk::<2>() else {
+            let Some((&[mc0, mc1], m_rest)) = m.split_first_chunk::<2>() else {
                 break 'check false;
             };
             let rows_len = usize::from(u16::from_be_bytes([mc0, mc1])).saturating_mul(4);
-            let Some(rows) = m.get(2..2usize.saturating_add(rows_len)) else {
+            let Some(rows) = m_rest.get(..rows_len) else {
                 break 'check false;
             };
             if !take_rem(&mut rem, rows.len()) {
@@ -1030,25 +1034,31 @@ fn marks_fmt1(
                     let Some(d) = m.get(usize::from(off)..) else {
                         break 'check false;
                     };
-                    let Some(&[f0, f1]) = d.first_chunk::<2>() else {
-                        break 'check false;
-                    };
-                    match u16::from_be_bytes([f0, f1]) {
-                        1 if d.len() < 6 => break 'check false,
-                        2 if d.len() < 8 => break 'check false,
-                        3 => {
-                            let Some(ah) = d.first_chunk::<10>() else {
-                                break 'check false;
-                            };
-                            if ah[6..10] != [0; 4] {
-                                let (dev_ok, new_rem) = anchor_fmt3_devices(d, ah, rem);
-                                rem = new_rem;
-                                if !dev_ok {
+                    if let Some(&[f0, f1, ..]) = d.first_chunk::<6>() {
+                        match u16::from_be_bytes([f0, f1]) {
+                            1 => {}
+                            2 if d.len() < 8 => break 'check false,
+                            3 => {
+                                let Some(ah) = d.first_chunk::<10>() else {
                                     break 'check false;
+                                };
+                                if [ah[6], ah[7], ah[8], ah[9]] != [0; 4] {
+                                    let (dev_ok, new_rem) = anchor_fmt3_devices(d, ah, rem);
+                                    rem = new_rem;
+                                    if !dev_ok {
+                                        break 'check false;
+                                    }
                                 }
                             }
+                            _ => {}
                         }
-                        _ => {}
+                    } else {
+                        let Some(&[f0, f1]) = d.first_chunk::<2>() else {
+                            break 'check false;
+                        };
+                        if matches!(u16::from_be_bytes([f0, f1]), 1..=3) {
+                            break 'check false;
+                        }
                     }
                 }
             }
@@ -1060,13 +1070,12 @@ fn marks_fmt1(
             let Some(t) = data.get(usize::from(second_off)..) else {
                 break 'check false;
             };
-            let Some(&[rc0, rc1]) = t.first_chunk::<2>() else {
+            let Some((&[rc0, rc1], t_rest)) = t.split_first_chunk::<2>() else {
                 break 'check false;
             };
             let len = usize::from(u16::from_be_bytes([rc0, rc1]))
-                .saturating_mul(usize::from(count))
-                .saturating_mul(2);
-            if t.len().saturating_sub(2) < len || !take_rem(&mut rem, len) {
+                .saturating_mul(usize::from(count).saturating_mul(2));
+            if t_rest.len() < len || !take_rem(&mut rem, len) {
                 break 'check false;
             }
         }
@@ -1209,7 +1218,7 @@ fn anchor_fmt3(data: &[u8], rem: &mut usize) -> bool {
     let Some(hdr) = data.first_chunk::<10>() else {
         return false;
     };
-    if hdr[6..10] == [0; 4] {
+    if [hdr[6], hdr[7], hdr[8], hdr[9]] == [0; 4] {
         return true;
     }
     let (ok, new_rem) = anchor_fmt3_devices(data, hdr, *rem);
@@ -2013,5 +2022,247 @@ mod adr0493_tests {
             &mut rem
         ));
         assert_eq!(rem, 8);
+    }
+
+    #[test]
+    fn adr0495_i2_class_bytes_cost_and_lookup_bytes_boundary_parity() {
+        // 1. class_bytes_cost across formats 1..=4 and < 6 byte boundaries.
+        assert!(matches!(class_bytes_cost(&[]), Cost::Invalid));
+        assert!(matches!(class_bytes_cost(&[0, 1, 0, 0, 0]), Cost::Invalid));
+        assert!(matches!(
+            class_bytes_cost(&[0, 1, 0, 5, 0, 2, 0, 1, 0, 2]),
+            Cost::Bytes(4)
+        ));
+        assert!(matches!(class_bytes_cost(&[0, 2, 0, 0]), Cost::Bytes(0)));
+        assert!(matches!(class_bytes_cost(&[0, 2, 0, 1]), Cost::Invalid));
+        assert!(matches!(class_bytes_cost(&[0, 2, 0, 0, 0]), Cost::Bytes(0)));
+        assert!(matches!(class_bytes_cost(&[0, 3, 0, 0, 0]), Cost::Invalid));
+        assert!(matches!(class_bytes_cost(&[0, 4, 0, 0, 0]), Cost::Bytes(0)));
+        assert!(matches!(class_bytes_cost(&[0, 9]), Cost::Unknown));
+
+        // 2. lookup_bytes with USE_MARK_FILTERING_SET (0x0010): requires 2 extra trailing bytes.
+        let mut visited = 0usize;
+        let mut rem = 100usize;
+        let lk_ok = [0, 1, 0, 0x10, 0, 0, 0, 3]; // type=1, flag=0x10, count=0, markSet=3
+        assert!(lookup_bytes(&lk_ok, false, &mut visited, &mut rem));
+        assert_eq!(rem, 100);
+        let lk_short = [0, 1, 0, 0x10, 0, 0, 0];
+        assert!(!lookup_bytes(&lk_short, false, &mut visited, &mut rem));
+
+        // 3. marks_fmt1: Anchor fmt 1 (6B), unknown fmt < 6B, and base matrix cost.
+        #[rustfmt::skip]
+        let mark_base_anchors: [u8; 34] = [
+            0, 1, 0, 0, 0, 0, 0, 1, 0, 12, 0, 28, // fmt=1, classCount=1, marks=12, base=28
+            0, 1,                                 // markCount=1
+            0, 0, 0, 6,                           // class=0, anchorOff=6 -> m+6 = 18
+            0, 1, 0, 10, 0, 20,                   // Anchor fmt 1 (6B)
+            0, 0, 0, 0,                           // pad
+            0, 1, 0, 0, 0, 0,                     // BaseArray: baseCount=1, one 2B record at 30..32
+        ];
+        let hdr = mark_base_anchors.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 20usize;
+        assert!(marks_fmt1(
+            &mark_base_anchors,
+            gpos::MARK_BASE,
+            hdr,
+            false,
+            &mut rem
+        ));
+        // Cost: marks rows (4B) + BaseArray (2B) = 6B -> rem = 14
+        assert_eq!(rem, 14);
+
+        // Unknown anchor format (4) with 2 bytes (< 6B) must still pass in marks_fmt1.
+        #[rustfmt::skip]
+        let mark_unknown_short: [u8; 20] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, // marks=12, base=0
+            0, 1, 0, 0, 0, 6,                    // markCount=1, anchorOff=6 -> m+6 = 18
+            0, 4,                                // Anchor fmt 4 (2B)
+        ];
+        let hdr_u = mark_unknown_short.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 20usize;
+        assert!(marks_fmt1(
+            &mark_unknown_short,
+            gpos::MARK_BASE,
+            hdr_u,
+            false,
+            &mut rem
+        ));
+        assert_eq!(rem, 16);
+
+        // Truncated Anchor fmt 1 (5 bytes < 6B) must fail after deducting mark rows (4B).
+        let mark_trunc_fmt1: [u8; 23] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 6, 0, 1, 0, 10, 0,
+        ];
+        let hdr_t = mark_trunc_fmt1.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 20usize;
+        assert!(!marks_fmt1(
+            &mark_trunc_fmt1,
+            gpos::MARK_BASE,
+            hdr_t,
+            false,
+            &mut rem
+        ));
+        assert_eq!(rem, 16);
+
+        // Anchor fmt 2 requires d.len() >= 8; 7 bytes fails and 8 bytes passes.
+        #[rustfmt::skip]
+        let mark_fmt2_short: [u8; 25] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, // marks=12, base=0
+            0, 1, 0, 0, 0, 6,                    // markCount=1, anchorOff=6 -> m+6 = 18
+            0, 2, 0, 10, 0, 20, 0,               // Anchor fmt 2 (7B < 8B)
+        ];
+        let hdr_f2s = mark_fmt2_short.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 20usize;
+        assert!(!marks_fmt1(
+            &mark_fmt2_short,
+            gpos::MARK_BASE,
+            hdr_f2s,
+            false,
+            &mut rem
+        ));
+        assert_eq!(rem, 16);
+
+        #[rustfmt::skip]
+        let mark_fmt2_ok: [u8; 26] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, // marks=12, base=0
+            0, 1, 0, 0, 0, 6,                    // markCount=1, anchorOff=6 -> m+6 = 18
+            0, 2, 0, 10, 0, 20, 0, 3,            // Anchor fmt 2 (8B)
+        ];
+        let hdr_f2o = mark_fmt2_ok.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 20usize;
+        assert!(marks_fmt1(
+            &mark_fmt2_ok,
+            gpos::MARK_BASE,
+            hdr_f2o,
+            false,
+            &mut rem
+        ));
+        assert_eq!(rem, 16);
+
+        // 4. gpos::PAIR fmt 1 and fmt 2 split_first_chunk boundaries and budgets.
+        let pair_f1_short = [0u8, 1, 0, 0, 0, 0, 0, 0, 0]; // 9B < 10B
+        let mut rem = 20usize;
+        assert!(!subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f1_short,
+            &mut rem
+        ));
+        assert_eq!(rem, 20);
+
+        #[rustfmt::skip]
+        let pair_f1_trunc_set: [u8; 13] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 1, // fmt=1, cov=0, f1=0, f2=0, pairSetCount=1
+            0, 12,                        // pairSetOffsets[0] = 12
+            0,                            // PairSet truncated (< 2B)
+        ];
+        let mut rem = 20usize;
+        assert!(!subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f1_trunc_set,
+            &mut rem
+        ));
+        assert_eq!(rem, 18);
+
+        #[rustfmt::skip]
+        let pair_f1_ok: [u8; 16] = [
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 1, // fmt=1, cov=0, f1=0, f2=0, pairSetCount=1
+            0, 12,                        // pairSetOffsets[0] = 12 (2B)
+            0, 1, 0, 5,                   // PairSet: count=1, glyph=5 (stride=2 -> 2B)
+        ];
+        let mut rem = 20usize;
+        assert!(subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f1_ok,
+            &mut rem
+        ));
+        assert_eq!(rem, 16);
+
+        let pair_f2_short = [0u8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]; // 15B < 16B
+        let mut rem = 20usize;
+        assert!(!subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f2_short,
+            &mut rem
+        ));
+        assert_eq!(rem, 20);
+
+        #[rustfmt::skip]
+        let pair_f2_trunc_matrix: [u8; 17] = [
+            0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, // fmt=2, f1=1(2B), f2=0, c1=1, c2=1
+            0,                                              // 1B < 2B
+        ];
+        let mut rem = 20usize;
+        assert!(!subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f2_trunc_matrix,
+            &mut rem
+        ));
+        assert_eq!(rem, 20);
+
+        #[rustfmt::skip]
+        let pair_f2_ok: [u8; 18] = [
+            0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, // fmt=2, f1=1(2B), f2=0, c1=1, c2=1
+            0, 10,                                          // 1*1*2B
+        ];
+        let mut rem = 20usize;
+        assert!(subtable_body_const::<true, { gpos::PAIR }>(
+            &pair_f2_ok,
+            &mut rem
+        ));
+        assert_eq!(rem, 18);
+    }
+
+    #[test]
+    fn adr0495_i3_anchor_fmt3_nonzero_device_offset_bytes() {
+        // Every non-zero byte among offsets 6..10 must trigger device inspection.
+        for pos in 6..10usize {
+            let mut a3 = [0u8, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+            if let Some(slot) = a3.get_mut(pos) {
+                *slot = 10; // out-of-bounds offset within anchor_fmt3
+            }
+            let mut rem = 50usize;
+            assert!(!anchor_fmt3(&a3, &mut rem), "pos={pos} must fail OOB");
+            assert_eq!(rem, 50);
+
+            let mut mark_oob = [0u8; 28];
+            if let Some(s) = mark_oob.get_mut(..12) {
+                s.copy_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0]);
+            }
+            if let Some(s) = mark_oob.get_mut(12..18) {
+                s.copy_from_slice(&[0, 1, 0, 0, 0, 6]);
+            }
+            if let Some(s) = mark_oob.get_mut(18..28) {
+                s.copy_from_slice(&a3);
+            }
+            let hdr = mark_oob.first_chunk::<12>().unwrap_or(&[0; 12]);
+            let mut rem = 50usize;
+            assert!(
+                !marks_fmt1(&mark_oob, gpos::MARK_BASE, hdr, false, &mut rem),
+                "marks_fmt1 pos={pos} must fail OOB"
+            );
+            assert_eq!(rem, 46);
+        }
+
+        // All zero device offsets pass with zero device deduction.
+        let a3_zero = [0u8, 3, 0, 10, 0, 20, 0, 0, 0, 0];
+        let mut rem = 50usize;
+        assert!(anchor_fmt3(&a3_zero, &mut rem));
+        assert_eq!(rem, 50);
+
+        let mut mark_zero = [0u8; 28];
+        if let Some(s) = mark_zero.get_mut(..12) {
+            s.copy_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0]);
+        }
+        if let Some(s) = mark_zero.get_mut(12..18) {
+            s.copy_from_slice(&[0, 1, 0, 0, 0, 6]);
+        }
+        if let Some(s) = mark_zero.get_mut(18..28) {
+            s.copy_from_slice(&a3_zero);
+        }
+        let hdr_zero = mark_zero.first_chunk::<12>().unwrap_or(&[0; 12]);
+        let mut rem = 50usize;
+        assert!(marks_fmt1(
+            &mark_zero,
+            gpos::MARK_BASE,
+            hdr_zero,
+            false,
+            &mut rem
+        ));
+        assert_eq!(rem, 46);
     }
 }
