@@ -1036,12 +1036,12 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
                             && (!self.buffer.have_output
                                 || (!self.buffer.have_separate_output
                                     && self.buffer.out_len == cur_idx));
-                        if in_place && cw == 0 && lc.column_len == cur_len {
+                        if in_place && cw == 0 && lc.column_len == cur_len && !lc.column_tail_only {
                             if let Some(slot) = lc.column.get_mut(cur_idx) {
                                 *slot = bits;
                             }
                         } else {
-                            lc.column_word = usize::MAX;
+                            lc.column_tail_only = true;
                         }
                     }
                 } else {
@@ -1053,14 +1053,14 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
                             && (!self.buffer.have_output
                                 || (!self.buffer.have_separate_output
                                     && self.buffer.out_len == cur_idx));
-                        if in_place && lc.column_len == cur_len {
+                        if in_place && lc.column_len == cur_len && !lc.column_tail_only {
                             if let (Some(g), Some(slot)) =
                                 (lc.glyph_lookups.get(self.table), lc.column.get_mut(cur_idx))
                             {
                                 *slot = g.word(glyph, cw);
                             }
                         } else {
-                            lc.column_word = usize::MAX;
+                            lc.column_tail_only = true;
                         }
                     }
                 }
@@ -1135,8 +1135,12 @@ impl<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'e, 'f, 'g, 'l, 's
                     lc.ensure_gdef_classes(gdef);
                 }
             }
-            if self.track_present && !lc.present.is_empty() && self.table == GSUB {
-                lc.column_word = usize::MAX;
+            if self.track_present
+                && !lc.present.is_empty()
+                && self.table == GSUB
+                && lc.column_word != usize::MAX
+            {
+                lc.column_tail_only = true;
             }
         }
         let props = self
@@ -4994,6 +4998,7 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
     let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
     // One word of lookups: its column is read on the way.
     lc.column_word = if words == 1 { 0 } else { usize::MAX };
+    lc.column_tail_only = false;
     if words == 1 {
         let len = cps.len();
         let mut all = 0u64;
@@ -5035,6 +5040,7 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
         lc.column.resize(total, 0);
     }
     lc.column_word = 0;
+    lc.column_tail_only = false;
     lc.column_len = total;
     let mut from = 0usize;
     while from < total {
@@ -5084,6 +5090,7 @@ fn load_column(table: usize, word: usize, buffer: &mut Buffer) -> u64 {
     };
     let all = g.load_word_into(word, cps, dst);
     lc.column_word = word;
+    lc.column_tail_only = false;
     if let Some(p) = lc.present.get_mut(word) {
         *p = all;
         all
@@ -6203,7 +6210,9 @@ where
             u32::from(comp).wrapping_add(first_comps),
         ));
     }
-    let steps = need.min(avail);
+    let max_rel = syl_limit.saturating_sub(start);
+    let avail_need = need.min(avail);
+    let steps = avail_need.min(max_rel);
     let mut total: u32 = 0;
     let (Some(cps), Some(masks), Some(gps), Some(colds)) = (
         cps.get(..steps),
@@ -6217,7 +6226,7 @@ where
         let cp = cps.get(rel).copied().unwrap_or(0);
         let mask = masks.get(rel).copied().unwrap_or(0);
         let next = start.wrapping_add(rel);
-        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+        if mask & lmask == 0 || !matches(rel, cp) {
             return Err(next.wrapping_add(1));
         }
         positions.set(rel.wrapping_add(1), next);
@@ -6246,6 +6255,9 @@ where
         }
     }
     if steps < need {
+        if max_rel < avail_need {
+            return Err(start.wrapping_add(max_rel).wrapping_add(1));
+        }
         return Err(end);
     }
     iter_input.idx = start.wrapping_add(steps.wrapping_sub(1));
@@ -6282,7 +6294,9 @@ fn match_input_props0_lig(
         return Err(end);
     };
     let avail = cps.len().min(masks.len()).min(gps.len()).min(colds.len());
-    let steps = need.min(avail);
+    let max_rel = syl_limit.saturating_sub(start);
+    let avail_need = need.min(avail);
+    let steps = avail_need.min(max_rel);
     let mut total: u32 = 0;
     for (rel, (((&cp, &mask), &gp), cold)) in cps
         .iter()
@@ -6293,7 +6307,7 @@ fn match_input_props0_lig(
         .enumerate()
     {
         let next = start.wrapping_add(rel);
-        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+        if mask & lmask == 0 || !matches(rel, cp) {
             return Err(next.wrapping_add(1));
         }
         positions.set(rel.wrapping_add(1), next);
@@ -6325,6 +6339,9 @@ fn match_input_props0_lig(
         }
     }
     if steps < need {
+        if max_rel < avail_need {
+            return Err(start.wrapping_add(max_rel).wrapping_add(1));
+        }
         return Err(end);
     }
     iter_input.idx = start.wrapping_add(steps.wrapping_sub(1));
@@ -6356,14 +6373,19 @@ where
         return Err(end);
     };
     let avail = cps.len().min(masks.len());
-    let steps = count.min(avail);
+    let max_rel = syl_limit.saturating_sub(start);
+    let avail_need = count.min(avail);
+    let steps = avail_need.min(max_rel);
     for (rel, (&cp, &mask)) in cps.iter().zip(masks.iter()).take(steps).enumerate() {
         let next = start.wrapping_add(rel);
-        if mask & lmask == 0 || next >= syl_limit || !matches(rel, cp) {
+        if mask & lmask == 0 || !matches(rel, cp) {
             return Err(next.wrapping_add(1));
         }
     }
     if steps < count {
+        if max_rel < avail_need {
+            return Err(start.wrapping_add(max_rel).wrapping_add(1));
+        }
         return Err(end);
     }
     iter_context.idx = start.wrapping_add(count.wrapping_sub(1));
@@ -6891,11 +6913,6 @@ where
                 iter_input.idx = last;
                 return Err(end);
             };
-            let skip = if has_di {
-                may_skip_kept(true, iter_input, soa, at)
-            } else {
-                Skip::No
-            };
             let mask = soa.masks.get(at).copied().unwrap_or(0);
             let syl_ok = if has_di {
                 !per_syl || soa.syllables.get(at).copied().unwrap_or(0) == syl
@@ -6906,7 +6923,7 @@ where
             if mask & lmask != 0 && syl_ok && matches(rel, cp) {
                 break at;
             }
-            if skip == Skip::No {
+            if !has_di || may_skip_kept(true, iter_input, soa, at) == Skip::No {
                 iter_input.idx = at;
                 return Err(at.wrapping_add(1));
             }
@@ -6979,18 +6996,13 @@ where
                 iter_context.idx = 0;
                 return Err(0);
             };
-            let skip = if has_di {
-                may_skip_kept(true, iter_context, out_soa, at)
-            } else {
-                Skip::No
-            };
             let mask = out_soa.masks.get(at).copied().unwrap_or(0);
             let syl_ok = !check_syl || out_soa.syllables.get(at).copied().unwrap_or(0) == syllable;
             let cp = out_soa.codepoints.get(at).copied().unwrap_or(0);
             if mask & lmask != 0 && syl_ok && matches(rel, cp) {
                 break at;
             }
-            if skip == Skip::No {
+            if !has_di || may_skip_kept(true, iter_context, out_soa, at) == Skip::No {
                 iter_context.idx = at;
                 return Err(at.max(1).wrapping_sub(1));
             }
@@ -7050,11 +7062,6 @@ where
                 iter_context.idx = last;
                 return Err(end);
             };
-            let skip = if has_di {
-                may_skip_kept(true, iter_context, soa, at)
-            } else {
-                Skip::No
-            };
             let mask = soa.masks.get(at).copied().unwrap_or(0);
             let syl_ok = if has_di {
                 !per_syl || soa.syllables.get(at).copied().unwrap_or(0) == syl
@@ -7065,7 +7072,7 @@ where
             if mask & lmask != 0 && syl_ok && matches(rel, cp) {
                 break at;
             }
-            if skip == Skip::No {
+            if !has_di || may_skip_kept(true, iter_context, soa, at) == Skip::No {
                 iter_context.idx = at;
                 return Err(at.wrapping_add(1));
             }
@@ -7406,6 +7413,9 @@ pub(crate) fn match_lookahead<'p>(
 ) -> Result<usize, usize> {
     if count == 0 {
         return Ok(start);
+    }
+    if start >= c.buffer.len {
+        return Err(c.buffer.len);
     }
     c.iter_reset(Which::Context, start.wrapping_sub(1));
     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
@@ -11472,7 +11482,6 @@ fn advance_to_next_match<const USE_PRESENT: bool>(
     if USE_PRESENT
         && let Some(lc) = c.buffer.lazy_cache.as_deref()
         && !lc.present.is_empty()
-        && let Some(g) = lc.glyph_lookups.get(c.table)
     {
         let (word, bit) = (index >> 6, 1u64 << (index & 63));
         let (lmask, lprops) = (c.lookup_mask, c.lookup_props);
@@ -11483,7 +11492,10 @@ fn advance_to_next_match<const USE_PRESENT: bool>(
         } else {
             0
         };
+        // If `column_tail_only` is set, only `clean_tail..len` remains valid in `column`;
+        // `!lc.column_tail_only` keeps `clean == len` restricted to intact columns.
         if clean == len
+            && !lc.column_tail_only
             && let (Some(col), Some(masks)) = (
                 lc.column.get(col_len.wrapping_sub(len)..col_len),
                 c.buffer.soa.masks.get(..len),
@@ -11538,45 +11550,47 @@ fn advance_to_next_match<const USE_PRESENT: bool>(
             }
             return c.buffer.idx < c.buffer.len;
         }
-        let clean_start = len.wrapping_sub(clean);
-        let clean_col = lc
-            .column
-            .get(col_len.wrapping_sub(clean)..col_len)
-            .unwrap_or(&[]);
-        let mut j = idx;
-        while j < len {
-            if j >= clean_start {
-                let Some(k) = clean_col
-                    .get(j.wrapping_sub(clean_start)..)
-                    .and_then(|s| position(s, bit))
-                else {
-                    j = len;
+        if let Some(g) = lc.glyph_lookups.get(c.table) {
+            let clean_start = len.wrapping_sub(clean);
+            let clean_col = lc
+                .column
+                .get(col_len.wrapping_sub(clean)..col_len)
+                .unwrap_or(&[]);
+            let mut j = idx;
+            while j < len {
+                if j >= clean_start {
+                    let Some(k) = clean_col
+                        .get(j.wrapping_sub(clean_start)..)
+                        .and_then(|s| position(s, bit))
+                    else {
+                        j = len;
+                        break;
+                    };
+                    j = j.wrapping_add(k);
+                } else if g.word(c.buffer.soa.codepoint_at(j), word) & bit == 0 {
+                    j = j.wrapping_add(1);
+                    continue;
+                }
+                if c.buffer.soa.mask_at(j) & lmask != 0
+                    && (lprops == 0 || {
+                        let gp = c.buffer.soa.glyph_props.get(j).copied().unwrap_or(0);
+                        let cp = c.buffer.soa.codepoint_at(j);
+                        check_glyph_property_soa_ready(c.plan, lc, cp, gp, lprops)
+                    })
+                {
                     break;
-                };
-                j = j.wrapping_add(k);
-            } else if g.word(c.buffer.soa.codepoint_at(j), word) & bit == 0 {
+                }
                 j = j.wrapping_add(1);
-                continue;
             }
-            if c.buffer.soa.mask_at(j) & lmask != 0
-                && (lprops == 0 || {
-                    let gp = c.buffer.soa.glyph_props.get(j).copied().unwrap_or(0);
-                    let cp = c.buffer.soa.codepoint_at(j);
-                    check_glyph_property_soa_ready(c.plan, lc, cp, gp, lprops)
-                })
-            {
-                break;
+            if !c.buffer.have_output {
+                c.buffer.idx = j;
+                return j < len;
             }
-            j = j.wrapping_add(1);
+            if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
+                return false;
+            }
+            return c.buffer.idx < c.buffer.len;
         }
-        if !c.buffer.have_output {
-            c.buffer.idx = j;
-            return j < len;
-        }
-        if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
-            return false;
-        }
-        return c.buffer.idx < c.buffer.len;
     }
     let mut j = idx;
     if c.lookup_props == 0 {
@@ -12700,6 +12714,12 @@ fn apply_string<const TRACK_UNSAFE: bool, const USE_PRESENT: bool, const IS_GPOS
         c.buffer.idx = c.buffer.len.wrapping_sub(1);
         let ret = apply_backward::<TRACK_UNSAFE>(c, index, digest, lazy_subs);
         c.buffer.idx = 0;
+        if let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+            && lc.column_tail_only
+        {
+            lc.column_word = usize::MAX;
+            lc.column_tail_only = false;
+        }
         ret
     }
 }
@@ -13020,8 +13040,12 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                         && TABLE == GSUB
                         && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
                     {
-                        if lc.column_word != w || lc.column_len != c.buffer.len {
+                        if lc.column_tail_only
+                            || lc.column_word != w
+                            || lc.column_len != c.buffer.len
+                        {
                             lc.column_word = usize::MAX;
+                            lc.column_tail_only = false;
                             col_dirty = true;
                         }
                         present = lc.present.get(w).copied().unwrap_or(0);
@@ -13040,6 +13064,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
             } else if reordered && let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
                 // The same glyphs, perhaps in another order.
                 lc.column_word = usize::MAX;
+                lc.column_tail_only = false;
             }
         }
     }
@@ -18125,6 +18150,138 @@ mod class_cache_tests {
         high.ensure(&[0x1_0001, 0x1_0002]);
         assert_eq!(high.hit_mask(&cov1_sorted, 0b11), 0);
         assert_eq!(high.hit_mask(&cov2_multi, 0b11), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0499_i2_column_tail_only_in_lookup_and_clean_tail_advance() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+        let mut gsub_vec = Vec::new();
+        // Header (10): ScriptList@10, FeatureList@30, LookupList@44
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        // @10 ScriptList (20): DFLT -> Script@18 -> LangSys@22 (feat 0)
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gsub_vec.extend([0, 4, 0, 0]);
+        gsub_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+        // @30 FeatureList (14): liga -> Feature@38 (lookup 0)
+        gsub_vec.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8]);
+        gsub_vec.extend([0, 0, 0, 1, 0, 0]);
+        // @44 LookupList: count=1, off[0]=4 -> Lookup@48
+        gsub_vec.extend([0, 1, 0, 4]);
+        // @48 Lookup: SingleSubst (ty=1), flag=0, count=1, off[0]=8 -> Subtable@56
+        gsub_vec.extend([0, 1, 0, 0, 0, 1, 0, 8]);
+        // @56 SingleSubstFormat1: fmt=1, covOff=6 (Cov@62), delta=+10 (10 -> 20)
+        gsub_vec.extend([0, 1, 0, 6, 0, 10]);
+        // @62 CoverageFormat1: fmt=1, count=1, glyph=10
+        gsub_vec.extend([0, 1, 0, 1, 0, 10]);
+
+        let mut sfnt = Vec::new();
+        let tables: &[(&[u8; 4], &[u8])] =
+            &[(b"GSUB", &gsub_vec), (b"head", &head), (b"maxp", &maxp)];
+        let dir_end = 12usize + tables.len() * 16;
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(
+            &u16::try_from(tables.len())
+                .map_err(|_| "tables")?
+                .to_be_bytes(),
+        );
+        sfnt.extend_from_slice(&[0u8; 6]);
+        let mut off = dir_end;
+        for (tag, data) in tables {
+            sfnt.extend_from_slice(*tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(off).map_err(|_| "off")?.to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(data.len()).map_err(|_| "len")?.to_be_bytes());
+            off += (data.len() + 3) & !3;
+        }
+        for (_, data) in tables {
+            sfnt.extend_from_slice(data);
+            while sfnt.len() % 4 != 0 {
+                sfnt.push(0);
+            }
+        }
+
+        let font = sofel_font::Font::new(&sfnt, 0)
+            .map_err(|_| "font")?
+            .with_shaping_tables();
+        let inst = font.default_instance();
+        let props = crate::ResolvedProperties {
+            direction: crate::Direction::Ltr,
+            script: crate::Script::from_iso15924(b"Latn"),
+            language: None,
+        };
+        let plan = ShapePlan::new(inst, props, &[]);
+        let sf = ShapeFont::new(inst, crate::Scale::unscaled(&font), None, None, None);
+
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(5));
+        buf.len = 4;
+        if let Some(cps) = buf.soa.codepoints.get_mut(..4) {
+            cps.copy_from_slice(&[10, 12, 10, 13]);
+        }
+        if let Some(masks) = buf.soa.masks.get_mut(..4) {
+            masks.fill(plan.map.global_mask);
+        }
+        buf.update_digest();
+        let mut lc = LazyLayoutCache::new();
+        lc.warm = true;
+        lc.sync_tables(
+            plan.layout.font_serial,
+            plan.layout.gsub.lookup_count(),
+            plan.layout.gpos.lookup_count(),
+            plan.layout.gdef.mark_set_count(),
+        );
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+        assert!(collect_present(&plan, GSUB, &mut buf));
+        buf.prepare_deferred_output();
+        buf.clean_tail = buf.len;
+
+        // 1 -> 2 expansion at index 0 sets `column_tail_only` while keeping `column_word == 0`.
+        assert!(buf.replace_glyphs(1, 2, &[20, 21]));
+        let (cw, cto) = buf.lazy_cache.as_deref().map_or((usize::MAX, false), |lc| {
+            (lc.column_word, lc.column_tail_only)
+        });
+        assert_eq!(cw, 0);
+        assert!(cto);
+        assert_eq!(buf.clean_tail, 4);
+        assert_eq!(buf.idx, 1);
+
+        // Inside the same lookup, `advance_to_next_match` skips glyph 12 using `clean_col`
+        // and lands on glyph 10 at index 2 while keeping `column_tail_only == true`.
+        let mut ctx = ApplyContext::new(GSUB, &plan, &sf, &mut buf);
+        ctx.lookup_index = 0;
+        ctx.set_lookup_mask(plan.map.global_mask);
+        ctx.set_lookup_props(0);
+        assert!(advance_to_next_match::<true>(&mut ctx, 0, Digest::full()));
+        assert_eq!(ctx.buffer.idx, 2);
+        assert_eq!(
+            ctx.buffer
+                .lazy_cache
+                .as_deref()
+                .map(|lc| (lc.column_word, lc.column_tail_only)),
+            Some((0, true))
+        );
+
+        // A 2 -> 1 shrink back to the original length (4) keeps `column_tail_only` until sync.
+        assert!(ctx.buffer.replace_glyphs(2, 1, &[22]));
+        assert_eq!(ctx.buffer.out_len, 4);
+        assert!(ctx.buffer.sync_with_links(true));
+        assert_eq!(ctx.buffer.len, 4);
+        assert_eq!(
+            ctx.buffer.soa.codepoints.get(..4),
+            Some(&[20, 21, 12, 22][..])
+        );
+        assert_eq!(
+            ctx.buffer
+                .lazy_cache
+                .as_deref()
+                .map(|lc| (lc.column_word, lc.column_tail_only)),
+            Some((usize::MAX, false))
+        );
         Ok(())
     }
 }

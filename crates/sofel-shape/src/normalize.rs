@@ -617,6 +617,17 @@ pub(crate) fn may_decompose_for_plan(plan: &ShapePlan<'_>, cp: u32) -> bool {
     if plan.shaper == Shaper::Indic && matches!(cp, 0x0931 | 0x09DC | 0x09DD | 0x0B94) {
         return false;
     }
+    if matches!(
+        cp,
+        0x04FA..=0x0621
+            | 0x0627..=0x06BF
+            | 0x06D4..=0x0928
+            | 0x0960..=0x097F
+            | 0x0FBA..=0x1025
+            | 0x1027..=0x1B05
+    ) {
+        return false;
+    }
     sofel_unicode::decompose(cp).is_some()
 }
 
@@ -1121,5 +1132,77 @@ mod tests {
             assert_eq!(flags_gated, flags_ref, "U+{cp:04X} scratch_flags mismatch");
         }
         assert_eq!(observed_mask, DEFAULT_IGNORABLE_GC_MASK);
+    }
+
+    #[test]
+    fn adr0499_i1_may_decompose_zero_dm_ranges_exhaustive() -> Result<(), &'static str> {
+        use crate::{Direction, ResolvedProperties, Script, Shaper};
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0u8, 0, 0x50, 0, 0, 4];
+        let mut sfnt = alloc::vec::Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&2u16.to_be_bytes());
+        sfnt.extend_from_slice(&32u16.to_be_bytes());
+        sfnt.extend_from_slice(&1u16.to_be_bytes());
+        sfnt.extend_from_slice(&0u16.to_be_bytes());
+        let head_off = 12u32 + 32;
+        let maxp_off = head_off + 56;
+        sfnt.extend_from_slice(b"head");
+        sfnt.extend_from_slice(&0u32.to_be_bytes());
+        sfnt.extend_from_slice(&head_off.to_be_bytes());
+        sfnt.extend_from_slice(&54u32.to_be_bytes());
+        sfnt.extend_from_slice(b"maxp");
+        sfnt.extend_from_slice(&0u32.to_be_bytes());
+        sfnt.extend_from_slice(&maxp_off.to_be_bytes());
+        sfnt.extend_from_slice(&6u32.to_be_bytes());
+        sfnt.extend_from_slice(&head);
+        sfnt.extend_from_slice(&[0, 0]);
+        sfnt.extend_from_slice(&maxp);
+        sfnt.extend_from_slice(&[0, 0]);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "font")?;
+        let inst = font.default_instance();
+        let latn_props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Script::from_iso15924(b"Latn"),
+            language: None,
+        };
+        let khmr_props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Script::from_iso15924(b"Khmr"),
+            language: None,
+        };
+        let plan_default = super::ShapePlan::new(inst, latn_props, &[]);
+        let plan_khmer = super::ShapePlan::new(inst, khmr_props, &[]);
+        let mut plan_indic = plan_default.clone();
+        plan_indic.shaper = Shaper::Indic;
+        assert_eq!(plan_default.shaper, Shaper::Default);
+        assert_eq!(plan_khmer.shaper, Shaper::Khmer);
+
+        for cp in 0u32..=0x10_FFFF {
+            let base = sofel_unicode::decompose(cp).is_some();
+            assert_eq!(
+                super::may_decompose_for_plan(&plan_default, cp),
+                base,
+                "default mismatch at U+{cp:04X}"
+            );
+            let expected_khmer = matches!(cp, 0x17BE | 0x17BF | 0x17C0 | 0x17C4 | 0x17C5) || base;
+            assert_eq!(
+                super::may_decompose_for_plan(&plan_khmer, cp),
+                expected_khmer,
+                "khmer mismatch at U+{cp:04X}"
+            );
+            let expected_indic = !matches!(cp, 0x0931 | 0x09DC | 0x09DD | 0x0B94) && base;
+            assert_eq!(
+                super::may_decompose_for_plan(&plan_indic, cp),
+                expected_indic,
+                "indic mismatch at U+{cp:04X}"
+            );
+        }
+        Ok(())
     }
 }

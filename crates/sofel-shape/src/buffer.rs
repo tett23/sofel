@@ -879,6 +879,36 @@ impl SoaColumns {
         cd.reverse();
     }
 
+    pub(crate) fn reverse_output(&mut self, len: usize) {
+        let len = len.min(self.len());
+        if len <= 1 {
+            return;
+        }
+        self.reordered = true;
+        let (Some(cp), Some(mk), Some(cl)) = (
+            self.codepoints.get_mut(..len),
+            self.masks.get_mut(..len),
+            self.clusters.get_mut(..len),
+        ) else {
+            return;
+        };
+        if len <= 32 {
+            let mut lo = 0usize;
+            let mut hi = len.wrapping_sub(1);
+            while lo < hi {
+                cp.swap(lo, hi);
+                mk.swap(lo, hi);
+                cl.swap(lo, hi);
+                lo = lo.wrapping_add(1);
+                hi = hi.wrapping_sub(1);
+            }
+            return;
+        }
+        cp.reverse();
+        mk.reverse();
+        cl.reverse();
+    }
+
     pub(crate) fn rotate_left(&mut self, start: usize, end: usize, k: usize) {
         let end = end.min(self.len());
         if start >= end || k == 0 {
@@ -1724,6 +1754,7 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) column: Vec<u64>,
     pub(crate) column_len: usize,
     pub(crate) column_word: usize,
+    pub(crate) column_tail_only: bool,
     /// The bits of the glyph being filled.
     pub(crate) row: Vec<u64>,
     pub(crate) candidates: Candidates,
@@ -1802,6 +1833,7 @@ impl LazyLayoutCache {
             column: Vec::new(),
             column_len: 0,
             column_word: usize::MAX,
+            column_tail_only: false,
             row: Vec::new(),
             candidates: Candidates::default(),
             rules: Rules::default(),
@@ -2042,6 +2074,7 @@ impl LazyLayoutCache {
         self.present.clear();
         self.column_len = 0;
         self.column_word = usize::MAX;
+        self.column_tail_only = false;
         self.candidates.clear();
         self.rules.clear();
         self.pairs.clear();
@@ -3042,8 +3075,10 @@ impl Buffer {
             self.out_soa.grow(self.room);
             let out_len = self.out_len;
             self.out_soa.copy_from(&self.soa, 0, 0, out_len);
-            if let Some(lc) = self.lazy_cache.as_deref_mut() {
-                lc.column_word = usize::MAX;
+            if let Some(lc) = self.lazy_cache.as_deref_mut()
+                && lc.column_word != usize::MAX
+            {
+                lc.column_tail_only = true;
             }
         }
         true
@@ -3071,8 +3106,10 @@ impl Buffer {
         self.len = end;
         self.idx = idx.wrapping_add(count);
         self.skip_links.forget_all_fore();
-        if let Some(lc) = self.lazy_cache.as_deref_mut() {
-            lc.column_word = usize::MAX;
+        if let Some(lc) = self.lazy_cache.as_deref_mut()
+            && lc.column_word != usize::MAX
+        {
+            lc.column_tail_only = true;
         }
         true
     }
@@ -3159,6 +3196,12 @@ impl Buffer {
             self.have_output = false;
             self.out_len = 0;
             self.idx = 0;
+            if let Some(lc) = self.lazy_cache.as_deref_mut()
+                && lc.column_tail_only
+            {
+                lc.column_word = usize::MAX;
+                lc.column_tail_only = false;
+            }
             return true;
         }
         self.sync_with_links_slow(reset_links)
@@ -3179,6 +3222,12 @@ impl Buffer {
         self.have_separate_output = false;
         self.out_len = 0;
         self.idx = 0;
+        if let Some(lc) = self.lazy_cache.as_deref_mut()
+            && lc.column_tail_only
+        {
+            lc.column_word = usize::MAX;
+            lc.column_tail_only = false;
+        }
         ok
     }
 
@@ -3248,8 +3297,9 @@ impl Buffer {
         }
         if (num_in != num_out || self.have_separate_output)
             && let Some(lc) = self.lazy_cache.as_deref_mut()
+            && lc.column_word != usize::MAX
         {
-            lc.column_word = usize::MAX;
+            lc.column_tail_only = true;
         }
         self.merge_clusters(self.idx, self.idx.wrapping_add(num_in));
         let orig = if self.idx < self.len {
@@ -3695,8 +3745,10 @@ impl Buffer {
                 self.merge_clusters(self.idx, self.idx.wrapping_add(2));
             }
         }
-        if let Some(lc) = self.lazy_cache.as_deref_mut() {
-            lc.column_word = usize::MAX;
+        if let Some(lc) = self.lazy_cache.as_deref_mut()
+            && lc.column_word != usize::MAX
+        {
+            lc.column_tail_only = true;
         }
         self.skip_glyph();
     }
@@ -3764,6 +3816,14 @@ impl Buffer {
     /// `reverse`.
     pub(crate) fn reverse(&mut self) {
         self.reverse_range(0, self.len);
+    }
+
+    /// Reverses only the columns read by post-position final output (`ShapedBuffer`).
+    pub(crate) fn reverse_output(&mut self) {
+        self.soa.reverse_output(self.len);
+        if self.have_positions {
+            self.pos.range_mut(0, self.len).reverse();
+        }
     }
 
     /// `reverse_groups`.
@@ -5219,5 +5279,94 @@ mod tests {
         buffer.push_utf8(b"abab", 0, None);
         let _ = shape(inst2, &Scale::unscaled(&font2), &plan2, buffer);
         assert!(cache_discard_counter::get() > 0);
+    }
+
+    #[test]
+    fn adr0499_i3_reverse_output_preserves_cold_and_matches_output_columns() {
+        use super::{Buffer, ColdInfo, Pos};
+
+        for have_positions in [false, true] {
+            for len in [0usize, 1, 2, 5] {
+                let make_buf = || {
+                    let mut b = Buffer::new();
+                    b.len = len;
+                    b.have_positions = have_positions;
+                    for i in 0..len {
+                        let v = u32::try_from(i).unwrap_or(0);
+                        let u = u16::try_from(i).unwrap_or(0);
+                        let byte = u8::try_from(i & 0xFF).unwrap_or(0);
+                        b.soa.codepoints.push(100u32.wrapping_add(v));
+                        b.soa.masks.push(0x1000u32.wrapping_add(v));
+                        b.soa.clusters.push(10u32.wrapping_add(v));
+                        b.soa.glyph_props.push(u.wrapping_add(20));
+                        b.soa.unicode_props.push(u.wrapping_add(30));
+                        b.soa.syllables.push(byte.wrapping_add(40));
+                        b.soa.cold.push(ColdInfo {
+                            glyph_index: v.wrapping_add(200),
+                            lig_props: byte.wrapping_add(50),
+                            shaper_category: byte.wrapping_add(60),
+                            shaper_position: byte.wrapping_add(70),
+                            shaper_aux: byte.wrapping_add(80),
+                        });
+                        b.pos.v.push(Pos {
+                            x_advance: i32::try_from(i).unwrap_or(0).wrapping_add(300),
+                            y_advance: i32::try_from(i).unwrap_or(0).wrapping_add(400),
+                            x_offset: i32::try_from(i).unwrap_or(0).wrapping_add(500),
+                            y_offset: i32::try_from(i).unwrap_or(0).wrapping_add(600),
+                            attach_chain: i16::try_from(i).unwrap_or(0),
+                            attach_type: byte,
+                        });
+                    }
+                    b
+                };
+
+                let mut full = make_buf();
+                let mut fast = make_buf();
+                let orig_gp = fast.soa.glyph_props.get(..len).unwrap_or_default().to_vec();
+                let orig_up = fast
+                    .soa
+                    .unicode_props
+                    .get(..len)
+                    .unwrap_or_default()
+                    .to_vec();
+                let orig_syl = fast.soa.syllables.get(..len).unwrap_or_default().to_vec();
+                let orig_cold = fast.soa.cold.get(..len).unwrap_or_default().to_vec();
+                let orig_pos = fast.pos.v.get(..len).unwrap_or_default().to_vec();
+
+                full.reverse();
+                fast.reverse_output();
+
+                assert_eq!(
+                    fast.soa.codepoints.get(..len),
+                    full.soa.codepoints.get(..len)
+                );
+                assert_eq!(fast.soa.masks.get(..len), full.soa.masks.get(..len));
+                assert_eq!(fast.soa.clusters.get(..len), full.soa.clusters.get(..len));
+                if have_positions {
+                    assert_eq!(fast.pos.v.get(..len), full.pos.v.get(..len));
+                } else {
+                    assert_eq!(
+                        fast.pos.v.get(..len).unwrap_or_default(),
+                        orig_pos.as_slice()
+                    );
+                }
+                assert_eq!(
+                    fast.soa.glyph_props.get(..len).unwrap_or_default(),
+                    orig_gp.as_slice()
+                );
+                assert_eq!(
+                    fast.soa.unicode_props.get(..len).unwrap_or_default(),
+                    orig_up.as_slice()
+                );
+                assert_eq!(
+                    fast.soa.syllables.get(..len).unwrap_or_default(),
+                    orig_syl.as_slice()
+                );
+                assert_eq!(
+                    fast.soa.cold.get(..len).unwrap_or_default(),
+                    orig_cold.as_slice()
+                );
+            }
+        }
     }
 }

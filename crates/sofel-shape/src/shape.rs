@@ -2133,7 +2133,16 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         fallback::position_marks(plan, font, buffer, adjust);
     }
     if buffer.direction.is_backward() {
-        buffer.reverse();
+        let need_full = (buffer.scratch_flags
+            & (scratch::HAS_VARIATION_SELECTOR_FALLBACK | scratch::HAS_DEFAULT_IGNORABLES))
+            != 0
+            || (plan.funcs().postprocess_glyphs.is_some()
+                && (buffer.scratch_flags & scratch::SHAPER0) != 0);
+        if need_full {
+            buffer.reverse();
+        } else {
+            buffer.reverse_output();
+        }
     }
 }
 
@@ -2309,7 +2318,7 @@ fn fallback_with_font(
         p.y_offset = origin[0].1.wrapping_neg();
     }
     if direction.is_backward() {
-        buf.reverse();
+        buf.reverse_output();
     }
     buf.clear_glyph_flags();
     buf.recycled_advance_cache = sf.take_advance_cache();
