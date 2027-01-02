@@ -1,6 +1,6 @@
 # ADR 0496: 32 ビットタグ分岐、事前整列単純フィーチャーマップ、およびアンカー境界検査の統合
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, read, font, sanitize, performance
 
