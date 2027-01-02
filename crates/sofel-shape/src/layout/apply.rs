@@ -15415,7 +15415,8 @@ fn apply_present<const TRACK_UNSAFE: bool>(
     if words == 0 {
         return;
     }
-    if stages.iter().all(|s| s.pause.is_none()) {
+    let has_pause = plan.map.has_pause.get(table).copied().unwrap_or(false);
+    if !has_pause {
         if words == 1 {
             if (all.first().copied().unwrap_or(0) & lc.present.first().copied().unwrap_or(0)) == 0 {
                 return;
@@ -15430,10 +15431,43 @@ fn apply_present<const TRACK_UNSAFE: bool>(
             return;
         }
     }
-    if table == GSUB {
-        apply_present_inner::<GSUB, TRACK_UNSAFE>(plan, font, buffer, stages, lookups, all, words);
-    } else {
-        if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+    if stages.len() <= 1 && !has_pause {
+        if table == GSUB {
+            apply_present_inner::<GSUB, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words,
+            );
+        } else {
+            if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+                lc.pairs.bind(
+                    font.font.serial(),
+                    [font.x_scale(), font.y_scale()],
+                    [font.scale.x_ppem, font.scale.y_ppem],
+                    font.instance.location().coords_normalized(),
+                );
+            }
+            apply_present_inner::<GPOS, TRACK_UNSAFE>(
+                plan, font, buffer, stages, lookups, all, words,
+            );
+        }
+        return;
+    }
+    if !lc.warm {
+        return;
+    }
+    let key = super::map::OpsKey {
+        layout_serial: plan.layout.font_serial,
+        table: u8::try_from(table).unwrap_or(u8::MAX),
+        shaper: plan.shaper as u8,
+        ops_sig: plan.map.ops_sig.get(table).copied().unwrap_or(0),
+        stages_len: stages.len(),
+        lookups_len: lookups.len(),
+    };
+    let slot_idx = usize::from(table != GSUB);
+    let mut present_ops = {
+        let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
+            return;
+        };
+        if table == GPOS {
             lc.pairs.bind(
                 font.font.serial(),
                 [font.x_scale(), font.y_scale()],
@@ -15441,8 +15475,157 @@ fn apply_present<const TRACK_UNSAFE: bool>(
                 font.instance.location().coords_normalized(),
             );
         }
-        apply_present_inner::<GPOS, TRACK_UNSAFE>(plan, font, buffer, stages, lookups, all, words);
+        if lc.present_ops_key.get(slot_idx).copied().flatten() != Some(key) {
+            let count = if table == GSUB {
+                plan.layout.gsub.lookup_count()
+            } else {
+                plan.layout.gpos.lookup_count()
+            };
+            if let Some(ops) = lc.present_ops.get_mut(slot_idx) {
+                super::map::compile_present_ops_into(stages, lookups, count, ops);
+            }
+            if let Some(k) = lc.present_ops_key.get_mut(slot_idx) {
+                *k = Some(key);
+            }
+        }
+        lc.present_ops
+            .get_mut(slot_idx)
+            .map(core::mem::take)
+            .unwrap_or_default()
+    };
+    if table == GSUB {
+        apply_present_ops_inner::<GSUB, TRACK_UNSAFE>(
+            plan,
+            font,
+            buffer,
+            &present_ops,
+            lookups,
+            words,
+        );
+    } else {
+        apply_present_ops_inner::<GPOS, TRACK_UNSAFE>(
+            plan,
+            font,
+            buffer,
+            &present_ops,
+            lookups,
+            words,
+        );
     }
+    if let Some(lc) = buffer.lazy_cache.as_deref_mut()
+        && let Some(ops) = lc.present_ops.get_mut(slot_idx)
+    {
+        *ops = core::mem::take(&mut present_ops);
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn apply_present_word<const TABLE: usize, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    list: &[super::map::LookupMap],
+    words: usize,
+    gpos_no_marks: bool,
+    w: usize,
+    stage_bits: u64,
+    first: usize,
+) -> bool {
+    let (mut present, col_word) = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .map_or((0, usize::MAX), |lc| {
+            (lc.present.get(w).copied().unwrap_or(0), lc.column_word)
+        });
+    if stage_bits & present == 0 {
+        return true;
+    }
+    if (TABLE == GSUB || words > 1) && col_word != w {
+        present = load_column(TABLE, w, c.buffer);
+        if stage_bits & present == 0 {
+            return true;
+        }
+    }
+    let mut col_dirty = false;
+    let mut after = u64::MAX;
+    loop {
+        let left = stage_bits & after & present;
+        if left == 0 {
+            break;
+        }
+        if TABLE == GSUB && col_dirty {
+            present = load_column(TABLE, w, c.buffer);
+            col_dirty = false;
+            continue;
+        }
+        let bit = left.trailing_zeros();
+        after = (u64::MAX << bit) << 1;
+        let index = w.wrapping_mul(64).wrapping_add(bit as usize);
+        let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
+        let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize)) else {
+            continue;
+        };
+        if lookup.mask == 0 || c.buffer.len == 0 {
+            continue;
+        }
+        let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+            return false;
+        };
+        let entry = if TABLE == GSUB {
+            ensure_lazy_gsub_entry(plan, Some(lc), index)
+        } else {
+            ensure_lazy_gpos_entry(plan, Some(lc), index)
+        };
+        let Some(mut entry) = entry else { continue };
+        if !entry.accel_built {
+            let Some(built) = ensure_lazy_lookup_accel(plan, lc, TABLE, index) else {
+                continue;
+            };
+            entry = built;
+        }
+        if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
+            continue;
+        }
+        let props = if gpos_no_marks {
+            entry.props
+                & (u32::from(lookup_flag::IGNORE_BASE_GLYPHS)
+                    | u32::from(lookup_flag::IGNORE_LIGATURES)
+                    | u32::from(lookup_flag::RIGHT_TO_LEFT))
+        } else {
+            entry.props
+        };
+        let (reverse, digest) = (entry.reverse, entry.digest);
+        let subs = (
+            entry.sub_start as usize,
+            entry.sub_len as usize,
+            entry.use_rules,
+        );
+        c.lookup_index = index;
+        c.set_lookup_mask(lookup.mask);
+        c.auto_zwj = lookup.auto_zwj;
+        c.auto_zwnj = lookup.auto_zwnj;
+        c.random = lookup.random;
+        c.per_syllable = lookup.per_syllable;
+        c.buffer.clean_tail = c.buffer.len;
+        let applied = if TABLE == GSUB {
+            apply_string::<TRACK_UNSAFE, true, false>(c, index, props, reverse, digest, Some(subs))
+        } else {
+            apply_string::<TRACK_UNSAFE, true, true>(c, index, props, reverse, digest, Some(subs))
+        };
+        if applied
+            && TABLE == GSUB
+            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+        {
+            if lc.column_tail_only || lc.column_word != w || lc.column_len != c.buffer.len {
+                lc.column_word = usize::MAX;
+                lc.column_tail_only = false;
+                col_dirty = true;
+            }
+            present = lc.present.get(w).copied().unwrap_or(0);
+        }
+    }
+    true
 }
 
 #[inline(never)]
@@ -15471,117 +15654,17 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                 }
                 let first = before;
                 before = before.wrapping_add(stage_bits.count_ones() as usize);
-                let (mut present, col_word) = c
-                    .buffer
-                    .lazy_cache
-                    .as_deref()
-                    .map_or((0, usize::MAX), |lc| {
-                        (lc.present.get(w).copied().unwrap_or(0), lc.column_word)
-                    });
-                if stage_bits & present == 0 {
-                    continue;
-                }
-                if (TABLE == GSUB || words > 1) && col_word != w {
-                    present = load_column(TABLE, w, c.buffer);
-                    if stage_bits & present == 0 {
-                        continue;
-                    }
-                }
-                let mut col_dirty = false;
-                let mut after = u64::MAX;
-                loop {
-                    let left = stage_bits & after & present;
-                    if left == 0 {
-                        break;
-                    }
-                    if TABLE == GSUB && col_dirty {
-                        present = load_column(TABLE, w, c.buffer);
-                        col_dirty = false;
-                        continue;
-                    }
-                    let bit = left.trailing_zeros();
-                    after = (u64::MAX << bit) << 1;
-                    let index = w.wrapping_mul(64).wrapping_add(bit as usize);
-                    let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
-                    let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize))
-                    else {
-                        continue;
-                    };
-                    if lookup.mask == 0 || c.buffer.len == 0 {
-                        continue;
-                    }
-                    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
-                        return;
-                    };
-                    let entry = if TABLE == GSUB {
-                        ensure_lazy_gsub_entry(plan, Some(lc), index)
-                    } else {
-                        ensure_lazy_gpos_entry(plan, Some(lc), index)
-                    };
-                    let Some(mut entry) = entry else { continue };
-                    if !entry.accel_built {
-                        let Some(built) = ensure_lazy_lookup_accel(plan, lc, TABLE, index) else {
-                            continue;
-                        };
-                        entry = built;
-                    }
-                    if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
-                        continue;
-                    }
-                    let props = if gpos_no_marks {
-                        entry.props
-                            & (u32::from(lookup_flag::IGNORE_BASE_GLYPHS)
-                                | u32::from(lookup_flag::IGNORE_LIGATURES)
-                                | u32::from(lookup_flag::RIGHT_TO_LEFT))
-                    } else {
-                        entry.props
-                    };
-                    let (reverse, digest) = (entry.reverse, entry.digest);
-                    let subs = (
-                        entry.sub_start as usize,
-                        entry.sub_len as usize,
-                        entry.use_rules,
-                    );
-                    c.lookup_index = index;
-                    c.set_lookup_mask(lookup.mask);
-                    c.auto_zwj = lookup.auto_zwj;
-                    c.auto_zwnj = lookup.auto_zwnj;
-                    c.random = lookup.random;
-                    c.per_syllable = lookup.per_syllable;
-                    c.buffer.clean_tail = c.buffer.len;
-                    let applied = if TABLE == GSUB {
-                        apply_string::<TRACK_UNSAFE, true, false>(
-                            &mut c,
-                            index,
-                            props,
-                            reverse,
-                            digest,
-                            Some(subs),
-                        )
-                    } else {
-                        apply_string::<TRACK_UNSAFE, true, true>(
-                            &mut c,
-                            index,
-                            props,
-                            reverse,
-                            digest,
-                            Some(subs),
-                        )
-                    };
-                    if applied
-                        && TABLE == GSUB
-                        && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
-                    {
-                        if lc.column_tail_only
-                            || lc.column_word != w
-                            || lc.column_len != c.buffer.len
-                        {
-                            lc.column_word = usize::MAX;
-                            lc.column_tail_only = false;
-                            col_dirty = true;
-                        }
-                        present = lc.present.get(w).copied().unwrap_or(0);
-                    }
+                if !apply_present_word::<TABLE, TRACK_UNSAFE>(
+                    &mut c,
+                    plan,
+                    list,
+                    words,
+                    gpos_no_marks,
+                    w,
+                    stage_bits,
+                    first,
+                ) {
+                    return;
                 }
             }
         }
@@ -15597,6 +15680,56 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                 // The same glyphs, perhaps in another order.
                 lc.column_word = usize::MAX;
                 lc.column_tail_only = false;
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn apply_present_ops_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'a>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    present_ops: &[super::map::PresentOp],
+    lookups: &[super::map::LookupMap],
+    words: usize,
+) {
+    let gpos_no_marks = TABLE == GPOS && (buffer.scratch_flags & scratch::HAS_MARKS == 0);
+    let mut c = ApplyContext::new(TABLE, plan, font, buffer);
+    c.track_present = true;
+    for op in present_ops {
+        match *op {
+            super::map::PresentOp::WordMask {
+                word,
+                bits: stage_bits,
+                first_lookup,
+            } => {
+                if !apply_present_word::<TABLE, TRACK_UNSAFE>(
+                    &mut c,
+                    plan,
+                    lookups,
+                    words,
+                    gpos_no_marks,
+                    usize::from(word),
+                    stage_bits,
+                    first_lookup as usize,
+                ) {
+                    return;
+                }
+            }
+            super::map::PresentOp::Pause { func, .. } => {
+                c.buffer.soa.reordered = false;
+                let changed = func(plan, font, c.buffer);
+                let reordered = c.buffer.soa.reordered;
+                c.buffer.soa.reordered = false;
+                if changed {
+                    c.buffer.update_digest();
+                    collect_present(plan, TABLE, c.buffer);
+                } else if reordered && let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
+                    // The same glyphs, perhaps in another order.
+                    lc.column_word = usize::MAX;
+                    lc.column_tail_only = false;
+                }
             }
         }
     }
@@ -15978,6 +16111,7 @@ fn apply_short_ligature_soa(
     Some(changed)
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
@@ -15986,10 +16120,25 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     stages: &[super::map::StageMap],
     lookups: &[super::map::LookupMap],
 ) {
+    apply_short_warm_gsub_inner::<TRACK_UNSAFE>(plan, font, buffer, stages, lookups, None);
+}
+
+#[inline(never)]
+fn apply_short_warm_gsub_inner<const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_, '_>,
+    buffer: &mut Buffer,
+    stages: &[super::map::StageMap],
+    lookups: &[super::map::LookupMap],
+    plan_has_pause: Option<bool>,
+) {
     if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
         lc.column_word = usize::MAX;
     }
-    let no_pause = stages.iter().all(|s| s.pause.is_none());
+    let no_pause = match plan_has_pause {
+        Some(hp) => !hp,
+        None => stages.iter().all(|s| s.pause.is_none()),
+    };
     if lookups.is_empty() && no_pause {
         return;
     }
@@ -18371,7 +18520,7 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
         && plan.shaper == crate::plan::Shaper::Hebrew
         && lookups.len() <= 4
         && !plan.fast_caps.has_range_user_features
-        && stages.iter().all(|s| s.pause.is_none())
+        && !plan.map.has_pause.get(GSUB).copied().unwrap_or(false)
         && hebrew_gsub_non_intersecting(plan, buffer, lookups)
     {
         return;
@@ -18391,6 +18540,38 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                     lc.candidates.make_room();
                     lc.rules.make_room();
                 }
+                if len >= 64 {
+                    let has_pause = plan.map.has_pause.get(table).copied().unwrap_or(false);
+                    let slot_idx = usize::from(table != GSUB);
+                    if (stages.len() > 1 || has_pause)
+                        && lc
+                            .present_ops_key
+                            .get(slot_idx)
+                            .copied()
+                            .flatten()
+                            .is_none()
+                    {
+                        let count = if table == GSUB {
+                            plan.layout.gsub.lookup_count()
+                        } else {
+                            plan.layout.gpos.lookup_count()
+                        };
+                        let key = super::map::OpsKey {
+                            layout_serial: plan.layout.font_serial,
+                            table: u8::try_from(table).unwrap_or(u8::MAX),
+                            shaper: plan.shaper as u8,
+                            ops_sig: plan.map.ops_sig.get(table).copied().unwrap_or(0),
+                            stages_len: stages.len(),
+                            lookups_len: lookups.len(),
+                        };
+                        if let Some(ops) = lc.present_ops.get_mut(slot_idx) {
+                            super::map::compile_present_ops_into(stages, lookups, count, ops);
+                        }
+                        if let Some(k) = lc.present_ops_key.get_mut(slot_idx) {
+                            *k = Some(key);
+                        }
+                    }
+                }
             } else if len >= 64 {
                 // Warmup lines >= 64 establish capacity so subsequent short runs allocate zero.
                 let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
@@ -18406,6 +18587,18 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                 if lc.subtables.capacity() == 0 && (!lc.gsub.is_empty() || !lc.gpos.is_empty()) {
                     lc.subtables.reserve(64);
                 }
+                let has_pause = plan.map.has_pause.get(table).copied().unwrap_or(false);
+                if stages.len() > 1 || has_pause {
+                    let slot_idx = usize::from(table != GSUB);
+                    if let Some(ops) = lc.present_ops.get_mut(slot_idx) {
+                        let max_ops = lookups
+                            .len()
+                            .saturating_add(stages.iter().filter(|s| s.pause.is_some()).count());
+                        if ops.capacity() < max_ops {
+                            ops.reserve(max_ops.saturating_sub(ops.len()));
+                        }
+                    }
+                }
             }
             if table == GPOS
                 && lc.warm
@@ -18417,7 +18610,14 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
         }
         if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm) {
             if table == GSUB && len <= SHORT_WARM_LIMIT && plan.fast_caps.short_warm_gsub {
-                apply_short_warm_gsub::<TRACK_UNSAFE>(plan, font, buffer, stages, lookups);
+                apply_short_warm_gsub_inner::<TRACK_UNSAFE>(
+                    plan,
+                    font,
+                    buffer,
+                    stages,
+                    lookups,
+                    Some(plan.map.has_pause.get(GSUB).copied().unwrap_or(false)),
+                );
                 return;
             }
             if collect_present(plan, table, buffer) {
@@ -20184,28 +20384,11 @@ mod class_cache_tests {
             },
         ];
         let p_lookups = [mk_lookup(0, 0), mk_lookup(1, 0x80), mk_lookup(65, 0x80)];
-        // words = 2: all=[0b11, 0b10], stage0=[0b11, 0], stage1=[0, 0b10]
-        let p_all = [0b11u64, 0b10u64, 0b11u64, 0u64, 0u64, 0b10u64];
+        let p_ops = super::super::map::compile_present_ops(&p_stages, &p_lookups, 128);
         let mut p_fast = mk_buf(GSUB, &[10, 11], false);
         let mut p_unsafe = mk_buf(GSUB, &[10, 11], false);
-        apply_present_inner::<GSUB, false>(
-            &plan,
-            &sf,
-            &mut p_fast,
-            &p_stages,
-            &p_lookups,
-            &p_all,
-            2,
-        );
-        apply_present_inner::<GSUB, true>(
-            &plan,
-            &sf,
-            &mut p_unsafe,
-            &p_stages,
-            &p_lookups,
-            &p_all,
-            2,
-        );
+        apply_present_ops_inner::<GSUB, false>(&plan, &sf, &mut p_fast, &p_ops, &p_lookups, 2);
+        apply_present_ops_inner::<GSUB, true>(&plan, &sf, &mut p_unsafe, &p_ops, &p_lookups, 2);
         assert_eq!(p_fast.soa.codepoints.get(..2), Some(&[13, 13][..]));
         assert_eq!(
             p_fast.soa.codepoints.get(..2),
@@ -23007,6 +23190,138 @@ mod class_cache_tests {
                 ensure_parsed_sub(lc, GSUB, invalid_idx, &inv_meta, Some(&raw_dummy)).is_none()
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn af1b_present_only_single_stage_bypass_and_multi_stage_cache() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 32];
+        let cmap = [
+            0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 4, 0, 32, 0, 0, 0, 4, 0, 4, 0, 1, 0, 0, 0,
+            0x44, 0xFF, 0xFF, 0, 0, 0, 0x41, 0xFF, 0xFF, 0xFF, 0xC9, 0, 1, 0, 0, 0, 0,
+        ];
+        let sub_s0: [u8; 12] = [0, 1, 0, 6, 0, 10, 0, 1, 0, 1, 0, 10];
+        let mut gsub = Vec::new();
+        gsub.extend([0u8, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        gsub.extend([
+            0, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 255, 255, 0, 1, 0, 0,
+        ]);
+        gsub.extend([0, 1, b'c', b'c', b'm', b'p', 0, 8, 0, 0, 0, 1, 0, 0]);
+        gsub.extend([0u8, 1, 0, 4, 0, 1, 0, 0, 0, 1, 0, 8]);
+        gsub.extend_from_slice(&sub_s0);
+
+        let sfnt = build_test_sfnt_with_tables(&[
+            (b"GSUB", &gsub),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ])?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let mut single_plan = ShapePlan::new(instance, props.clone(), &[]);
+        if let Some(st) = single_plan.map.stages.get_mut(GSUB) {
+            *st = alloc::vec![super::super::map::StageMap {
+                last_lookup: 1,
+                pause: None,
+                pause_changes_masks: false,
+            }];
+        }
+        if let Some(bits) = single_plan.map.lookup_bits.get_mut(GSUB) {
+            *bits = alloc::vec![1, 1];
+        }
+        if let Some(s) = single_plan.map.ops_sig.get_mut(GSUB) {
+            *s = 0;
+        }
+        assert!(!single_plan.map.has_pause[GSUB]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        // 1. Single-stage no-pause warm run bypasses `present_ops`.
+        let mut single_buf = Buffer::new();
+        assert!(single_buf.ensure(16));
+        single_buf.len = 16;
+        if let Some(cps) = single_buf.soa.codepoints.get_mut(..16) {
+            cps.fill(10);
+        }
+        if let Some(masks) = single_buf.soa.masks.get_mut(..16) {
+            masks.fill(single_plan.map.global_mask);
+        }
+        single_buf.digest.add(10);
+        single_buf.shape_count = 1;
+        apply_map::<false>(GSUB, &single_plan, &sf, &mut single_buf);
+        assert_eq!(single_buf.soa.codepoints.first().copied(), Some(20));
+        let slc = single_buf.lazy_cache.as_deref().ok_or("slc")?;
+        assert!(slc.present_ops_key[GSUB].is_none());
+        assert!(slc.present_ops[GSUB].is_empty());
+
+        // 2. Multi-stage (`stages.len() > 1`) plan lazily builds `present_ops` only when `warm == true`.
+        let mut multi_plan = ShapePlan::new(instance, props, &[]);
+        let lk0 = multi_plan
+            .map
+            .lookups
+            .first()
+            .and_then(|v| v.first())
+            .copied()
+            .ok_or("lk0")?;
+        if let Some(st) = multi_plan.map.stages.get_mut(GSUB) {
+            *st = alloc::vec![
+                super::super::map::StageMap {
+                    last_lookup: 0,
+                    pause: None,
+                    pause_changes_masks: false,
+                },
+                super::super::map::StageMap {
+                    last_lookup: 1,
+                    pause: None,
+                    pause_changes_masks: false,
+                },
+            ];
+        }
+        if let Some(bits) = multi_plan.map.lookup_bits.get_mut(GSUB) {
+            *bits = alloc::vec![1, 0, 1];
+        }
+        let sig = super::super::map::compute_ops_sig(
+            multi_plan
+                .map
+                .stages
+                .get(GSUB)
+                .map_or(&[][..], Vec::as_slice),
+            &[lk0],
+            multi_plan.layout.gsub.lookup_count(),
+        );
+        if let Some(s) = multi_plan.map.ops_sig.get_mut(GSUB) {
+            *s = sig;
+        }
+        let mut multi_buf = Buffer::new();
+        assert!(multi_buf.ensure(16));
+        multi_buf.len = 16;
+        if let Some(cps) = multi_buf.soa.codepoints.get_mut(..16) {
+            cps.fill(10);
+        }
+        if let Some(masks) = multi_buf.soa.masks.get_mut(..16) {
+            masks.fill(multi_plan.map.global_mask);
+        }
+        multi_buf.digest.add(10);
+        multi_buf.shape_count = 1;
+        apply_map::<false>(GSUB, &multi_plan, &sf, &mut multi_buf);
+        assert_eq!(multi_buf.soa.codepoints.first().copied(), Some(20));
+        let mlc = multi_buf.lazy_cache.as_deref().ok_or("mlc")?;
+        assert!(mlc.present_ops_key[GSUB].is_some());
+        assert_eq!(mlc.present_ops[GSUB].len(), 1);
         Ok(())
     }
 }

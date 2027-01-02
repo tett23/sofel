@@ -2194,6 +2194,8 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) make_room_seq: u32,
     pub(crate) indic_pos: Option<Box<[IndicPosEntry; 64]>>,
     pub(crate) would_subst: Option<Box<[WouldSubstEntry; 128]>>,
+    pub(crate) present_ops_key: [Option<crate::layout::map::OpsKey>; 2],
+    pub(crate) present_ops: [Vec<crate::layout::map::PresentOp>; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -2275,6 +2277,8 @@ impl LazyLayoutCache {
             make_room_seq: u32::MAX,
             indic_pos: None,
             would_subst: None,
+            present_ops_key: [None, None],
+            present_ops: [Vec::new(), Vec::new()],
         }
     }
 
@@ -2558,6 +2562,10 @@ impl LazyLayoutCache {
         }
         if let Some(cc) = self.class_cache.as_deref_mut() {
             cc.clear();
+        }
+        self.present_ops_key = [None, None];
+        for ops in &mut self.present_ops {
+            ops.clear();
         }
     }
 
