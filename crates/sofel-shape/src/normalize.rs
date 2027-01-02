@@ -198,11 +198,15 @@ pub(crate) fn compute_unicode_props(
     u: u32,
     scratch_flags: &mut u32,
 ) -> (sofel_unicode::GeneralCategory, u16) {
-    if u >= 0x3040
+    if (u >= 0x3040
         && ((0x4E00..=0x9FFF).contains(&u)
             || (0x3041..=0x3096).contains(&u)
             || (0x30A1..=0x30FA).contains(&u)
-            || (0xAC00..=0xD7A3).contains(&u))
+            || (0xAC00..=0xD7A3).contains(&u)))
+        || ((0x05D0..=0x064A).contains(&u)
+            && ((0x05D0..=0x05EA).contains(&u)
+                || (0x0621..=0x063F).contains(&u)
+                || (0x0641..=0x064A).contains(&u)))
     {
         let gc = sofel_unicode::GeneralCategory::OtherLetter;
         return (gc, u16::from(gc as u8));
@@ -1132,6 +1136,31 @@ mod tests {
             assert_eq!(flags_gated, flags_ref, "U+{cp:04X} scratch_flags mismatch");
         }
         assert_eq!(observed_mask, DEFAULT_IGNORABLE_GC_MASK);
+    }
+
+    #[test]
+    fn ae1_hebrew_arabic_lo_fast_path_exhaustive() {
+        use super::compute_unicode_props;
+
+        for cp in 0x05D0u32..=0x05EA {
+            let mut flags = 0u32;
+            let (gc, props) = compute_unicode_props(cp, &mut flags);
+            assert_eq!(gc, sofel_unicode::GeneralCategory::OtherLetter);
+            assert_eq!(props, u16::from(gc as u8));
+            assert_eq!(flags, 0);
+        }
+        for cp in (0x0621u32..=0x063F).chain(0x0641u32..=0x064A) {
+            let mut flags = 0u32;
+            let (gc, props) = compute_unicode_props(cp, &mut flags);
+            assert_eq!(gc, sofel_unicode::GeneralCategory::OtherLetter);
+            assert_eq!(props, u16::from(gc as u8));
+            assert_eq!(flags, 0);
+        }
+        let mut tatweel_flags = 0u32;
+        let (tatweel_gc, tatweel_props) = compute_unicode_props(0x0640, &mut tatweel_flags);
+        assert_eq!(tatweel_gc, sofel_unicode::GeneralCategory::ModifierLetter);
+        assert_eq!(tatweel_props, u16::from(tatweel_gc as u8));
+        assert_eq!(tatweel_flags, 0);
     }
 
     #[test]

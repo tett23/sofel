@@ -697,6 +697,9 @@ fn rotate_chars(
         let rtlm_mask = plan.rtlm_mask;
         if rtlm_mask == 0 {
             for cp in buffer.soa.codepoints.get_mut(..len).unwrap_or_default() {
+                if (0x0590..=0x06FF).contains(cp) {
+                    continue;
+                }
                 let m = sofel_unicode::mirroring(*cp);
                 if m != *cp && font.has_glyph(m) {
                     *cp = m;
@@ -707,6 +710,10 @@ fn rotate_chars(
             buffer.soa.masks.get_mut(..len),
         ) {
             for (cp, mask) in cps.iter_mut().zip(masks.iter_mut()) {
+                if (0x0590..=0x06FF).contains(cp) {
+                    *mask |= rtlm_mask;
+                    continue;
+                }
                 let m = sofel_unicode::mirroring(*cp);
                 if m != *cp && font.has_glyph(m) {
                     *cp = m;
@@ -2522,5 +2529,149 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ae1_rotate_chars_hebrew_arabic_no_mirroring() -> Result<(), &'static str> {
+        for cp in 0x0590u32..=0x06FF {
+            assert_eq!(
+                sofel_unicode::mirroring(cp),
+                cp,
+                "U+{cp:04X} unexpectedly mirrors"
+            );
+        }
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0u8, 0, 0x50, 0, 0, 4];
+        // Build a minimal format 4 cmap mapping U+0028, U+0029, U+05D0, U+0627 to glyphs 1..=4.
+        let mut cmap = alloc::vec::Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+        cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // encodingID
+        cmap.extend_from_slice(&12u32.to_be_bytes()); // offset
+        let mut sub = alloc::vec::Vec::new();
+        let seg_count = 4u16;
+        let end_codes = [0x0029u16, 0x05D0, 0x0627, 0xFFFF];
+        let start_codes = [0x0028u16, 0x05D0, 0x0627, 0xFFFF];
+        let id_deltas = [
+            1i16.wrapping_sub(0x0028i16),
+            3i16.wrapping_sub(0x05D0i16),
+            4i16.wrapping_sub(0x0627i16),
+            1i16,
+        ];
+        let id_range_offsets = [0u16; 4];
+        let sub_len = u16::try_from(16usize.wrapping_add(usize::from(seg_count).wrapping_mul(8)))
+            .unwrap_or(0);
+        sub.extend_from_slice(&4u16.to_be_bytes()); // format
+        sub.extend_from_slice(&sub_len.to_be_bytes());
+        sub.extend_from_slice(&0u16.to_be_bytes()); // language
+        sub.extend_from_slice(&seg_count.wrapping_mul(2).to_be_bytes());
+        sub.extend_from_slice(&8u16.to_be_bytes()); // searchRange
+        sub.extend_from_slice(&2u16.to_be_bytes()); // entrySelector
+        sub.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+        for c in end_codes {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        sub.extend_from_slice(&0u16.to_be_bytes());
+        for c in start_codes {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        for d in id_deltas {
+            sub.extend_from_slice(&d.to_be_bytes());
+        }
+        for r in id_range_offsets {
+            sub.extend_from_slice(&r.to_be_bytes());
+        }
+        cmap.extend_from_slice(&sub);
+
+        let mut sfnt = alloc::vec::Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&3u16.to_be_bytes());
+        sfnt.extend_from_slice(&32u16.to_be_bytes());
+        sfnt.extend_from_slice(&1u16.to_be_bytes());
+        sfnt.extend_from_slice(&16u16.to_be_bytes());
+        let cmap_off = 12u32.wrapping_add(48);
+        let cmap_len = u32::try_from(cmap.len()).unwrap_or(0);
+        let head_off = cmap_off.wrapping_add((cmap_len.wrapping_add(3)) & !3);
+        let maxp_off = head_off.wrapping_add(56);
+        for (tag, off, len) in [
+            (b"cmap", cmap_off, cmap_len),
+            (b"head", head_off, 54u32),
+            (b"maxp", maxp_off, 6u32),
+        ] {
+            sfnt.extend_from_slice(tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&off.to_be_bytes());
+            sfnt.extend_from_slice(&len.to_be_bytes());
+        }
+        sfnt.extend_from_slice(&cmap);
+        while sfnt.len() < head_off as usize {
+            sfnt.push(0);
+        }
+        sfnt.extend_from_slice(&head);
+        sfnt.extend_from_slice(&[0, 0]);
+        sfnt.extend_from_slice(&maxp);
+        sfnt.extend_from_slice(&[0, 0]);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "valid font")?;
+        let inst = font.default_instance();
+        let props = crate::ResolvedProperties {
+            direction: crate::Direction::Rtl,
+            script: crate::Script::from_iso15924(b"Hebr"),
+            language: None,
+        };
+        let mut plan = crate::ShapePlan::new(inst, props, &[]);
+        let sf = crate::font::ShapeFont::new(
+            inst,
+            crate::scale::Scale::unscaled(inst.font()),
+            None,
+            None,
+            None,
+        );
+
+        let items = [
+            (0x05D0u32, 0, 0x10, false),
+            (0x0627u32, 1, 0x10, false),
+            (0x0028u32, 2, 0x10, false),
+        ];
+
+        // 1. rtlm_mask == 0
+        plan.rtlm_mask = 0;
+        let mut buf = make_buffer(
+            &items,
+            ClusterLevel::MonotoneGraphemes,
+            BufferFlags::DEFAULT,
+        );
+        rotate_chars(&plan, &sf, &mut buf, crate::Direction::Rtl);
+        assert_eq!(
+            buf.soa.codepoints.get(..buf.len),
+            Some([0x05D0, 0x0627, 0x0029].as_slice())
+        );
+        assert_eq!(
+            buf.soa.masks.get(..buf.len),
+            Some([0x10, 0x10, 0x10].as_slice())
+        );
+
+        // 2. rtlm_mask != 0
+        plan.rtlm_mask = 0x20;
+        let mut buf2 = make_buffer(
+            &items,
+            ClusterLevel::MonotoneGraphemes,
+            BufferFlags::DEFAULT,
+        );
+        rotate_chars(&plan, &sf, &mut buf2, crate::Direction::Rtl);
+        assert_eq!(
+            buf2.soa.codepoints.get(..buf2.len),
+            Some([0x05D0, 0x0627, 0x0029].as_slice())
+        );
+        assert_eq!(
+            buf2.soa.masks.get(..buf2.len),
+            Some([0x30, 0x30, 0x10].as_slice())
+        );
+        Ok(())
     }
 }
