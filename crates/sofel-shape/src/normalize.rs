@@ -245,15 +245,13 @@ pub(crate) fn map_ascii_miss(
     cp: u32,
     space_glyph: Option<u32>,
 ) -> u32 {
-    if cp == 0x20
-        && crate::unicode::category_from_u8(u8::try_from(*up & uprops::GEN_CAT).unwrap_or(2))
-            == sofel_unicode::GeneralCategory::SpaceSeparator
-    {
+    if cp == 0x20 {
         let space_type = unicode::space_fallback_type(cp);
         if space_type != unicode::SpaceFallback::NotSpace {
             let sg = space_glyph.unwrap_or(invisible);
             if sg != 0 {
-                *up = (u16::from(space_type as u8) << 8) | (*up & 0xFF);
+                *up = (u16::from(space_type as u8) << 8)
+                    | u16::from(sofel_unicode::GeneralCategory::SpaceSeparator as u8);
                 *scratch_flags |= scratch::HAS_SPACE_FALLBACK;
                 return sg;
             }

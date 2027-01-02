@@ -1198,7 +1198,7 @@ fn find_base<const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     accept: impl Fn(&Buffer, usize) -> bool,
 ) -> Option<usize> {
-    c.iter_input.set_lookup_props(IGNORE_MARKS);
+    c.iter(Which::Input).set_lookup_props(IGNORE_MARKS);
     let idx = c.buffer.idx;
     if c.last_base_until > idx {
         c.last_base_until = 0;
