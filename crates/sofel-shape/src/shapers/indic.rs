@@ -360,7 +360,7 @@ impl IndicPlan {
 /// `collect_features_indic`.
 fn collect_features(planner: &mut Planner<'_, '_>) {
     let map = &mut planner.map;
-    map.add_gsub_pause(Some(setup_syllables));
+    map.add_gsub_pause_pure(Some(setup_syllables));
     map.enable_feature(Tag(*b"locl"), flags::PER_SYLLABLE, 1);
     map.enable_feature(Tag(*b"ccmp"), flags::PER_SYLLABLE, 1);
     map.add_gsub_pause(Some(initial_reordering));
@@ -381,7 +381,7 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
 /// `override_features_indic`.
 fn override_features(planner: &mut Planner<'_, '_>) {
     planner.map.disable_feature(Tag(*b"liga"));
-    planner.map.add_gsub_pause(Some(clear_syllables));
+    planner.map.add_gsub_pause_pure(Some(clear_syllables));
 }
 
 /// `data_create_indic`, with the virama glyph looked up in `font`.

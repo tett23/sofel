@@ -78,14 +78,14 @@ impl KhmerPlan {
 /// features (HarfBuzz issue 974).
 fn collect_features(planner: &mut Planner<'_, '_>) {
     let map = &mut planner.map;
-    map.add_gsub_pause(Some(setup_syllables));
+    map.add_gsub_pause_pure(Some(setup_syllables));
     map.add_gsub_pause(Some(reorder));
     map.enable_feature(Tag(*b"locl"), flags::PER_SYLLABLE, 1);
     map.enable_feature(Tag(*b"ccmp"), flags::PER_SYLLABLE, 1);
     for (tag, f) in FEATURES.iter().take(BASIC_FEATURES) {
         map.add_feature(Tag(*tag), *f, 1);
     }
-    map.add_gsub_pause(Some(clear_syllables));
+    map.add_gsub_pause_pure(Some(clear_syllables));
     for (tag, f) in FEATURES.iter().skip(BASIC_FEATURES) {
         map.add_feature(Tag(*tag), *f, 1);
     }

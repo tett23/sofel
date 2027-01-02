@@ -13096,6 +13096,82 @@ struct ShortWarmHit {
     use_rules: bool,
 }
 
+enum ShortLigTable<'a> {
+    Raw1 {
+        slice: &'a [u8],
+        cov_data: &'a [u8],
+        offsets: &'a [u8],
+    },
+    Parsed {
+        coverage: Coverage<'a>,
+        sets: gsub_view::LigatureSets<'a>,
+    },
+}
+
+impl<'a> ShortLigTable<'a> {
+    #[inline]
+    fn parse(slice: &'a [u8]) -> Option<Self> {
+        // When Format 1 header bounds hold (`cov_off != 0 && cov_off <= slice.len()` and full
+        // offset table), `Some(Raw1)` avoids `gsub_view::parse`. If `cov_data` itself is
+        // malformed, `cov_raw_index` returns `None`, so `apply_short_ligature_soa` yields
+        // `Some(false)` (a no-op equivalent to `gsub_view::parse` failing -> `apply_forward`
+        // finding no matching coverage).
+        if let Some(&[0, 1, c0, c1, n0, n1]) = slice.first_chunk::<6>() {
+            let cov_off = usize::from(u16::from_be_bytes([c0, c1]));
+            let count = usize::from(u16::from_be_bytes([n0, n1]));
+            if cov_off != 0
+                && let Some(cov_data) = slice.get(cov_off..)
+                && let Some(end) = count.checked_mul(2).and_then(|n| 6usize.checked_add(n))
+                && let Some(offsets) = slice.get(6..end)
+            {
+                return Some(Self::Raw1 {
+                    slice,
+                    cov_data,
+                    offsets,
+                });
+            }
+        }
+        let Ok(SubstSubtable::Ligature {
+            coverage,
+            ligature_sets,
+        }) = gsub_view::parse(gsub_view::LIGATURE, slice)
+        else {
+            return None;
+        };
+        Some(Self::Parsed {
+            coverage,
+            sets: ligature_sets,
+        })
+    }
+
+    #[inline]
+    fn get_set(&self, cp: u32) -> Option<gsub_view::LigatureSet<'a>> {
+        match *self {
+            Self::Raw1 {
+                slice,
+                cov_data,
+                offsets,
+            } => {
+                let k = cov_raw_index(cov_data, cp)?;
+                let off_at = k.checked_mul(2)?;
+                let bytes = offsets.get(off_at..off_at.wrapping_add(2))?;
+                let [o0, o1] = bytes.try_into().ok()?;
+                let set_off = usize::from(u16::from_be_bytes([o0, o1]));
+                if set_off == 0 {
+                    return None;
+                }
+                gsub_view::LigatureSet::new(slice.get(set_off..)?, 2).ok()
+            }
+            Self::Parsed { coverage, sets } => {
+                let cov_idx = coverage.get(GlyphId(cp))?;
+                usize::try_from(cov_idx)
+                    .ok()
+                    .and_then(|k| sets.get(k).ok().flatten())
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_short_ligature_soa(
     plan: &ShapePlan<'_>,
@@ -13123,13 +13199,7 @@ fn apply_short_ligature_soa(
         .and_then(|lc| lc.subtables.get(sub_start))
         .map(LazySubMeta::from_cache)
         .and_then(|m| m.raw_slice(plan.layout.gsub.raw_bytes))?;
-    let Ok(SubstSubtable::Ligature {
-        coverage,
-        ligature_sets,
-    }) = gsub_view::parse(gsub_view::LIGATURE, slice)
-    else {
-        return None;
-    };
+    let table = ShortLigTable::parse(slice)?;
     let mut i = 0usize;
     while i < len && buffer.successful {
         let cp = buffer.soa.codepoints.get(i).copied().unwrap_or(0);
@@ -13137,10 +13207,7 @@ fn apply_short_ligature_soa(
         let mut matched: Option<(usize, u32)> = None;
         if (mask & lmask) != 0
             && digest.may_have(cp)
-            && let Some(cov_idx) = coverage.get(GlyphId(cp))
-            && let Some(set) = usize::try_from(cov_idx)
-                .ok()
-                .and_then(|k| ligature_sets.get(k).ok().flatten())
+            && let Some(set) = table.get_set(cp)
         {
             let set_len = set.len();
             let has_second = set_len > 1 && i.wrapping_add(1) < len;
@@ -13616,7 +13683,9 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             }
             c.buffer.prepare_deferred_output();
             c.buffer.clean_tail = c.buffer.len;
-            buf_masks = buffer_mask_union(c.buffer);
+            if stage.pause_changes_masks || changed {
+                buf_masks = buffer_mask_union(c.buffer);
+            }
         }
     }
 }
@@ -14181,6 +14250,78 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
 }
 
 #[inline]
+fn cov_raw_index(cov_data: &[u8], cp: u32) -> Option<usize> {
+    let &[f0, f1] = cov_data.first_chunk::<2>()?;
+    match u16::from_be_bytes([f0, f1]) {
+        1 => {
+            let &[_, _, c0, c1] = cov_data.first_chunk::<4>()?;
+            let count = usize::from(u16::from_be_bytes([c0, c1]));
+            if count == 0 {
+                return None;
+            }
+            let g16 = u16::try_from(cp).ok()?;
+            let rec = cov_data.get(4..)?.get(..count.saturating_mul(2))?;
+            let chunks = rec.as_chunks::<2>().0;
+            if let [only] = chunks {
+                return (u16::from_be_bytes(*only) == g16).then_some(0);
+            }
+            let (mut lo, mut hi) = (0usize, chunks.len());
+            while lo < hi {
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                let &b = chunks.get(mid)?;
+                match g16.cmp(&u16::from_be_bytes(b)) {
+                    core::cmp::Ordering::Less => hi = mid,
+                    core::cmp::Ordering::Greater => lo = mid.wrapping_add(1),
+                    core::cmp::Ordering::Equal => return Some(mid),
+                }
+            }
+            None
+        }
+        2 => {
+            let &[_, _, c0, c1] = cov_data.first_chunk::<4>()?;
+            let count = usize::from(u16::from_be_bytes([c0, c1]));
+            if count == 0 {
+                return None;
+            }
+            let g16 = u16::try_from(cp).ok()?;
+            let rec = cov_data.get(4..)?.get(..count.saturating_mul(6))?;
+            let chunks = rec.as_chunks::<6>().0;
+            if let [[a, b, c, d, e, f]] = chunks {
+                let first = u16::from_be_bytes([*a, *b]);
+                let last = u16::from_be_bytes([*c, *d]);
+                if first <= g16 && g16 <= last {
+                    let start = usize::from(u16::from_be_bytes([*e, *f]));
+                    return Some(start.wrapping_add(usize::from(g16.wrapping_sub(first))));
+                }
+                return None;
+            }
+            let (mut lo, mut hi) = (0usize, chunks.len());
+            while lo < hi {
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo).wrapping_sub(1) >> 1);
+                let &[a, b, c, d, e, f] = chunks.get(mid)?;
+                let first = u16::from_be_bytes([a, b]);
+                let last = u16::from_be_bytes([c, d]);
+                if g16 < first {
+                    hi = mid;
+                } else if g16 > last {
+                    lo = mid.wrapping_add(1);
+                } else if first <= last {
+                    let start = usize::from(u16::from_be_bytes([e, f]));
+                    return Some(start.wrapping_add(usize::from(g16.wrapping_sub(first))));
+                } else {
+                    return None;
+                }
+            }
+            None
+        }
+        3 | 4 => Coverage::new(cov_data)
+            .ok()
+            .and_then(|c| c.get(GlyphId(cp)))
+            .and_then(|k| usize::try_from(k).ok()),
+        _ => None,
+    }
+}
+
 fn cov_raw_contains(cov_data: &[u8], cp: u32) -> bool {
     let Some(&[f0, f1]) = cov_data.first_chunk::<2>() else {
         return false;
@@ -16665,6 +16806,234 @@ mod class_cache_tests {
     }
 
     #[test]
+    fn adr0500_i2_short_ligature_raw_header_coverage_fmt2_and_zero_offset_parity()
+    -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+
+        // Subtable layout: Format 1 LigatureSubst with CoverageFormat2 (2 ranges) and a zero LigatureSet offset on set index 1.
+        let mut sub_fmt2 = Vec::new();
+        // Header@0 (12 bytes): fmt=1, covOff=12, count=3, offsets=[28, 0, 38]
+        sub_fmt2.extend([0, 1, 0, 12, 0, 3, 0, 28, 0, 0, 0, 38]); // @0..12
+        // @12 CoverageFormat2 (16 bytes): fmt=2, count=2, range0=(10..=11, start=0), range1=(15..=15, start=2)
+        sub_fmt2.extend([0, 2, 0, 2, 0, 10, 0, 11, 0, 0, 0, 15, 0, 15, 0, 2]); // @12..28
+        // @28 LigatureSet 0 (glyph 10, 10 bytes): count=1, off=4 -> Lig(20, compCount=2, comp=[11])
+        sub_fmt2.extend([0, 1, 0, 4, 0, 20, 0, 2, 0, 11]); // @28..38
+        // @38 LigatureSet 2 (glyph 15, 10 bytes): count=1, off=4 -> Lig(21, compCount=2, comp=[16])
+        sub_fmt2.extend([0, 1, 0, 4, 0, 21, 0, 2, 0, 16]); // @38..48
+
+        // Direct `ShortLigTable` parity vs `gsub_view::parse` for every glyph id in 0..20 and > 0xFFFF.
+        let raw_table = ShortLigTable::parse(&sub_fmt2).ok_or("ShortLigTable::parse")?;
+        let Ok(SubstSubtable::Ligature {
+            coverage,
+            ligature_sets,
+        }) = gsub_view::parse(gsub_view::LIGATURE, &sub_fmt2)
+        else {
+            return Err("gsub_view::parse");
+        };
+        for gid in (0u32..20).chain([0xFFFFu32, 0x1_0000, 0x1_FFFF]) {
+            let got = raw_table
+                .get_set(gid)
+                .map(|s| (s.len(), s.get(0).ok().flatten().map(|l| l.glyph.0)));
+            let exp = coverage
+                .get(GlyphId(gid))
+                .and_then(|k| usize::try_from(k).ok())
+                .and_then(|k| ligature_sets.get(k).ok().flatten())
+                .map(|s| (s.len(), s.get(0).ok().flatten().map(|l| l.glyph.0)));
+            assert_eq!(got, exp, "gid={gid}");
+        }
+
+        // Coverage boundary parity against `Coverage::get`:
+        // fmt 1 (single, multi, unsorted), fmt 2 (single, inverted `first > last`), fmt 3, fmt 4, and `cp > 0xFFFF`.
+        let cov_cases: [(&str, &[u8], &[u32]); 7] = [
+            ("fmt1_single", &[0, 1, 0, 1, 0, 10], &[9, 10, 11, 0x1_0000]),
+            (
+                "fmt1_multi",
+                &[0, 1, 0, 3, 0, 10, 0, 15, 0, 20],
+                &[0, 10, 12, 15, 20, 21, 0x1_0000],
+            ),
+            (
+                "fmt1_unsorted",
+                &[0, 1, 0, 2, 0, 20, 0, 10],
+                &[10, 15, 20, 0x1_0000],
+            ),
+            (
+                "fmt2_single",
+                &[0, 2, 0, 1, 0, 10, 0, 12, 0, 5],
+                &[9, 10, 11, 12, 13, 0x1_0000],
+            ),
+            (
+                "fmt2_inverted",
+                &[0, 2, 0, 2, 0, 10, 0, 11, 0, 0, 0, 20, 0, 15, 0, 2],
+                &[10, 11, 15, 17, 20, 0x1_0000],
+            ),
+            (
+                "fmt3_delegation",
+                &[0, 3, 0, 0, 2, 0, 0, 10, 1, 0, 0],
+                &[9, 10, 0xFFFF, 0x1_0000, 0x1_0001],
+            ),
+            (
+                "fmt4_delegation",
+                &[0, 4, 0, 0, 1, 0, 0, 10, 1, 0, 1, 0, 0, 5],
+                &[9, 10, 0x1_0000, 0x1_0001, 0x1_0002],
+            ),
+        ];
+        for (name, bytes, probes) in cov_cases {
+            let parsed = Coverage::new(bytes).map_err(|_| "Coverage::new")?;
+            for &cp in probes {
+                let exp = parsed
+                    .get(GlyphId(cp))
+                    .and_then(|k| usize::try_from(k).ok());
+                assert_eq!(cov_raw_index(bytes, cp), exp, "{name} cp={cp}");
+            }
+        }
+        assert_eq!(
+            cov_raw_index(&[0, 2, 0, 1, 0, 15, 0, 10, 0, 0], 12),
+            Coverage::new(&[0, 2, 0, 1, 0, 15, 0, 10, 0, 0])
+                .map_err(|_| "cov inv")?
+                .get(GlyphId(12))
+                .and_then(|k| usize::try_from(k).ok())
+        );
+
+        // `ShortLigTable::parse` fallbacks (`cov_off == 0`, `cov_off > slice.len()`, truncated `offsets`)
+        // and `get_set` on a truncated `LigatureSet` (`< 2` bytes at `set_off`).
+        assert!(matches!(
+            ShortLigTable::parse(&[0, 1, 0, 0, 0, 1, 0, 10]),
+            Some(ShortLigTable::Parsed { .. })
+        ));
+        assert!(matches!(
+            ShortLigTable::parse(&[0, 1, 0, 99, 0, 1, 0, 10]),
+            Some(ShortLigTable::Parsed { .. })
+        ));
+        assert!(ShortLigTable::parse(&[0, 1, 0, 8, 0, 5, 0, 12, 0, 1, 0, 0]).is_none());
+        let trunc_set_sub = [
+            0u8, 1, 0, 8, 0, 1, 0, 14, // header: cov@8, count=1, set0@14 (1 byte left)
+            0, 1, 0, 1, 0, 10,   // @8 CoverageFormat1: [10]
+            0x00, // @14 truncated LigatureSet (< 2 bytes)
+        ];
+        let trunc_raw = ShortLigTable::parse(&trunc_set_sub).ok_or("trunc_raw")?;
+        let Ok(SubstSubtable::Ligature {
+            coverage: trunc_cov,
+            ligature_sets: trunc_sets,
+        }) = gsub_view::parse(gsub_view::LIGATURE, &trunc_set_sub)
+        else {
+            return Err("trunc gsub_view::parse");
+        };
+        assert!(trunc_raw.get_set(10).is_none());
+        let exp_trunc = trunc_cov
+            .get(GlyphId(10))
+            .and_then(|k| usize::try_from(k).ok())
+            .and_then(|k| trunc_sets.get(k).ok().flatten());
+        assert!(exp_trunc.is_none());
+
+        // Full `apply_short_warm_gsub::<false>` vs `<true>` parity using `sub_fmt2`.
+        let mut gsub_vec = Vec::new();
+        // Header@0 (10): ScriptList@10, FeatureList@30, LookupList@44
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gsub_vec.extend([0, 4, 0, 0]);
+        gsub_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+        gsub_vec.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8]);
+        gsub_vec.extend([0, 0, 0, 1, 0, 0]);
+        gsub_vec.extend([0, 1, 0, 4]); // @44 LookupList
+        gsub_vec.extend([0, 4, 0, 0, 0, 1, 0, 8]); // @48 Lookup type 4, subtable @56
+        gsub_vec.extend_from_slice(&sub_fmt2);
+
+        let tables: [(&[u8; 4], &[u8]); 5] = [
+            (b"GSUB", &gsub_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(5u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 16]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            let off = u32::try_from(dir_end.saturating_add(body.len())).map_err(|_| "offset")?;
+            let len = u32::try_from(data.len()).map_err(|_| "len")?;
+            sfnt.extend(off.to_be_bytes());
+            sfnt.extend(len.to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend_from_slice(&body);
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "Font::new")?;
+        let props = crate::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = crate::plan::ShapePlan::new(font.default_instance(), props, &[]);
+        let scale = crate::Scale::unscaled(&font);
+        let sf = ShapeFont::new(font.default_instance(), scale, None, None, None);
+        let st = plan.map.stages.first().map_or(&[][..], Vec::as_slice);
+        let lk = plan.map.lookups.first().map_or(&[][..], Vec::as_slice);
+        let mk = plan.map.global_mask;
+
+        for inp in [&[10u32, 11][..], &[11, 10, 11][..], &[15, 16, 11][..]] {
+            let mk_buf = || -> Result<Buffer, &'static str> {
+                let mut b = Buffer::new();
+                let _ = b.ensure(inp.len());
+                b.len = inp.len();
+                if let Some(cps) = b.soa.codepoints.get_mut(..inp.len()) {
+                    cps.copy_from_slice(inp);
+                }
+                if let Some(cls) = b.soa.clusters.get_mut(..inp.len()) {
+                    for (idx, c) in cls.iter_mut().enumerate() {
+                        *c = u32::try_from(idx).map_err(|_| "cls")?;
+                    }
+                }
+                if let Some(masks) = b.soa.masks.get_mut(..inp.len()) {
+                    masks.fill(mk);
+                }
+                b.digest.add_range(10, 16);
+                b.clean_tail = inp.len();
+                let mut lc = LazyLayoutCache::new();
+                lc.warm = true;
+                lc.sync_tables(
+                    plan.layout.font_serial,
+                    plan.layout.gsub.lookup_count(),
+                    plan.layout.gpos.lookup_count(),
+                    plan.layout.gdef.mark_set_count(),
+                );
+                b.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                Ok(b)
+            };
+            let mut b_fast = mk_buf()?;
+            let mut b_slow = mk_buf()?;
+            apply_short_warm_gsub::<false>(&plan, &sf, &mut b_fast, st, lk);
+            apply_short_warm_gsub::<true>(&plan, &sf, &mut b_slow, st, lk);
+            assert_eq!(b_fast.len, b_slow.len, "inp={inp:?}");
+            assert_eq!(
+                b_fast.soa.codepoints.get(..b_fast.len),
+                b_slow.soa.codepoints.get(..b_slow.len),
+                "inp={inp:?}"
+            );
+            assert_eq!(
+                b_fast.soa.clusters.get(..b_fast.len),
+                b_slow.soa.clusters.get(..b_slow.len),
+                "inp={inp:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn adr0492_i1_apply_known_marks_max_ops_and_cursive_parent_parity() -> Result<(), &'static str>
     {
         let sfnt = minimal_test_sfnt()?;
@@ -16943,6 +17312,7 @@ mod class_cache_tests {
         let stages = [super::super::map::StageMap {
             last_lookup: 4,
             pause: None,
+            pause_changes_masks: true,
         }];
         let lookups = [
             mk_lookup(0, 0),
@@ -17041,10 +17411,12 @@ mod class_cache_tests {
             super::super::map::StageMap {
                 last_lookup: 2,
                 pause: Some(pause_bump),
+                pause_changes_masks: true,
             },
             super::super::map::StageMap {
                 last_lookup: 3,
                 pause: Some(pause_reorder),
+                pause_changes_masks: true,
             },
         ];
         let p_lookups = [mk_lookup(0, 0), mk_lookup(1, 0x80), mk_lookup(65, 0x80)];
@@ -17086,6 +17458,7 @@ mod class_cache_tests {
         let gpos_stages = [super::super::map::StageMap {
             last_lookup: 1,
             pause: None,
+            pause_changes_masks: true,
         }];
         let gpos_lookups = [super::super::map::LookupMap {
             index: 0,
@@ -17248,6 +17621,7 @@ mod class_cache_tests {
         let no_pause_stages = [super::super::map::StageMap {
             last_lookup: 2,
             pause: None,
+            pause_changes_masks: true,
         }];
         fn noop_pause(
             _: &ShapePlan<'_>,
@@ -17260,10 +17634,12 @@ mod class_cache_tests {
             super::super::map::StageMap {
                 last_lookup: 1,
                 pause: Some(noop_pause),
+                pause_changes_masks: true,
             },
             super::super::map::StageMap {
                 last_lookup: 2,
                 pause: None,
+                pause_changes_masks: true,
             },
         ];
 

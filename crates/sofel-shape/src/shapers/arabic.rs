@@ -176,7 +176,7 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
     let has_stch = map.has_gsub_feature(Tag(*b"stch"));
     map.enable_feature(Tag(*b"stch"), flags::NONE, 1);
     if has_stch {
-        map.add_gsub_pause(Some(record_stch));
+        map.add_gsub_pause_pure(Some(record_stch));
     }
     map.enable_feature(Tag(*b"ccmp"), flags::MANUAL_ZWJ, 1);
     map.enable_feature(Tag(*b"locl"), flags::MANUAL_ZWJ, 1);
