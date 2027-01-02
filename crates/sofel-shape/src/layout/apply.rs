@@ -5711,6 +5711,7 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
     win: Option<&mut NeighborWindow>,
 ) -> bool {
     if cov_index.is_some()
+        && !(meta.effective_type == gsub_view::MULTIPLE && c.parsed_cache.is_some())
         && meta.effective_type != gsub_view::CONTEXT
         && meta.effective_type != gsub_view::CHAIN_CONTEXT
         && let Some(slice) = meta.raw_slice(raw_bytes)

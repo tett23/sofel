@@ -1,8 +1,22 @@
 use core::fmt;
 
 /// A 4-byte table or feature tag.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Tag(pub [u8; 4]);
+
+impl PartialOrd for Tag {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Tag {
+    #[inline(always)]
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.to_u32().cmp(&other.to_u32())
+    }
+}
 
 impl Tag {
     /// A tag from its four bytes.
@@ -72,6 +86,46 @@ impl CountWidth {
         match self {
             CountWidth::U16 => 2,
             CountWidth::U24 => 3,
+        }
+    }
+}
+
+#[cfg(test)]
+mod adr0495_tests {
+    use super::Tag;
+
+    #[test]
+    fn adr0495_i3_tag_ord_matches_byte_lexicographical_order() {
+        let samples: [[u8; 4]; 16] = [
+            [0x00, 0x00, 0x00, 0x00],
+            [0x00, 0x00, 0x00, 0x01],
+            [0x20, 0x20, 0x20, 0x20],
+            *b"CFF ",
+            *b"CFF2",
+            *b"OS/2",
+            *b"head",
+            [0x41, 0x7F, 0x00, 0x00],
+            [0x41, 0x80, 0x00, 0x00],
+            [0x41, 0x42, 0x7F, 0x00],
+            [0x41, 0x42, 0x80, 0x00],
+            [0x41, 0x42, 0x43, 0x7F],
+            [0x41, 0x42, 0x43, 0x80],
+            [0x7F, 0xFF, 0xFF, 0xFF],
+            [0x80, 0x00, 0x00, 0x00],
+            [0xFF, 0xFF, 0xFF, 0xFF],
+        ];
+        for &a in &samples {
+            for &b in &samples {
+                let ta = Tag(a);
+                let tb = Tag(b);
+                assert_eq!(ta.cmp(&tb), a.cmp(&b), "cmp mismatch for {a:?} vs {b:?}");
+                assert_eq!(
+                    ta.partial_cmp(&tb),
+                    a.partial_cmp(&b),
+                    "partial_cmp mismatch for {a:?} vs {b:?}"
+                );
+                assert_eq!(ta == tb, a == b, "eq mismatch for {a:?} vs {b:?}");
+            }
         }
     }
 }
