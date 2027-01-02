@@ -130,6 +130,42 @@ impl GlyphLookups {
             .unwrap_or(u64::MAX)
     }
 
+    /// Reads the bits of lookups `64 * word..` for every glyph in `cps` into `dst`,
+    /// returning their bitwise OR.
+    #[inline]
+    pub(crate) fn load_word_into(&self, word: usize, cps: &[u32], dst: &mut [u64]) -> u64 {
+        let words = self.words;
+        let dir = self.dir.as_slice();
+        let bits = self.bits.as_slice();
+        let mut all = 0u64;
+        if words == 1 && word == 0 {
+            for (&cp, slot_dst) in cps.iter().zip(dst.iter_mut()) {
+                let (page, slot) = split(cp);
+                let p = usize::from(dir.get(page).copied().unwrap_or(0));
+                let b = bits
+                    .get(p.wrapping_mul(PAGE).wrapping_add(slot))
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                all |= b;
+                *slot_dst = b;
+            }
+            return all;
+        }
+        for (&cp, slot_dst) in cps.iter().zip(dst.iter_mut()) {
+            let (page, slot) = split(cp);
+            let p = usize::from(dir.get(page).copied().unwrap_or(0));
+            let idx = p
+                .wrapping_mul(PAGE)
+                .wrapping_add(slot)
+                .wrapping_mul(words)
+                .wrapping_add(word);
+            let b = bits.get(idx).copied().unwrap_or(u64::MAX);
+            all |= b;
+            *slot_dst = b;
+        }
+        all
+    }
+
     /// Collects word-0 lookup bits for `cps` into `out` and ORs them into `all`.
     /// Stops and returns the relative index and glyph on the first unknown glyph.
     #[inline]
@@ -763,5 +799,43 @@ mod tests {
                 assert_eq!(position(&col, bit), Some(hit));
             }
         }
+    }
+
+    #[test]
+    fn adr0498_i3_load_word_into_matches_word_across_widths() {
+        // words == 1, word == 0 (known, unknown on same page, unallocated page, cp >> 16 != 0).
+        let mut g1 = GlyphLookups::default();
+        g1.activate(&[0b1111]);
+        g1.store(10, &[0b0010]);
+        g1.store(64, &[0b0101]);
+        let cps = [10u32, 11, 64, 99, 1 << 20];
+        let mut dst1 = [0u64; 5];
+        let all1 = g1.load_word_into(0, &cps, &mut dst1);
+        let exp1: alloc::vec::Vec<u64> = cps.iter().map(|&cp| g1.word(cp, 0)).collect();
+        assert_eq!(dst1.as_slice(), exp1.as_slice());
+        assert_eq!(all1, exp1.iter().copied().fold(0, |a, b| a | b));
+
+        // words == 2, word == 0 and word == 1, plus word >= words.
+        let mut g2 = GlyphLookups::default();
+        g2.activate(&[0b1111, 0b1010]);
+        g2.store(10, &[0b0010, 0b1000]);
+        g2.store(64, &[0b0101, 0b0010]);
+        for w in 0..=2 {
+            let mut dst2 = [0u64; 5];
+            let all2 = g2.load_word_into(w, &cps, &mut dst2);
+            let exp2: alloc::vec::Vec<u64> = cps.iter().map(|&cp| g2.word(cp, w)).collect();
+            assert_eq!(dst2.as_slice(), exp2.as_slice());
+            assert_eq!(all2, exp2.iter().copied().fold(0, |a, b| a | b));
+        }
+
+        // words == 0 returns u64::MAX for every glyph.
+        let g0 = GlyphLookups::default();
+        let mut dst0 = [0u64; 5];
+        let all0 = g0.load_word_into(0, &cps, &mut dst0);
+        assert_eq!(dst0, [u64::MAX; 5]);
+        assert_eq!(all0, u64::MAX);
+
+        // Empty slice returns 0 without touching dst.
+        assert_eq!(g1.load_word_into(0, &[], &mut []), 0);
     }
 }
