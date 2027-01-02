@@ -1,6 +1,6 @@
 # ADR 0493: `anchor_fmt3_devices` 変位指標分離、`apply_known_marks` 省境界化、`apply_present_inner` 列遅延更新、および短バッファ多段合字化
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, read, gpos, gsub, sanitize, performance
 
