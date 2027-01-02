@@ -105,6 +105,53 @@ impl Machine {
         });
     }
 
+    /// As [`Self::syllables`], scanning `cold[..len]` and filling `syls[..len]`
+    /// directly after a single length check at entry, calling
+    /// `on_syllable(start, end, action & 0x0F)` for each syllable.
+    pub(crate) fn syllables_from_cold<T>(
+        &self,
+        cold: &[T],
+        syls: &mut [u8],
+        len: usize,
+        cat_of: impl Fn(&T) -> u8,
+        mut on_syllable: impl FnMut(usize, usize, u8),
+    ) {
+        let (Some(cold), Some(syls)) = (cold.get(..len), syls.get_mut(..len)) else {
+            return;
+        };
+        let mut serial: u8 = 1;
+        let mut p = 0usize;
+        while let Some(tail_cold) = cold.get(p..) {
+            if tail_cold.is_empty() {
+                break;
+            }
+            let mut state = 1usize;
+            let mut last = (1usize, NO_ACTION);
+            for (n, item) in tail_cold.iter().enumerate() {
+                state = self.next(state, cat_of(item));
+                if state == 0 {
+                    break;
+                }
+                let action = self.accept.get(state).copied().unwrap_or(NO_ACTION);
+                if action != NO_ACTION {
+                    last = (n.saturating_add(1), action);
+                }
+            }
+            let end = p.saturating_add(last.0).min(len);
+            let action = last.1 & 0x0F;
+            if let Some(dst) = syls.get_mut(p..end) {
+                dst.fill((serial << 4) | action);
+            }
+            on_syllable(p, end, action);
+            serial = if serial >= 15 {
+                1
+            } else {
+                serial.saturating_add(1)
+            };
+            p = end;
+        }
+    }
+
     /// As HarfBuzz's `find_syllables_use`: the machine runs over the
     /// items that are not CGJ ([`USE_CGJ`]), and not a ZWNJ ([`USE_ZWNJ`]) whose next
     /// non-CGJ item is a Unicode mark (`is_mark`); a syllable covers the

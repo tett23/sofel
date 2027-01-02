@@ -133,6 +133,108 @@ pub(crate) fn for_each_syllable(buffer: &mut Buffer, mut f: impl FnMut(&mut Buff
     }
 }
 
+/// Segments `buffer` with `machine` via `Machine::syllables_from_cold`,
+/// setting `HAS_BROKEN_SYLLABLE` when any syllable has `broken_action`, and
+/// optionally fusing `unsafe_to_break(start, end)` in the same pass.
+pub(crate) fn find_syllables_from_cold(
+    buffer: &mut Buffer,
+    machine: &crate::machine::Machine,
+    broken_action: u8,
+    mark_unsafe_to_break: bool,
+) {
+    let len = buffer.len;
+    if len == 0 {
+        return;
+    }
+    let cluster_level = buffer.cluster_level;
+    let max_ops = &mut buffer.max_ops;
+    let successful = &mut buffer.successful;
+    let broke = &mut buffer.broke;
+    let mut broken = false;
+    let cold = &buffer.soa.cold;
+    let syls = &mut buffer.soa.syllables;
+    let clusters = &buffer.soa.clusters;
+    let masks = &mut buffer.soa.masks;
+    let flag_mask =
+        crate::glyph::GlyphFlags::UNSAFE_TO_BREAK.0 | crate::glyph::GlyphFlags::UNSAFE_TO_CONCAT.0;
+    machine.syllables_from_cold(
+        cold,
+        syls,
+        len,
+        |c| c.shaper_category,
+        |start, end, action| {
+            broken |= action == broken_action;
+            if mark_unsafe_to_break {
+                *broke = true;
+                if end.wrapping_sub(start) > 255 {
+                    return;
+                }
+                let end = end.min(len);
+                if end.wrapping_sub(start) < 2 {
+                    return;
+                }
+                let cluster = if cluster_level == crate::buffer::ClusterLevel::Characters {
+                    clusters
+                        .get(start..end)
+                        .unwrap_or_default()
+                        .iter()
+                        .fold(u32::MAX, |c, &x| c.min(x))
+                } else {
+                    let first = clusters.get(start).copied().unwrap_or(0);
+                    let last = clusters.get(end.wrapping_sub(1)).copied().unwrap_or(0);
+                    first.min(last)
+                };
+                let charge_n = i32::try_from(end.wrapping_sub(start)).unwrap_or(i32::MAX);
+                *max_ops = max_ops.saturating_sub(charge_n);
+                if *max_ops < 0 {
+                    *successful = false;
+                }
+                let first = clusters.get(start).copied().unwrap_or(0);
+                let last = clusters.get(end.wrapping_sub(1)).copied().unwrap_or(0);
+                if cluster_level == crate::buffer::ClusterLevel::Characters
+                    || (cluster != first && cluster != last)
+                {
+                    if let (Some(ms), Some(cs)) =
+                        (masks.get_mut(start..end), clusters.get(start..end))
+                    {
+                        for (m, &c) in ms.iter_mut().zip(cs) {
+                            if cluster != c {
+                                *m |= flag_mask;
+                            }
+                        }
+                    }
+                } else if cluster == first {
+                    let mut i = end;
+                    while start < i {
+                        let prev = i.wrapping_sub(1);
+                        if clusters.get(prev).copied().unwrap_or(0) == first {
+                            break;
+                        }
+                        if let Some(m) = masks.get_mut(prev) {
+                            *m |= flag_mask;
+                        }
+                        i = prev;
+                    }
+                } else {
+                    let mut i = start;
+                    while i < end {
+                        if clusters.get(i).copied().unwrap_or(0) == last {
+                            break;
+                        }
+                        if let Some(m) = masks.get_mut(i) {
+                            *m |= flag_mask;
+                        }
+                        i = i.wrapping_add(1);
+                    }
+                }
+            }
+        },
+    );
+    if broken {
+        buffer.scratch_flags |= crate::buffer::scratch::HAS_BROKEN_SYLLABLE;
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 mod tests {
@@ -202,5 +304,92 @@ mod tests {
                 (12, 7, 0x14, 1, 0)
             ]
         );
+    }
+
+    #[test]
+    fn ad5_syllables_from_cold_fused_parity() {
+        use crate::buffer::{Buffer, ClusterLevel, Info, scratch};
+        use crate::tables::{INDIC_MACHINE, KHMER_MACHINE, MYANMAR_MACHINE};
+
+        let machines: [(&crate::machine::Machine, u8, &[u8]); 3] = [
+            (&INDIC_MACHINE, 4, &[1, 4, 1, 7, 2, 0]),
+            (&MYANMAR_MACHINE, 1, &[1, 4, 1, 22, 32, 0]),
+            (&KHMER_MACHINE, 1, &[1, 4, 15, 22, 7, 0]),
+        ];
+
+        for (machine, broken_action, cats) in machines {
+            // Build >20 syllables so serial wraps from 15 -> 1, mixing multi-char,
+            // single-char, and broken clusters.
+            let mut pattern = Vec::new();
+            for rep in 0..22u32 {
+                let base = rep * 10;
+                pattern.push((base, cats[0], base));
+                pattern.push((base + 1, cats[1], base + 1));
+                pattern.push((base + 2, cats[2], base + 2));
+                if rep % 3 == 0 {
+                    pattern.push((base + 3, cats[3], base)); // non-monotone cluster
+                }
+                if rep % 4 == 1 {
+                    pattern.push((base + 4, cats[4], base + 4)); // broken/standalone
+                }
+                pattern.push((base + 5, cats[5], base + 5)); // single-item X
+            }
+
+            for level in [
+                ClusterLevel::MonotoneGraphemes,
+                ClusterLevel::MonotoneCharacters,
+                ClusterLevel::Characters,
+            ] {
+                let make_buf = || {
+                    let mut b = Buffer::new();
+                    b.cluster_level = level;
+                    b.max_ops = 10_000;
+                    for &(cp, cat, cl) in &pattern {
+                        let mut info = Info {
+                            codepoint: cp,
+                            cluster: cl,
+                            ..Info::default()
+                        };
+                        info.shaper_category = cat;
+                        b.add_info(info);
+                    }
+                    b
+                };
+
+                let mut actual = make_buf();
+                super::find_syllables_from_cold(&mut actual, machine, broken_action, true);
+
+                let mut expected = make_buf();
+                let mut broken_ref = false;
+                let len = expected.len;
+                let cold = &expected.soa.cold;
+                let syls = &mut expected.soa.syllables;
+                let mut out_syls = alloc::vec![0u8; len];
+                machine.syllables(
+                    len,
+                    |i| cold.get(i).map_or(0, |c| c.shaper_category),
+                    |i, s| {
+                        out_syls[i] = s;
+                        broken_ref |= (s & 0x0F) == broken_action;
+                    },
+                );
+                syls[..len].copy_from_slice(&out_syls);
+                if broken_ref {
+                    expected.scratch_flags |= scratch::HAS_BROKEN_SYLLABLE;
+                }
+                super::for_each_syllable(&mut expected, |b, start, end| {
+                    b.unsafe_to_break(start, end);
+                });
+
+                assert_eq!(actual.soa.syllables[..len], expected.soa.syllables[..len]);
+                assert_eq!(actual.soa.masks[..len], expected.soa.masks[..len]);
+                assert_eq!(actual.max_ops, expected.max_ops);
+                assert_eq!(actual.broke, expected.broke);
+                assert_eq!(
+                    actual.scratch_flags & scratch::HAS_BROKEN_SYLLABLE,
+                    expected.scratch_flags & scratch::HAS_BROKEN_SYLLABLE
+                );
+            }
+        }
     }
 }

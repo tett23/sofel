@@ -697,6 +697,9 @@ fn rotate_chars(
         let rtlm_mask = plan.rtlm_mask;
         if rtlm_mask == 0 {
             for cp in buffer.soa.codepoints.get_mut(..len).unwrap_or_default() {
+                if (0x0590..=0x06FF).contains(cp) {
+                    continue;
+                }
                 let m = sofel_unicode::mirroring(*cp);
                 if m != *cp && font.has_glyph(m) {
                     *cp = m;
@@ -707,6 +710,10 @@ fn rotate_chars(
             buffer.soa.masks.get_mut(..len),
         ) {
             for (cp, mask) in cps.iter_mut().zip(masks.iter_mut()) {
+                if (0x0590..=0x06FF).contains(cp) {
+                    *mask |= rtlm_mask;
+                    continue;
+                }
                 let m = sofel_unicode::mirroring(*cp);
                 if m != *cp && font.has_glyph(m) {
                     *cp = m;
@@ -1279,20 +1286,20 @@ fn substitute_pre_short_cached(
 fn allow_short_char<const SHORT_CIRCUIT: bool, const HAS_CONT: bool, const HEBREW_SWAP: bool>(
     plan: &ShapePlan<'_>,
     orig_cp: u32,
-    ups: &[u16],
-    done: usize,
+    up: u16,
     check_decompose: bool,
     prev_mcc: &mut u8,
     mcc_run_len: &mut usize,
     pending_swap: &mut bool,
 ) -> (bool, bool) {
     if HAS_CONT {
-        if unicode::is_variation_selector(orig_cp)
-            || (check_decompose && crate::normalize::may_decompose_for_plan(plan, orig_cp))
+        if (orig_cp >= 0xFE00 && unicode::is_variation_selector(orig_cp))
+            || (check_decompose
+                && !(HEBREW_SWAP && (orig_cp < 0x00C0 || (0x04FA..=0x0621).contains(&orig_cp)))
+                && crate::normalize::may_decompose_for_plan(plan, orig_cp))
         {
             return (false, false);
         }
-        let up = ups.get(done).copied().unwrap_or(0);
         let cur_mcc = up.to_be_bytes()[0];
         if cur_mcc == 0 {
             let flush = HEBREW_SWAP && *pending_swap;
@@ -1355,19 +1362,6 @@ fn substitute_pre_short_cached_inner<
     };
     let check_decompose = !SHORT_CIRCUIT
         || (HAS_CONT && plan.funcs().normalization_preference != NormalizationMode::None);
-    let lc = buffer
-        .lazy_cache
-        .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
-    lc.sync_cmap(font.font.serial());
-    if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc.warm) {
-        lc.sync_gdef_for_shape(plan.layout.font_serial, gdef);
-    }
-    let class_index = lc
-        .gdef_glyph_classes
-        .as_ref()
-        .and_then(|o| o.as_ref())
-        .or(gdef.glyph_class_index.as_ref());
-    let mark_index = lc.gdef_mark_attach.as_ref().and_then(|o| o.as_ref());
     let mark_def = gdef.mark_attach;
     let mut digest = crate::digest::Digest::default();
     let mut done = 0usize;
@@ -1375,10 +1369,17 @@ fn substitute_pre_short_cached_inner<
     let mut prev_mcc = 0u8;
     let mut mcc_run_len = 0usize;
     let mut pending_swap = false;
+    let stack_save = HAS_CONT && len <= 32;
+    let mut saved_cps = [0u32; 32];
     if HEBREW_SWAP {
-        let Some(mut lc_box) = buffer.lazy_cache.take() else {
-            return;
-        };
+        let mut lc_box = buffer
+            .lazy_cache
+            .take()
+            .unwrap_or_else(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
+        lc_box.sync_cmap(font.font.serial());
+        if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc_box.warm) {
+            lc_box.sync_gdef_for_shape(plan.layout.font_serial, gdef);
+        }
         let mut aborted = false;
         {
             let class_index = lc_box
@@ -1390,7 +1391,7 @@ fn substitute_pre_short_cached_inner<
             let ascii_cmap = &mut lc_box.ascii_cmap;
             let wide_cmap = crate::buffer::LazyLayoutCache::ensure_wide_cmap(&mut lc_box.wide_cmap);
             let no_mark_attach = mark_index.is_none() && mark_def.is_none();
-            while done < len && !aborted {
+            loop {
                 let mut swap_at: Option<usize> = None;
                 {
                     let soa = &mut buffer.soa;
@@ -1398,17 +1399,19 @@ fn substitute_pre_short_cached_inner<
                         soa.codepoints.get_mut(done..len),
                         soa.glyph_props.get_mut(done..len),
                         soa.cold.get_mut(done..len),
-                        soa.unicode_props.get(..len),
+                        soa.unicode_props.get(done..len),
                     ) {
-                        for ((cp, gp), cold) in
-                            cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                        for (((cp, gp), cold), &up) in cps
+                            .iter_mut()
+                            .zip(gps.iter_mut())
+                            .zip(colds.iter_mut())
+                            .zip(ups.iter())
                         {
                             let orig_cp = *cp;
                             let (ok, flush) = allow_short_char::<SHORT_CIRCUIT, HAS_CONT, true>(
                                 plan,
                                 orig_cp,
-                                ups,
-                                done,
+                                up,
                                 check_decompose,
                                 &mut prev_mcc,
                                 &mut mcc_run_len,
@@ -1457,7 +1460,11 @@ fn substitute_pre_short_cached_inner<
                             };
                             *gp = p;
                             prop_or |= p;
-                            if SAVE_ORIG_CP {
+                            if stack_save {
+                                if let Some(slot) = saved_cps.get_mut(done) {
+                                    *slot = orig_cp;
+                                }
+                            } else if SAVE_ORIG_CP {
                                 cold.glyph_index = orig_cp;
                             }
                             cold.lig_props = 0;
@@ -1474,7 +1481,14 @@ fn substitute_pre_short_cached_inner<
                 }
                 if let Some(at) = swap_at {
                     apply_hebrew_two_mark_swap(buffer, at);
+                    if stack_save && (2..32).contains(&at) {
+                        saved_cps.swap(at.wrapping_sub(2), at.wrapping_sub(1));
+                    }
+                    if done < len && !aborted {
+                        continue;
+                    }
                 }
+                break;
             }
         }
         buffer.lazy_cache = Some(lc_box);
@@ -1482,31 +1496,42 @@ fn substitute_pre_short_cached_inner<
             apply_hebrew_two_mark_swap(buffer, done);
         }
     } else {
+        let lc = buffer
+            .lazy_cache
+            .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
+        lc.sync_cmap(font.font.serial());
+        if has_gdef_classes && (buffer.shape_count > 0 || len >= 128 || lc.warm) {
+            lc.sync_gdef_for_shape(plan.layout.font_serial, gdef);
+        }
+        let class_index = lc
+            .gdef_glyph_classes
+            .as_ref()
+            .and_then(|o| o.as_ref())
+            .or(gdef.glyph_class_index.as_ref());
+        let mark_index = lc.gdef_mark_attach.as_ref().and_then(|o| o.as_ref());
         let ascii_cmap = &mut lc.ascii_cmap;
         let wide_cmap = crate::buffer::LazyLayoutCache::ensure_wide_cmap(&mut lc.wide_cmap);
         let soa = &mut buffer.soa;
-        if let (Some(cps), Some(gps), Some(colds)) = (
+        if let (Some(cps), Some(gps), Some(colds), Some(ups)) = (
             soa.codepoints.get_mut(..len),
             soa.glyph_props.get_mut(..len),
             soa.cold.get_mut(..len),
+            soa.unicode_props.get(..len),
         ) {
-            let ups = if HAS_CONT {
-                soa.unicode_props.get(..len).unwrap_or_default()
-            } else {
-                &[]
-            };
             if has_gdef_classes {
                 if let Some(ci) = class_index {
                     if mark_index.is_none() && mark_def.is_none() {
-                        for ((cp, gp), cold) in
-                            cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                        for (((cp, gp), cold), &up) in cps
+                            .iter_mut()
+                            .zip(gps.iter_mut())
+                            .zip(colds.iter_mut())
+                            .zip(ups.iter())
                         {
                             let orig_cp = *cp;
                             if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT, false>(
                                 plan,
                                 orig_cp,
-                                ups,
-                                done,
+                                up,
                                 check_decompose,
                                 &mut prev_mcc,
                                 &mut mcc_run_len,
@@ -1534,22 +1559,28 @@ fn substitute_pre_short_cached_inner<
                             };
                             *gp = p;
                             prop_or |= p;
-                            if SAVE_ORIG_CP {
+                            if stack_save {
+                                if let Some(slot) = saved_cps.get_mut(done) {
+                                    *slot = orig_cp;
+                                }
+                            } else if SAVE_ORIG_CP {
                                 cold.glyph_index = orig_cp;
                             }
                             cold.lig_props = 0;
                             done = done.wrapping_add(1);
                         }
                     } else {
-                        for ((cp, gp), cold) in
-                            cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                        for (((cp, gp), cold), &up) in cps
+                            .iter_mut()
+                            .zip(gps.iter_mut())
+                            .zip(colds.iter_mut())
+                            .zip(ups.iter())
                         {
                             let orig_cp = *cp;
                             if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT, false>(
                                 plan,
                                 orig_cp,
-                                ups,
-                                done,
+                                up,
                                 check_decompose,
                                 &mut prev_mcc,
                                 &mut mcc_run_len,
@@ -1585,7 +1616,11 @@ fn substitute_pre_short_cached_inner<
                             };
                             *gp = p;
                             prop_or |= p;
-                            if SAVE_ORIG_CP {
+                            if stack_save {
+                                if let Some(slot) = saved_cps.get_mut(done) {
+                                    *slot = orig_cp;
+                                }
+                            } else if SAVE_ORIG_CP {
                                 cold.glyph_index = orig_cp;
                             }
                             cold.lig_props = 0;
@@ -1593,14 +1628,17 @@ fn substitute_pre_short_cached_inner<
                         }
                     }
                 } else {
-                    for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                    for (((cp, gp), cold), &up) in cps
+                        .iter_mut()
+                        .zip(gps.iter_mut())
+                        .zip(colds.iter_mut())
+                        .zip(ups.iter())
                     {
                         let orig_cp = *cp;
                         if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT, false>(
                             plan,
                             orig_cp,
-                            ups,
-                            done,
+                            up,
                             check_decompose,
                             &mut prev_mcc,
                             &mut mcc_run_len,
@@ -1623,7 +1661,11 @@ fn substitute_pre_short_cached_inner<
                         let p = gdef.glyph_props(g);
                         *gp = p;
                         prop_or |= p;
-                        if SAVE_ORIG_CP {
+                        if stack_save {
+                            if let Some(slot) = saved_cps.get_mut(done) {
+                                *slot = orig_cp;
+                            }
+                        } else if SAVE_ORIG_CP {
                             cold.glyph_index = orig_cp;
                         }
                         cold.lig_props = 0;
@@ -1631,13 +1673,17 @@ fn substitute_pre_short_cached_inner<
                     }
                 }
             } else {
-                for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                for (((cp, gp), cold), &up) in cps
+                    .iter_mut()
+                    .zip(gps.iter_mut())
+                    .zip(colds.iter_mut())
+                    .zip(ups.iter())
+                {
                     let orig_cp = *cp;
                     if !allow_short_char::<SHORT_CIRCUIT, HAS_CONT, false>(
                         plan,
                         orig_cp,
-                        ups,
-                        done,
+                        up,
                         check_decompose,
                         &mut prev_mcc,
                         &mut mcc_run_len,
@@ -1658,7 +1704,11 @@ fn substitute_pre_short_cached_inner<
                     *cp = g;
                     digest.add(g);
                     *gp = default_gp;
-                    if SAVE_ORIG_CP {
+                    if stack_save {
+                        if let Some(slot) = saved_cps.get_mut(done) {
+                            *slot = orig_cp;
+                        }
+                    } else if SAVE_ORIG_CP {
                         cold.glyph_index = orig_cp;
                     }
                     cold.lig_props = 0;
@@ -1673,7 +1723,15 @@ fn substitute_pre_short_cached_inner<
         }
         buffer.digest = digest;
     } else {
-        finish_substitute_pre_short_fallback(plan, font, buffer, gdef, done, SAVE_ORIG_CP);
+        finish_substitute_pre_short_fallback(
+            plan,
+            font,
+            buffer,
+            gdef,
+            done,
+            SAVE_ORIG_CP,
+            stack_save.then_some(saved_cps.as_slice()),
+        );
     }
 }
 
@@ -1686,9 +1744,16 @@ fn finish_substitute_pre_short_fallback(
     gdef: &crate::layout::Gdef<'_>,
     done: usize,
     restore_masks_and_cps: bool,
+    saved_cps: Option<&[u32]>,
 ) {
     if restore_masks_and_cps {
-        if let (Some(cps), Some(colds)) = (
+        if let Some(saved) = saved_cps {
+            if let (Some(cps), Some(src)) =
+                (buffer.soa.codepoints.get_mut(..done), saved.get(..done))
+            {
+                cps.copy_from_slice(src);
+            }
+        } else if let (Some(cps), Some(colds)) = (
             buffer.soa.codepoints.get_mut(..done),
             buffer.soa.cold.get_mut(..done),
         ) {
@@ -2522,5 +2587,374 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ae1_rotate_chars_hebrew_arabic_no_mirroring() -> Result<(), &'static str> {
+        for cp in 0x0590u32..=0x06FF {
+            assert_eq!(
+                sofel_unicode::mirroring(cp),
+                cp,
+                "U+{cp:04X} unexpectedly mirrors"
+            );
+        }
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0u8, 0, 0x50, 0, 0, 4];
+        // Build a minimal format 4 cmap mapping U+0028, U+0029, U+05D0, U+0627 to glyphs 1..=4.
+        let mut cmap = alloc::vec::Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+        cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // encodingID
+        cmap.extend_from_slice(&12u32.to_be_bytes()); // offset
+        let mut sub = alloc::vec::Vec::new();
+        let seg_count = 4u16;
+        let end_codes = [0x0029u16, 0x05D0, 0x0627, 0xFFFF];
+        let start_codes = [0x0028u16, 0x05D0, 0x0627, 0xFFFF];
+        let id_deltas = [
+            1i16.wrapping_sub(0x0028i16),
+            3i16.wrapping_sub(0x05D0i16),
+            4i16.wrapping_sub(0x0627i16),
+            1i16,
+        ];
+        let id_range_offsets = [0u16; 4];
+        let sub_len = u16::try_from(16usize.wrapping_add(usize::from(seg_count).wrapping_mul(8)))
+            .unwrap_or(0);
+        sub.extend_from_slice(&4u16.to_be_bytes()); // format
+        sub.extend_from_slice(&sub_len.to_be_bytes());
+        sub.extend_from_slice(&0u16.to_be_bytes()); // language
+        sub.extend_from_slice(&seg_count.wrapping_mul(2).to_be_bytes());
+        sub.extend_from_slice(&8u16.to_be_bytes()); // searchRange
+        sub.extend_from_slice(&2u16.to_be_bytes()); // entrySelector
+        sub.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+        for c in end_codes {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        sub.extend_from_slice(&0u16.to_be_bytes());
+        for c in start_codes {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        for d in id_deltas {
+            sub.extend_from_slice(&d.to_be_bytes());
+        }
+        for r in id_range_offsets {
+            sub.extend_from_slice(&r.to_be_bytes());
+        }
+        cmap.extend_from_slice(&sub);
+
+        let mut sfnt = alloc::vec::Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&3u16.to_be_bytes());
+        sfnt.extend_from_slice(&32u16.to_be_bytes());
+        sfnt.extend_from_slice(&1u16.to_be_bytes());
+        sfnt.extend_from_slice(&16u16.to_be_bytes());
+        let cmap_off = 12u32.wrapping_add(48);
+        let cmap_len = u32::try_from(cmap.len()).unwrap_or(0);
+        let head_off = cmap_off.wrapping_add((cmap_len.wrapping_add(3)) & !3);
+        let maxp_off = head_off.wrapping_add(56);
+        for (tag, off, len) in [
+            (b"cmap", cmap_off, cmap_len),
+            (b"head", head_off, 54u32),
+            (b"maxp", maxp_off, 6u32),
+        ] {
+            sfnt.extend_from_slice(tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&off.to_be_bytes());
+            sfnt.extend_from_slice(&len.to_be_bytes());
+        }
+        sfnt.extend_from_slice(&cmap);
+        while sfnt.len() < head_off as usize {
+            sfnt.push(0);
+        }
+        sfnt.extend_from_slice(&head);
+        sfnt.extend_from_slice(&[0, 0]);
+        sfnt.extend_from_slice(&maxp);
+        sfnt.extend_from_slice(&[0, 0]);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "valid font")?;
+        let inst = font.default_instance();
+        let props = crate::ResolvedProperties {
+            direction: crate::Direction::Rtl,
+            script: crate::Script::from_iso15924(b"Hebr"),
+            language: None,
+        };
+        let mut plan = crate::ShapePlan::new(inst, props, &[]);
+        let sf = crate::font::ShapeFont::new(
+            inst,
+            crate::scale::Scale::unscaled(inst.font()),
+            None,
+            None,
+            None,
+        );
+
+        let items = [
+            (0x05D0u32, 0, 0x10, false),
+            (0x0627u32, 1, 0x10, false),
+            (0x0028u32, 2, 0x10, false),
+        ];
+
+        // 1. rtlm_mask == 0
+        plan.rtlm_mask = 0;
+        let mut buf = make_buffer(
+            &items,
+            ClusterLevel::MonotoneGraphemes,
+            BufferFlags::DEFAULT,
+        );
+        rotate_chars(&plan, &sf, &mut buf, crate::Direction::Rtl);
+        assert_eq!(
+            buf.soa.codepoints.get(..buf.len),
+            Some([0x05D0, 0x0627, 0x0029].as_slice())
+        );
+        assert_eq!(
+            buf.soa.masks.get(..buf.len),
+            Some([0x10, 0x10, 0x10].as_slice())
+        );
+
+        // 2. rtlm_mask != 0
+        plan.rtlm_mask = 0x20;
+        let mut buf2 = make_buffer(
+            &items,
+            ClusterLevel::MonotoneGraphemes,
+            BufferFlags::DEFAULT,
+        );
+        rotate_chars(&plan, &sf, &mut buf2, crate::Direction::Rtl);
+        assert_eq!(
+            buf2.soa.codepoints.get(..buf2.len),
+            Some([0x05D0, 0x0627, 0x0029].as_slice())
+        );
+        assert_eq!(
+            buf2.soa.masks.get(..buf2.len),
+            Some([0x30, 0x30, 0x10].as_slice())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ae2_substitute_pre_short_stack_save_and_hebrew_parity() -> Result<(), &'static str> {
+        for cp in 0u32..0xFE00 {
+            assert!(
+                !unicode::is_variation_selector(cp),
+                "U+{cp:04X} < 0xFE00 is variation selector"
+            );
+        }
+
+        // Minimal SFNT with cmap format 4 mapping:
+        // 0x0065 ('e') -> 1, 0x00E9 ('é') -> 2, 0x0301 -> 3,
+        // 0x05B8 -> 4, 0x05BC -> 5, 0x05C1 -> 6, 0x05D0 -> 7, 0x05D1 -> 8, 0xFE00 -> 9.
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0u8, 0, 0x50, 0, 0, 10];
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&10u16.to_be_bytes());
+        let mut hmtx = alloc::vec::Vec::new();
+        for g in 0u16..10 {
+            hmtx.extend_from_slice(&(g.wrapping_mul(10).wrapping_add(500)).to_be_bytes());
+            hmtx.extend_from_slice(&0i16.to_be_bytes());
+        }
+        let mut gdef = alloc::vec::Vec::new();
+        gdef.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        gdef.extend_from_slice(&12u16.to_be_bytes());
+        gdef.extend_from_slice(&0u16.to_be_bytes());
+        gdef.extend_from_slice(&0u16.to_be_bytes());
+        gdef.extend_from_slice(&0u16.to_be_bytes());
+        gdef.extend_from_slice(&1u16.to_be_bytes());
+        gdef.extend_from_slice(&1u16.to_be_bytes());
+        gdef.extend_from_slice(&9u16.to_be_bytes());
+        for cls in [1u16, 1, 3, 3, 3, 3, 1, 1, 3] {
+            gdef.extend_from_slice(&cls.to_be_bytes());
+        }
+
+        let mut cmap = alloc::vec::Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&3u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&12u32.to_be_bytes());
+        let cps = [
+            0x0065u16, 0x00E9, 0x0301, 0x05B8, 0x05BC, 0x05C1, 0x05D0, 0x05D1, 0xFE00, 0xFFFF,
+        ];
+        let gids = [1i16, 2, 3, 4, 5, 6, 7, 8, 9, 0];
+        let seg_count = u16::try_from(cps.len()).unwrap_or(0);
+        let sub_len = u16::try_from(16usize.wrapping_add(usize::from(seg_count).wrapping_mul(8)))
+            .unwrap_or(0);
+        let mut sub = alloc::vec::Vec::new();
+        sub.extend_from_slice(&4u16.to_be_bytes());
+        sub.extend_from_slice(&sub_len.to_be_bytes());
+        sub.extend_from_slice(&0u16.to_be_bytes());
+        sub.extend_from_slice(&seg_count.wrapping_mul(2).to_be_bytes());
+        sub.extend_from_slice(&16u16.to_be_bytes());
+        sub.extend_from_slice(&3u16.to_be_bytes());
+        sub.extend_from_slice(&4u16.to_be_bytes());
+        for c in cps {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        sub.extend_from_slice(&0u16.to_be_bytes());
+        for c in cps {
+            sub.extend_from_slice(&c.to_be_bytes());
+        }
+        for (c, g) in cps.iter().zip(gids.iter()) {
+            let d = if *c == 0xFFFF {
+                1i16
+            } else {
+                #[allow(clippy::cast_possible_wrap)]
+                {
+                    g.wrapping_sub(*c as i16)
+                }
+            };
+            sub.extend_from_slice(&d.to_be_bytes());
+        }
+        for _ in cps {
+            sub.extend_from_slice(&0u16.to_be_bytes());
+        }
+        cmap.extend_from_slice(&sub);
+
+        let mut sfnt = alloc::vec::Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&6u16.to_be_bytes());
+        sfnt.extend_from_slice(&64u16.to_be_bytes());
+        sfnt.extend_from_slice(&2u16.to_be_bytes());
+        sfnt.extend_from_slice(&32u16.to_be_bytes());
+        let records_start = 12usize;
+        let record_bytes = 6usize.wrapping_mul(16);
+        let mut cursor = records_start.wrapping_add(record_bytes);
+        let tables: [(&[u8; 4], &[u8]); 6] = [
+            (b"GDEF", &gdef),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut offsets = [0usize; 6];
+        for (idx, (_, data)) in tables.iter().enumerate() {
+            if let Some(slot) = offsets.get_mut(idx) {
+                *slot = cursor;
+            }
+            cursor = cursor.wrapping_add((data.len().wrapping_add(3)) & !3);
+        }
+        for ((tag, data), &off) in tables.iter().zip(offsets.iter()) {
+            sfnt.extend_from_slice(*tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(off).unwrap_or(0).to_be_bytes());
+            sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+        }
+        for ((_, data), &off) in tables.iter().zip(offsets.iter()) {
+            while sfnt.len() < off {
+                sfnt.push(0);
+            }
+            sfnt.extend_from_slice(data);
+        }
+        while sfnt.len() < cursor {
+            sfnt.push(0);
+        }
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "valid font")?;
+        let inst = font.default_instance();
+        let hebr_props = crate::ResolvedProperties {
+            direction: crate::Direction::Rtl,
+            script: crate::Script::from_iso15924(b"Hebr"),
+            language: None,
+        };
+        let latn_props = crate::ResolvedProperties {
+            direction: crate::Direction::Ltr,
+            script: crate::Script::from_iso15924(b"Latn"),
+            language: None,
+        };
+        let plan_hebr = crate::ShapePlan::new(inst, hebr_props, &[]);
+        let plan_hebr_eager = plan_hebr.clone().with_eager_lookups();
+        let plan_latn = crate::ShapePlan::new(inst, latn_props, &[]);
+        let plan_latn_eager = plan_latn.clone().with_eager_lookups();
+
+        // 1. Pre-seeded cold.lig_props != 0 cleared on HEBREW_SWAP fast path.
+        let mut buf = Buffer::new();
+        for (cl, &cp) in [0x05D0u32, 0x05B8, 0x05C1, 0x05D1].iter().enumerate() {
+            let mut info = Info {
+                codepoint: cp,
+                cluster: u32::try_from(cl).unwrap_or(0),
+                ..Info::default()
+            };
+            let (_, props) = compute_unicode_props(cp, &mut buf.scratch_flags);
+            info.unicode_props = props;
+            buf.add_info(info);
+        }
+        for cold in buf.soa.cold.get_mut(..4).unwrap_or_default() {
+            cold.lig_props = 0x55;
+        }
+        buf.lazy_cache = Some(alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
+        let sf = crate::font::ShapeFont::new(
+            inst,
+            crate::scale::Scale::unscaled(inst.font()),
+            None,
+            None,
+            None,
+        );
+        substitute_pre_short_cached(&plan_hebr, &sf, &mut buf, &plan_hebr.layout.gdef);
+        for cold in buf.soa.cold.get(..4).unwrap_or_default() {
+            assert_eq!(cold.lig_props, 0);
+        }
+        assert_eq!(buf.soa.codepoints.get(..4), Some([7, 6, 4, 8].as_slice()));
+
+        // 2. Parity checks via shape() vs with_eager_lookups()
+        let hebr_cases: [&[u32]; 4] = [
+            &[0x05D0, 0x05B8, 0x05C1, 0x05D1],
+            &[0x05D0, 0x05B8, 0x05C1, 0x05D1, 0x05D2],
+            &[0x05D0, 0x05B8, 0x05C1, 0x05D1, 0xFE00],
+            &[0x05D0, 0x05B8, 0x05C1, 0x05D1, 0x00E9, 0x05BC],
+        ];
+        let mut warm_ub = UnicodeBuffer::new();
+        for &case in &hebr_cases {
+            warm_ub.clear();
+            let mut eager_ub = UnicodeBuffer::new();
+            for (i, &cp) in case.iter().enumerate() {
+                warm_ub.push(cp, u32::try_from(i).unwrap_or(0));
+                eager_ub.push(cp, u32::try_from(i).unwrap_or(0));
+            }
+            let out_fast = shape(inst, &crate::Scale::unscaled(&font), &plan_hebr, warm_ub);
+            let out_eager = shape(
+                inst,
+                &crate::Scale::unscaled(&font),
+                &plan_hebr_eager,
+                eager_ub,
+            );
+            assert_eq!(out_fast.glyph_infos(), out_eager.glyph_infos());
+            assert_eq!(out_fast.glyph_positions(), out_eager.glyph_positions());
+            warm_ub = out_fast.into_unicode();
+        }
+
+        // 3. !HEBREW_SWAP HAS_CONT len <= 32 abort and len > 32 abort
+        let mut long_latn = alloc::vec::Vec::new();
+        for _ in 0..18 {
+            long_latn.push(0x0065u32);
+            long_latn.push(0x0301u32);
+        }
+        long_latn.push(0x00E9);
+        let short_latn: &[u32] = &[0x0065, 0x0301, 0x00E9, 0x0301];
+        for &case in &[short_latn, long_latn.as_slice()] {
+            warm_ub.clear();
+            let mut eager_ub = UnicodeBuffer::new();
+            for (i, &cp) in case.iter().enumerate() {
+                warm_ub.push(cp, u32::try_from(i).unwrap_or(0));
+                eager_ub.push(cp, u32::try_from(i).unwrap_or(0));
+            }
+            let out_fast = shape(inst, &crate::Scale::unscaled(&font), &plan_latn, warm_ub);
+            let out_eager = shape(
+                inst,
+                &crate::Scale::unscaled(&font),
+                &plan_latn_eager,
+                eager_ub,
+            );
+            assert_eq!(out_fast.glyph_infos(), out_eager.glyph_infos());
+            assert_eq!(out_fast.glyph_positions(), out_eager.glyph_positions());
+            warm_ub = out_fast.into_unicode();
+        }
+
+        Ok(())
     }
 }

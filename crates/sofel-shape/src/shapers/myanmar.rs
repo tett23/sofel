@@ -20,7 +20,6 @@ use crate::tables::indic::indic_categories;
 /// The categories of the Myanmar machine (`myanmar_syllable_machine_ex_*`)
 /// that the shaper names, in `shaper_category`.
 mod cat {
-    pub(crate) const X: u8 = 0;
     pub(crate) const C: u8 = 1;
     pub(crate) const IV: u8 = 2;
     pub(crate) const H: u8 = 4;
@@ -100,36 +99,13 @@ fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_,
     }
 }
 
-/// `find_syllables_myanmar`, setting `HAS_BROKEN_SYLLABLE` for a broken
-/// cluster.
-fn find_syllables(buffer: &mut Buffer) {
-    let mut broken = false;
-    let len = buffer.len;
-    let cold = &buffer.soa.cold;
-    let syls = &mut buffer.soa.syllables;
-    MYANMAR_MACHINE.syllables(
-        len,
-        |i| cold.get(i).map_or(cat::X, |c| c.shaper_category),
-        |i, s| {
-            if let Some(slot) = syls.get_mut(i) {
-                *slot = s;
-            }
-            broken |= s & 0x0F == syllable::BROKEN;
-        },
-    );
-    if broken {
-        buffer.scratch_flags |= scratch::HAS_BROKEN_SYLLABLE;
-    }
-}
-
 /// `setup_syllables_myanmar`.
 fn setup_syllables(
     _: &ShapePlan<'_>,
     _: &ShapeFont<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) -> bool {
-    find_syllables(buffer);
-    for_each_syllable(buffer, |b, start, end| b.unsafe_to_break(start, end));
+    super::syllabic::find_syllables_from_cold(buffer, &MYANMAR_MACHINE, syllable::BROKEN, true);
     false
 }
 
