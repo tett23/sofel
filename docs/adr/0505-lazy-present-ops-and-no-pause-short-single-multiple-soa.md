@@ -1,6 +1,6 @@
 # ADR 0505: 多段階遅延 PresentOp キャッシュと pause なし短列 Single と Multiple の SoA 高速化
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-03
 
 ## 背景
