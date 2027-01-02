@@ -184,6 +184,7 @@ pub(crate) mod scratch {
     pub(crate) const HAS_MARKS: u32 = 0x0000_0100;
     pub(crate) const HAS_COMPOSABLE: u32 = 0x0000_0200;
     pub(crate) const HAS_HEBREW_COMPOSABLE: u32 = 0x0000_0400;
+    pub(crate) const HAS_LIG_PROPS: u32 = 0x0000_0800;
     /// The first flag a shaper may use (`HB_BUFFER_SCRATCH_FLAG_SHAPER0`).
     pub(crate) const SHAPER0: u32 = 0x0100_0000;
 }
@@ -1904,6 +1905,22 @@ impl LazyLayoutCache {
         Self::nominal_glyph_parts(&mut self.ascii_cmap, &mut self.wide_cmap, cp, lookup)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn alloc_wide_cmap(wide_cmap: &mut Option<Box<NominalGlyphCache>>) -> &mut NominalGlyphCache {
+        wide_cmap.get_or_insert_with(|| Box::new(NominalGlyphCache::new()))
+    }
+
+    #[inline(always)]
+    pub(crate) fn ensure_wide_cmap(
+        wide_cmap: &mut Option<Box<NominalGlyphCache>>,
+    ) -> &mut NominalGlyphCache {
+        match wide_cmap {
+            Some(w) => w,
+            None => Self::alloc_wide_cmap(wide_cmap),
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn nominal_glyph_parts(
         ascii_cmap: &mut [u32; 128],
@@ -1915,6 +1932,27 @@ impl LazyLayoutCache {
             return wide_cmap
                 .get_or_insert_with(|| Box::new(NominalGlyphCache::new()))
                 .get_or_insert_with(cp, lookup);
+        };
+        if *slot < ASCII_CMAP_MISS {
+            return Some(*slot);
+        }
+        if *slot == ASCII_CMAP_MISS {
+            return None;
+        }
+        let glyph = lookup(cp);
+        *slot = glyph.unwrap_or(ASCII_CMAP_MISS);
+        glyph
+    }
+
+    #[inline(always)]
+    pub(crate) fn nominal_glyph_parts_wide(
+        ascii_cmap: &mut [u32; 128],
+        wide_cmap: &mut NominalGlyphCache,
+        cp: u32,
+        lookup: impl FnOnce(u32) -> Option<u32>,
+    ) -> Option<u32> {
+        let Some(slot) = ascii_cmap.get_mut(cp as usize) else {
+            return wide_cmap.get_or_insert_with(cp, lookup);
         };
         if *slot < ASCII_CMAP_MISS {
             return Some(*slot);
@@ -2829,6 +2867,9 @@ impl Buffer {
 
     #[inline]
     pub(crate) fn set_info_at(&mut self, i: usize, info: Info) {
+        if info.lig_props != 0 {
+            self.scratch_flags |= scratch::HAS_LIG_PROPS;
+        }
         self.soa.set_info(i, info);
     }
 
@@ -2857,6 +2898,9 @@ impl Buffer {
 
     #[inline]
     pub(crate) fn set_out_info_at(&mut self, i: usize, info: Info) {
+        if info.lig_props != 0 {
+            self.scratch_flags |= scratch::HAS_LIG_PROPS;
+        }
         self.out_soa_mut().set_info(i, info);
     }
 
@@ -2930,6 +2974,9 @@ impl Buffer {
     pub(crate) fn add_info(&mut self, info: Info) {
         if !self.ensure(self.len.wrapping_add(1)) {
             return;
+        }
+        if info.lig_props != 0 {
+            self.scratch_flags |= scratch::HAS_LIG_PROPS;
         }
         let at = self.len;
         self.soa.set_info(at, info);
@@ -3312,6 +3359,9 @@ impl Buffer {
         } else {
             self.prev_info()
         };
+        // Invariant: `orig` is copied from an existing buffer slot whose
+        // `HAS_LIG_PROPS` flag is already tracked when `orig.lig_props != 0`.
+        debug_assert!(orig.lig_props == 0 || (self.scratch_flags & scratch::HAS_LIG_PROPS) != 0);
         let out_len = self.out_len;
         for (k, &g) in glyphs.iter().take(num_out).enumerate() {
             let mut item = orig;
@@ -3371,6 +3421,9 @@ impl Buffer {
 
     /// `output_info`.
     pub(crate) fn output_info(&mut self, info: Info) -> bool {
+        // Invariant: callers pass either `lig_props == 0` items or copies of
+        // existing buffer items whose `HAS_LIG_PROPS` flag is already tracked.
+        debug_assert!(info.lig_props == 0 || (self.scratch_flags & scratch::HAS_LIG_PROPS) != 0);
         if !self.make_room_for(0, 1) {
             return false;
         }
@@ -5373,5 +5426,163 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn adr0502_i1_wide_cmap_ascii_boundary_and_ensure_reuse() {
+        use crate::buffer::{ASCII_CMAP_MISS, LazyLayoutCache};
+        use crate::normalize::NominalGlyphCache;
+        let mut cache = LazyLayoutCache::new();
+        assert!(cache.wide_cmap.is_none());
+        let ptr_first = {
+            let wide = LazyLayoutCache::ensure_wide_cmap(&mut cache.wide_cmap);
+            core::ptr::from_ref::<NominalGlyphCache>(wide)
+        };
+        let wide = LazyLayoutCache::ensure_wide_cmap(&mut cache.wide_cmap);
+        assert_eq!(core::ptr::from_ref::<NominalGlyphCache>(wide), ptr_first);
+
+        let mut calls = 0usize;
+        {
+            let mut lookup = |cp: u32| -> Option<u32> {
+                calls = calls.wrapping_add(1);
+                match cp {
+                    0x7E => Some(12),
+                    0x80 => Some(34),
+                    _ => None,
+                }
+            };
+
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x7E,
+                    &mut lookup
+                ),
+                Some(12)
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x7E,
+                    &mut lookup
+                ),
+                Some(12)
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x7F,
+                    &mut lookup
+                ),
+                None
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x7F,
+                    &mut lookup
+                ),
+                None
+            );
+        }
+        assert_eq!(calls, 2);
+        assert_eq!(cache.ascii_cmap.get(0x7E).copied(), Some(12));
+        assert_eq!(cache.ascii_cmap.get(0x7F).copied(), Some(ASCII_CMAP_MISS));
+
+        {
+            let mut lookup = |cp: u32| -> Option<u32> {
+                calls = calls.wrapping_add(1);
+                match cp {
+                    0x7E => Some(12),
+                    0x80 => Some(34),
+                    _ => None,
+                }
+            };
+
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x80,
+                    &mut lookup
+                ),
+                Some(34)
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x80,
+                    &mut lookup
+                ),
+                Some(34)
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x81,
+                    &mut lookup
+                ),
+                None
+            );
+            assert_eq!(
+                LazyLayoutCache::nominal_glyph_parts_wide(
+                    &mut cache.ascii_cmap,
+                    wide,
+                    0x81,
+                    &mut lookup
+                ),
+                None
+            );
+        }
+        assert_eq!(calls, 4);
+    }
+
+    #[test]
+    fn adr0502_i2_has_lig_props_set_info_and_clear_resets() {
+        use crate::buffer::{Buffer, Info, scratch};
+        let mut buf = Buffer::new();
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        buf.add(10, 0);
+
+        let clean = Info {
+            codepoint: 11,
+            lig_props: 0,
+            ..Info::default()
+        };
+        buf.set_info_at(0, clean);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        let with_lig = Info {
+            codepoint: 12,
+            lig_props: 0x12,
+            ..Info::default()
+        };
+        buf.set_info_at(0, with_lig);
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        buf.clear();
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        buf.add_info(clean);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        buf.add_info(with_lig);
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        buf.clear();
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        buf.add(10, 0);
+        buf.set_out_info_at(0, clean);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        buf.set_out_info_at(0, with_lig);
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        buf.clear();
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
     }
 }

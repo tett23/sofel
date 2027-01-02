@@ -8283,6 +8283,7 @@ pub(crate) fn ligate_input(
         c.buffer
             .soa
             .set_lig_props_for_ligature_at(cur_idx, lig_id, total);
+        c.buffer.scratch_flags |= scratch::HAS_LIG_PROPS;
         if c.buffer.soa.general_category_at(cur_idx) == GeneralCategory::NonspacingMark {
             c.buffer
                 .soa
@@ -8306,6 +8307,7 @@ pub(crate) fn ligate_input(
                 c.buffer
                     .soa
                     .set_lig_props_for_mark_at(cur_idx, lig_id, new_comp);
+                c.buffer.scratch_flags |= scratch::HAS_LIG_PROPS;
             }
             let _ = c.buffer.next_glyph();
         }
@@ -8331,6 +8333,7 @@ pub(crate) fn ligate_input(
                 .wrapping_sub(last_num_components)
                 .wrapping_add(this_comp.min(last_num_components));
             c.buffer.soa.set_lig_props_for_mark_at(i, lig_id, new_comp);
+            c.buffer.scratch_flags |= scratch::HAS_LIG_PROPS;
             i = i.wrapping_add(1);
         }
     }
@@ -14207,6 +14210,88 @@ impl<'a> ShortLigTable<'a> {
     }
 }
 
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn match_short_ligature_at(
+    cps: &[u32],
+    masks: &[u32],
+    i: usize,
+    len: usize,
+    lmask: Mask,
+    digest: Digest,
+    digest_second: Digest,
+    table: &ShortLigTable<'_>,
+    have_output: bool,
+) -> Result<Option<(usize, u32)>, ()> {
+    let cp = cps.get(i).copied().unwrap_or(0);
+    let mask = masks.get(i).copied().unwrap_or(0);
+    if (mask & lmask) == 0 || !digest.may_have(cp) {
+        return Ok(None);
+    }
+    let Some(set) = table.get_set(cp) else {
+        return Ok(None);
+    };
+    let set_len = set.len();
+    let has_second = set_len > 1 && i.wrapping_add(1) < len;
+    let second_cp = if has_second {
+        cps.get(i.wrapping_add(1)).copied().unwrap_or(0)
+    } else {
+        0
+    };
+    if has_second && !digest_second.is_full() && !digest_second.may_have(second_cp) {
+        return Ok(None);
+    }
+    for k in 0..set_len {
+        let Some(lig) = set.get(k).ok().flatten() else {
+            continue;
+        };
+        let comp_len = lig.components.len();
+        if has_second && comp_len > 0 && lig.components.get(0) != Some(second_cp) {
+            continue;
+        }
+        let count = comp_len.wrapping_add(1);
+        if count == 1 && !have_output {
+            return Err(());
+        }
+        if count > MAX_CONTEXT_LENGTH {
+            continue;
+        }
+        let match_end = i.wrapping_add(count);
+        if match_end > len {
+            continue;
+        }
+        let mut ok = true;
+        if count > 1 {
+            let start = i.wrapping_add(1);
+            let (Some(c_slice), Some(m_slice)) =
+                (cps.get(start..match_end), masks.get(start..match_end))
+            else {
+                continue;
+            };
+            if lig.components.width() == 2 {
+                let chunks = lig.components.data().as_chunks::<2>().0;
+                for ((&bytes, &gc), &gm) in chunks.iter().zip(c_slice.iter()).zip(m_slice.iter()) {
+                    if (gm & lmask) == 0 || gc != u32::from(u16::from_be_bytes(bytes)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            } else {
+                for (idx_c, (&gc, &gm)) in c_slice.iter().zip(m_slice.iter()).enumerate() {
+                    if (gm & lmask) == 0 || lig.components.get(idx_c) != Some(gc) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if ok {
+            return Ok(Some((count, lig.glyph.0)));
+        }
+    }
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_short_ligature_soa(
     plan: &ShapePlan<'_>,
@@ -14220,12 +14305,7 @@ fn apply_short_ligature_soa(
     if len == 0 || lmask == 0 || !buffer.successful {
         return Some(false);
     }
-    if buffer
-        .soa
-        .cold
-        .get(..len)
-        .is_none_or(|colds| colds.iter().any(|c| c.lig_props != 0))
-    {
+    if (buffer.scratch_flags & scratch::HAS_LIG_PROPS) != 0 {
         return None;
     }
     let slice = buffer
@@ -14236,83 +14316,65 @@ fn apply_short_ligature_soa(
         .and_then(|m| m.raw_slice(plan.layout.gsub.raw_bytes))?;
     let table = ShortLigTable::parse(slice)?;
     let mut i = 0usize;
-    while i < len && buffer.successful {
-        let cp = buffer.soa.codepoints.get(i).copied().unwrap_or(0);
-        let mask = buffer.soa.masks.get(i).copied().unwrap_or(0);
-        let mut matched: Option<(usize, u32)> = None;
-        if (mask & lmask) != 0
-            && digest.may_have(cp)
-            && let Some(set) = table.get_set(cp)
-        {
-            let set_len = set.len();
-            let has_second = set_len > 1 && i.wrapping_add(1) < len;
-            let second_cp = if has_second {
-                buffer
-                    .soa
-                    .codepoints
-                    .get(i.wrapping_add(1))
-                    .copied()
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            let second_ok =
-                !has_second || digest_second.is_full() || digest_second.may_have(second_cp);
-            if second_ok {
-                for k in 0..set_len {
-                    let Some(lig) = set.get(k).ok().flatten() else {
-                        continue;
-                    };
-                    let comp_len = lig.components.len();
-                    if has_second && comp_len > 0 && lig.components.get(0) != Some(second_cp) {
-                        continue;
-                    }
-                    let count = comp_len.wrapping_add(1);
-                    if count == 1 && !buffer.have_output {
-                        return None;
-                    }
-                    if count > MAX_CONTEXT_LENGTH {
-                        continue;
-                    }
-                    let match_end = i.wrapping_add(count);
-                    if match_end > len {
-                        continue;
-                    }
-                    let mut ok = true;
-                    if count > 1 {
-                        let start = i.wrapping_add(1);
-                        let (Some(cps), Some(masks)) = (
-                            buffer.soa.codepoints.get(start..match_end),
-                            buffer.soa.masks.get(start..match_end),
-                        ) else {
-                            continue;
-                        };
-                        if lig.components.width() == 2 {
-                            let chunks = lig.components.data().as_chunks::<2>().0;
-                            for ((&bytes, &gc), &gm) in
-                                chunks.iter().zip(cps.iter()).zip(masks.iter())
-                            {
-                                if (gm & lmask) == 0 || gc != u32::from(u16::from_be_bytes(bytes)) {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        } else {
-                            for (idx_c, (&gc, &gm)) in cps.iter().zip(masks.iter()).enumerate() {
-                                if (gm & lmask) == 0 || lig.components.get(idx_c) != Some(gc) {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if ok {
-                        matched = Some((count, lig.glyph.0));
-                        break;
-                    }
+    let mut pending_match: Option<(usize, u32)> = None;
+    if !buffer.have_output {
+        let (Some(cps), Some(masks)) = (
+            buffer.soa.codepoints.get(..len),
+            buffer.soa.masks.get(..len),
+        ) else {
+            return None;
+        };
+        while i < len && buffer.successful {
+            match match_short_ligature_at(
+                cps,
+                masks,
+                i,
+                len,
+                lmask,
+                digest,
+                digest_second,
+                &table,
+                false,
+            ) {
+                Ok(Some(m)) => {
+                    pending_match = Some(m);
+                    break;
                 }
+                Ok(None) => {
+                    i = i.wrapping_add(1);
+                }
+                Err(()) => return None,
             }
         }
+        if pending_match.is_none() {
+            return Some(false);
+        }
+    }
+    while i < len && buffer.successful {
+        let matched = if let Some(m) = pending_match.take() {
+            Some(m)
+        } else {
+            let (Some(cps), Some(masks)) = (
+                buffer.soa.codepoints.get(..len),
+                buffer.soa.masks.get(..len),
+            ) else {
+                return None;
+            };
+            match match_short_ligature_at(
+                cps,
+                masks,
+                i,
+                len,
+                lmask,
+                digest,
+                digest_second,
+                &table,
+                buffer.have_output,
+            ) {
+                Ok(m) => m,
+                Err(()) => return None,
+            }
+        };
         if let Some((count, lig_glyph)) = matched {
             if !buffer.have_output {
                 buffer.have_output = true;
@@ -14339,6 +14401,7 @@ fn apply_short_ligature_soa(
                     let lig_id = buffer.allocate_lig_id();
                     let total = u8::try_from(count & 0xFF).unwrap_or(0);
                     buffer.soa.set_lig_props_for_ligature_at(i, lig_id, total);
+                    buffer.scratch_flags |= scratch::HAS_LIG_PROPS;
                     if buffer.soa.general_category_at(i) == GeneralCategory::NonspacingMark {
                         buffer
                             .soa
@@ -17649,6 +17712,7 @@ mod class_cache_tests {
                 }
                 if use_lig_props {
                     b.soa.set_lig_props_for_ligature_at(0, 1, 2);
+                    b.scratch_flags |= scratch::HAS_LIG_PROPS;
                 }
                 b.digest.add_range(10, 12);
                 b.clean_tail = 6;
@@ -17837,6 +17901,148 @@ mod class_cache_tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0502_i2_has_lig_props_apply_short_ligature_and_clear_resets() -> Result<(), &'static str>
+    {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+        let mut gsub_vec = Vec::new();
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+        gsub_vec.extend([0, 4, 0, 0]);
+        gsub_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+        gsub_vec.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8]);
+        gsub_vec.extend([0, 0, 0, 1, 0, 0]);
+        gsub_vec.extend([0, 1, 0, 4]);
+        gsub_vec.extend([0, 4, 0, 0, 0, 1, 0, 8]);
+        gsub_vec.extend([0, 1, 0, 8, 0, 1, 0, 14]);
+        gsub_vec.extend([0, 1, 0, 1, 0, 10]);
+        gsub_vec.extend([0, 1, 0, 4]);
+        gsub_vec.extend([0, 20, 0, 2, 0, 11]);
+
+        let tables: [(&[u8; 4], &[u8]); 5] = [
+            (b"GSUB", &gsub_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(5u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 16]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            let off = u32::try_from(dir_end.saturating_add(body.len())).map_err(|_| "offset")?;
+            let len = u32::try_from(data.len()).map_err(|_| "len")?;
+            sfnt.extend(off.to_be_bytes());
+            sfnt.extend(len.to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        let stages = plan.map.stages.first().map_or(&[][..], Vec::as_slice);
+        let lookups = plan.map.lookups.first().map_or(&[][..], Vec::as_slice);
+        let mask = plan.map.global_mask;
+
+        let mut buf = Buffer::new();
+        let mut lc = LazyLayoutCache::new();
+        lc.warm = true;
+        lc.sync_tables(
+            plan.layout.font_serial,
+            plan.layout.gsub.lookup_count(),
+            plan.layout.gpos.lookup_count(),
+            plan.layout.gdef.mark_set_count(),
+        );
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+
+        let load_glyphs = |b: &mut Buffer, cps: &[u32]| {
+            b.clear();
+            for (idx_c, &cp) in cps.iter().enumerate() {
+                b.add(cp, u32::try_from(idx_c).unwrap_or(0));
+            }
+            if let Some(masks) = b.soa.masks.get_mut(..cps.len()) {
+                masks.fill(mask);
+            }
+            b.update_digest();
+            b.clean_tail = cps.len();
+        };
+
+        // 1. Warm run through `apply_short_warm_gsub` populates lazy subtable cache and sets
+        // `HAS_LIG_PROPS` via `ligate_input`; `Buffer::clear()` clears `HAS_LIG_PROPS`.
+        load_glyphs(&mut buf, &[10, 11]);
+        apply_short_warm_gsub::<false>(&plan, &sf, &mut buf, stages, lookups);
+        assert_eq!(buf.soa.codepoints.get(..buf.len), Some(&[20][..]));
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        buf.clear();
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        let (sub_start, digest, digest_second) = buf
+            .lazy_cache
+            .as_deref()
+            .and_then(|c| c.gsub.first())
+            .and_then(|o| o.as_ref())
+            .map(|e| (e.sub_start as usize, e.digest, e.digest_second))
+            .ok_or("missing gsub cache")?;
+
+        // 2. Prefix-miss only input returns `Some(false)` and keeps `HAS_LIG_PROPS == 0`.
+        load_glyphs(&mut buf, &[9, 9, 9]);
+        assert_eq!(
+            apply_short_ligature_soa(&plan, &mut buf, sub_start, mask, digest, digest_second,),
+            Some(false)
+        );
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        // 3. Prefix miss then ligature match (`!have_output` scan -> `pending_match` -> output loop)
+        // returns `Some(true)` and sets `HAS_LIG_PROPS`.
+        load_glyphs(&mut buf, &[9, 10, 11]);
+        assert_eq!(
+            apply_short_ligature_soa(&plan, &mut buf, sub_start, mask, digest, digest_second,),
+            Some(true)
+        );
+        assert_eq!(buf.soa.codepoints.get(..buf.len), Some(&[9, 20][..]));
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+
+        // 4. With `HAS_LIG_PROPS` already set, `apply_short_ligature_soa` bails with `None`.
+        assert_eq!(buf.len, 2);
+        assert_eq!(
+            apply_short_ligature_soa(&plan, &mut buf, sub_start, mask, digest, digest_second,),
+            None
+        );
+
+        // 5. `Buffer::clear()` resets `HAS_LIG_PROPS`, restoring the `apply_short_ligature_soa` fast path.
+        load_glyphs(&mut buf, &[10, 11]);
+        assert_eq!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
+        assert_eq!(
+            apply_short_ligature_soa(&plan, &mut buf, sub_start, mask, digest, digest_second,),
+            Some(true)
+        );
+        assert_ne!(buf.scratch_flags & scratch::HAS_LIG_PROPS, 0);
         Ok(())
     }
 

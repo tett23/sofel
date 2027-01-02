@@ -1388,7 +1388,8 @@ fn substitute_pre_short_cached_inner<
                 .or(gdef.glyph_class_index.as_ref());
             let mark_index = lc_box.gdef_mark_attach.as_ref().and_then(|o| o.as_ref());
             let ascii_cmap = &mut lc_box.ascii_cmap;
-            let wide_cmap = &mut lc_box.wide_cmap;
+            let wide_cmap = crate::buffer::LazyLayoutCache::ensure_wide_cmap(&mut lc_box.wide_cmap);
+            let no_mark_attach = mark_index.is_none() && mark_def.is_none();
             while done < len && !aborted {
                 let mut swap_at: Option<usize> = None;
                 {
@@ -1417,7 +1418,7 @@ fn substitute_pre_short_cached_inner<
                                 aborted = true;
                                 break;
                             }
-                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
+                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts_wide(
                                 ascii_cmap,
                                 wide_cmap,
                                 orig_cp,
@@ -1435,7 +1436,7 @@ fn substitute_pre_short_cached_inner<
                                         1 => gprops::BASE_GLYPH,
                                         2 => gprops::LIGATURE,
                                         3 => {
-                                            if mark_index.is_none() && mark_def.is_none() {
+                                            if no_mark_attach {
                                                 gprops::MARK
                                             } else {
                                                 let attach = match mark_index {
@@ -1482,7 +1483,7 @@ fn substitute_pre_short_cached_inner<
         }
     } else {
         let ascii_cmap = &mut lc.ascii_cmap;
-        let wide_cmap = &mut lc.wide_cmap;
+        let wide_cmap = crate::buffer::LazyLayoutCache::ensure_wide_cmap(&mut lc.wide_cmap);
         let soa = &mut buffer.soa;
         if let (Some(cps), Some(gps), Some(colds)) = (
             soa.codepoints.get_mut(..len),
@@ -1515,7 +1516,7 @@ fn substitute_pre_short_cached_inner<
                             {
                                 break;
                             }
-                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
+                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts_wide(
                                 ascii_cmap,
                                 wide_cmap,
                                 orig_cp,
@@ -1558,7 +1559,7 @@ fn substitute_pre_short_cached_inner<
                             {
                                 break;
                             }
-                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
+                            let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts_wide(
                                 ascii_cmap,
                                 wide_cmap,
                                 orig_cp,
@@ -1609,7 +1610,7 @@ fn substitute_pre_short_cached_inner<
                         {
                             break;
                         }
-                        let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
+                        let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts_wide(
                             ascii_cmap,
                             wide_cmap,
                             orig_cp,
@@ -1646,7 +1647,7 @@ fn substitute_pre_short_cached_inner<
                     {
                         break;
                     }
-                    let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts(
+                    let Some(g) = crate::buffer::LazyLayoutCache::nominal_glyph_parts_wide(
                         ascii_cmap,
                         wide_cmap,
                         orig_cp,
