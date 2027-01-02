@@ -1,6 +1,6 @@
 # ADR 0498: 形式 3 連鎖文脈のパース前絞込み、カバレッジ範囲括り出し、列ロード括り出し、および圧縮連鎖境界判定
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-02
 Tags: shape, performance
 
