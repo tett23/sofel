@@ -1553,6 +1553,8 @@ fn build_lazy_gsub_entry<'a>(
             1u8
         } else if eff_type == gsub_view::MULTIPLE {
             2u8
+        } else if eff_type == gsub_view::LIGATURE {
+            3u8
         } else {
             u8::MAX
         };
@@ -12487,10 +12489,7 @@ fn apply_present_inner<'a, const TABLE: usize, const TRACK_UNSAFE: bool>(
                         };
                         entry = built;
                     }
-                    if !TRACK_UNSAFE
-                        && !entry.digest_second.may_intersect(&c.buffer.digest)
-                        && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
-                    {
+                    if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
                         continue;
                     }
                     let props = if gpos_no_marks {
@@ -12568,10 +12567,235 @@ struct ShortWarmHit {
     index: usize,
     props: u32,
     reverse: bool,
+    simple_type: u8,
     digest: Digest,
+    digest_second: Digest,
     sub_start: usize,
     sub_len: usize,
     use_rules: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_short_ligature_soa(
+    plan: &ShapePlan<'_>,
+    buffer: &mut Buffer,
+    sub_start: usize,
+    lmask: Mask,
+    digest: Digest,
+    digest_second: Digest,
+) -> Option<bool> {
+    let len = buffer.len;
+    if len == 0 || lmask == 0 || !buffer.successful {
+        return Some(false);
+    }
+    if buffer
+        .soa
+        .cold
+        .get(..len)
+        .is_none_or(|colds| colds.iter().any(|c| c.lig_props != 0))
+    {
+        return None;
+    }
+    let slice = buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.subtables.get(sub_start))
+        .map(LazySubMeta::from_cache)
+        .and_then(|m| m.raw_slice(plan.layout.gsub.raw_bytes))?;
+    let Ok(SubstSubtable::Ligature {
+        coverage,
+        ligature_sets,
+    }) = gsub_view::parse(gsub_view::LIGATURE, slice)
+    else {
+        return None;
+    };
+    let mut i = 0usize;
+    while i < len && buffer.successful {
+        let cp = buffer.soa.codepoints.get(i).copied().unwrap_or(0);
+        let mask = buffer.soa.masks.get(i).copied().unwrap_or(0);
+        let mut matched: Option<(usize, u32)> = None;
+        if (mask & lmask) != 0
+            && digest.may_have(cp)
+            && let Some(cov_idx) = coverage.get(GlyphId(cp))
+            && let Some(set) = usize::try_from(cov_idx)
+                .ok()
+                .and_then(|k| ligature_sets.get(k).ok().flatten())
+        {
+            let set_len = set.len();
+            let has_second = set_len > 1 && i.wrapping_add(1) < len;
+            let second_cp = if has_second {
+                buffer
+                    .soa
+                    .codepoints
+                    .get(i.wrapping_add(1))
+                    .copied()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let second_ok =
+                !has_second || digest_second.is_full() || digest_second.may_have(second_cp);
+            if second_ok {
+                for k in 0..set_len {
+                    let Some(lig) = set.get(k).ok().flatten() else {
+                        continue;
+                    };
+                    let comp_len = lig.components.len();
+                    if has_second && comp_len > 0 && lig.components.get(0) != Some(second_cp) {
+                        continue;
+                    }
+                    let count = comp_len.wrapping_add(1);
+                    if count == 1 && !buffer.have_output {
+                        return None;
+                    }
+                    if count > MAX_CONTEXT_LENGTH {
+                        continue;
+                    }
+                    let match_end = i.wrapping_add(count);
+                    if match_end > len {
+                        continue;
+                    }
+                    let mut ok = true;
+                    if count > 1 {
+                        let start = i.wrapping_add(1);
+                        let (Some(cps), Some(masks)) = (
+                            buffer.soa.codepoints.get(start..match_end),
+                            buffer.soa.masks.get(start..match_end),
+                        ) else {
+                            continue;
+                        };
+                        if lig.components.width() == 2 {
+                            let chunks = lig.components.data().as_chunks::<2>().0;
+                            for ((&bytes, &gc), &gm) in
+                                chunks.iter().zip(cps.iter()).zip(masks.iter())
+                            {
+                                if (gm & lmask) == 0 || gc != u32::from(u16::from_be_bytes(bytes)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            for (idx_c, (&gc, &gm)) in cps.iter().zip(masks.iter()).enumerate() {
+                                if (gm & lmask) == 0 || lig.components.get(idx_c) != Some(gc) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ok {
+                        matched = Some((count, lig.glyph.0));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some((count, lig_glyph)) = matched {
+            if !buffer.have_output {
+                buffer.have_output = true;
+                buffer.have_separate_output = false;
+                buffer.out_len = i;
+                buffer.idx = i;
+            }
+            let match_end = i.wrapping_add(count);
+            let mut klass = 0u16;
+            if count > 1 {
+                buffer.merge_clusters(i, match_end);
+                let mut is_base_ligature = buffer.soa.is_base_glyph_at(i);
+                let mut is_mark_ligature = buffer.soa.is_mark_at(i);
+                for p in i.wrapping_add(1)..match_end {
+                    if !buffer.soa.is_mark_at(p) {
+                        is_base_ligature = false;
+                        is_mark_ligature = false;
+                        break;
+                    }
+                }
+                let is_ligature = !is_base_ligature && !is_mark_ligature;
+                if is_ligature {
+                    klass = gprops::LIGATURE;
+                    let lig_id = buffer.allocate_lig_id();
+                    let total = u8::try_from(count & 0xFF).unwrap_or(0);
+                    buffer.soa.set_lig_props_for_ligature_at(i, lig_id, total);
+                    if buffer.soa.general_category_at(i) == GeneralCategory::NonspacingMark {
+                        buffer
+                            .soa
+                            .set_general_category_at(i, GeneralCategory::OtherLetter);
+                    }
+                }
+            }
+            buffer.digest.add(lig_glyph);
+            let gdef = &plan.layout.gdef;
+            let has_classes = gdef.has_glyph_classes();
+            let gdef_props = if has_classes {
+                if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+                    if !lc.tables_synced || lc.layout_serial() != plan.layout.font_serial {
+                        lc.sync_gdef_key(plan.layout.font_serial, gdef.mark_set_count());
+                    }
+                    if lc.warm && (lc.gdef_glyph_classes.is_none() || lc.gdef_mark_attach.is_none())
+                    {
+                        lc.ensure_gdef_classes(gdef);
+                    }
+                    lc.gdef_glyph_props(gdef, lig_glyph)
+                } else {
+                    gdef.glyph_props(lig_glyph)
+                }
+            } else {
+                0
+            };
+            let mut gp = buffer.soa.glyph_props.get(i).copied().unwrap_or(0) | gprops::SUBSTITUTED;
+            if count > 1 {
+                gp = (gp | gprops::LIGATED) & !gprops::MULTIPLIED;
+            }
+            let new_gp = if has_classes {
+                (gp & gprops::PRESERVE) | gdef_props
+            } else if klass != 0 {
+                (gp & gprops::PRESERVE) | klass
+            } else {
+                gp
+            };
+            if let Some(slot) = buffer.soa.glyph_props.get_mut(i) {
+                *slot = new_gp;
+            }
+            if new_gp & gprops::MARK != 0 {
+                buffer.scratch_flags |= scratch::HAS_MARKS;
+            }
+            let out = buffer.out_len;
+            if out != i {
+                buffer.soa.copy_item(out, i);
+            }
+            if let Some(slot) = buffer.soa.codepoints.get_mut(out) {
+                *slot = lig_glyph;
+            }
+            buffer.out_len = out.wrapping_add(1);
+            buffer.idx = match_end;
+            i = match_end;
+        } else {
+            if buffer.have_output {
+                let out = buffer.out_len;
+                if out != i {
+                    buffer.soa.copy_item(out, i);
+                }
+                buffer.out_len = out.wrapping_add(1);
+                i = i.wrapping_add(1);
+                buffer.idx = i;
+            } else {
+                i = i.wrapping_add(1);
+            }
+        }
+    }
+    let changed = buffer.have_output;
+    if changed {
+        if buffer.successful {
+            buffer.len = buffer.out_len;
+        }
+        buffer.skip_links.reset();
+    }
+    buffer.have_output = false;
+    buffer.have_separate_output = false;
+    buffer.out_len = 0;
+    buffer.idx = 0;
+    buffer.clean_tail = buffer.len;
+    Some(changed)
 }
 
 #[inline(never)]
@@ -12592,7 +12816,6 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     if no_pause {
         let buf_masks = buffer_mask_union(buffer);
         let buf_digest = buffer.digest;
-        let has_default_ig = (buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0;
         let mut first_hit: Option<ShortWarmHit> = None;
         if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
             for (pos, lookup) in lookups.iter().enumerate() {
@@ -12612,10 +12835,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
                     };
                     entry = built;
                 }
-                if !TRACK_UNSAFE
-                    && !entry.digest_second.may_intersect(&buf_digest)
-                    && !has_default_ig
-                {
+                if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&buf_digest) {
                     continue;
                 }
                 first_hit = Some(ShortWarmHit {
@@ -12623,7 +12843,9 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
                     index,
                     props: entry.props,
                     reverse: entry.reverse,
+                    simple_type: entry.simple_type,
                     digest: entry.digest,
+                    digest_second: entry.digest_second,
                     sub_start: entry.sub_start as usize,
                     sub_len: entry.sub_len as usize,
                     use_rules: entry.use_rules,
@@ -12637,6 +12859,36 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
         let Some(first_lookup) = lookups.get(hit.pos) else {
             return;
         };
+        let mut next_pos = hit.pos;
+        if !TRACK_UNSAFE
+            && hit.simple_type == 3
+            && hit.props == 0
+            && !hit.reverse
+            && hit.sub_len == 1
+            && first_lookup.mask == plan.map.global_mask
+            && !first_lookup.per_syllable
+            && (buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+            && apply_short_ligature_soa(
+                plan,
+                buffer,
+                hit.sub_start,
+                first_lookup.mask,
+                hit.digest,
+                hit.digest_second,
+            )
+            .is_some()
+        {
+            next_pos = hit.pos.wrapping_add(1);
+            loop {
+                let Some(lookup) = lookups.get(next_pos) else {
+                    return;
+                };
+                if (buf_masks & lookup.mask) != 0 {
+                    break;
+                }
+                next_pos = next_pos.wrapping_add(1);
+            }
+        }
         let mut c = ApplyContext::new(GSUB, plan, font, buffer);
         c.buffer.prepare_deferred_output();
         c.buffer.clean_tail = c.buffer.len;
@@ -12666,21 +12918,24 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
                 c.buffer.clean_tail = c.buffer.len;
             }
         };
-        c.lookup_index = hit.index;
-        c.set_lookup_mask(first_lookup.mask);
-        c.auto_zwj = first_lookup.auto_zwj;
-        c.auto_zwnj = first_lookup.auto_zwnj;
-        c.random = first_lookup.random;
-        c.per_syllable = first_lookup.per_syllable;
-        run_short_gsub(
-            &mut c,
-            hit.index,
-            hit.props,
-            hit.reverse,
-            hit.digest,
-            (hit.sub_start, hit.sub_len, hit.use_rules),
-        );
-        for lookup in lookups.get(hit.pos.wrapping_add(1)..).unwrap_or_default() {
+        if next_pos == hit.pos {
+            c.lookup_index = hit.index;
+            c.set_lookup_mask(first_lookup.mask);
+            c.auto_zwj = first_lookup.auto_zwj;
+            c.auto_zwnj = first_lookup.auto_zwnj;
+            c.random = first_lookup.random;
+            c.per_syllable = first_lookup.per_syllable;
+            run_short_gsub(
+                &mut c,
+                hit.index,
+                hit.props,
+                hit.reverse,
+                hit.digest,
+                (hit.sub_start, hit.sub_len, hit.use_rules),
+            );
+            next_pos = hit.pos.wrapping_add(1);
+        }
+        for lookup in lookups.get(next_pos..).unwrap_or_default() {
             if (buf_masks & lookup.mask) == 0 {
                 continue;
             }
@@ -12700,10 +12955,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
                 };
                 entry = built;
             }
-            if !TRACK_UNSAFE
-                && !entry.digest_second.may_intersect(&c.buffer.digest)
-                && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
-            {
+            if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
                 continue;
             }
             let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
@@ -12748,10 +13000,7 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
                 };
                 entry = built;
             }
-            if !TRACK_UNSAFE
-                && !entry.digest_second.may_intersect(&c.buffer.digest)
-                && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
-            {
+            if !TRACK_UNSAFE && !entry.digest_second.may_intersect(&c.buffer.digest) {
                 continue;
             }
             let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
@@ -12935,6 +13184,8 @@ struct ColdBufferUnique<M, const N: usize> {
     cps: [u32; N],
     masks: [M; N],
     len: usize,
+    cov_keys: [u32; 64],
+    cov_hits: [M; 64],
 }
 
 impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
@@ -12948,6 +13199,8 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
             cps: [0; N],
             masks: [M::ZERO; N],
             len: 0,
+            cov_keys: [0; 64],
+            cov_hits: [M::ZERO; 64],
         }
     }
 
@@ -12965,6 +13218,7 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
         self.buf_len = codepoints.len();
         self.min_cp = u32::MAX;
         self.max_cp = 0;
+        self.cov_keys.fill(0);
         if N > 32 && codepoints.len() > 32 {
             self.ensure_hashed(codepoints);
             return;
@@ -13034,6 +13288,39 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
             }
         }
         self.valid = true;
+    }
+
+    #[inline]
+    fn hit_mask_memo(&mut self, cov: &Coverage<'_>, base_addr: usize, active_props: M) -> M {
+        if cov.format() == 0 || cov.num_records() == 0 || self.len == 0 {
+            return M::ZERO;
+        }
+        if base_addr != 0
+            && let Some(rel) = cov
+                .data()
+                .as_ptr()
+                .addr()
+                .checked_sub(base_addr)
+                .and_then(|o| o.checked_add(1))
+                .and_then(|v| u32::try_from(v).ok())
+        {
+            let slot = ((rel as usize >> 1) ^ (rel as usize >> 7)) & 63;
+            if self.cov_keys.get(slot).copied() == Some(rel) {
+                return self
+                    .cov_hits
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(M::ZERO)
+                    .and(active_props);
+            }
+            let full = self.hit_mask(cov, M::range_mask(0, self.buf_len));
+            if let (Some(k), Some(v)) = (self.cov_keys.get_mut(slot), self.cov_hits.get_mut(slot)) {
+                *k = rel;
+                *v = full;
+            }
+            return full.and(active_props);
+        }
+        self.hit_mask(cov, active_props)
     }
 
     #[inline]
@@ -13208,7 +13495,8 @@ impl<M: ColdMask> ColdGlyphs<M> {
     fn hit_mask<const N: usize>(
         &self,
         cov: &Coverage<'_>,
-        unique_opt: Option<&ColdBufferUnique<M, N>>,
+        base_addr: usize,
+        unique_opt: &mut Option<ColdBufferUnique<M, N>>,
     ) -> M {
         if cov.format() == 0 || cov.num_records() == 0 {
             return M::ZERO;
@@ -13221,16 +13509,18 @@ impl<M: ColdMask> ColdGlyphs<M> {
                     M::ZERO
                 }
             }
-            Self::Unique { active_props } => {
-                unique_opt.map_or(M::ZERO, |unique| unique.hit_mask(cov, *active_props))
-            }
+            Self::Unique { active_props } => unique_opt.as_mut().map_or(M::ZERO, |unique| {
+                unique.hit_mask_memo(cov, base_addr, *active_props)
+            }),
         }
     }
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn prefilter_cold_forward_array<M: ColdMask, const N: usize>(
-    unique: &ColdBufferUnique<M, N>,
+    unique: &mut ColdBufferUnique<M, N>,
+    base_addr: usize,
     len: usize,
     mut hit_mask: M,
     arr: CoverageArray<'_>,
@@ -13244,7 +13534,11 @@ fn prefilter_cold_forward_array<M: ColdMask, const N: usize>(
         };
         let min_at = hit_mask.trailing_zeros();
         let offset = base_offset.wrapping_add(i);
-        let m = unique.hit_mask(&cov, M::range_mask(min_at.wrapping_add(offset), len));
+        let m = unique.hit_mask_memo(
+            &cov,
+            base_addr,
+            M::range_mask(min_at.wrapping_add(offset), len),
+        );
         if m.is_zero() {
             return M::ZERO;
         }
@@ -13261,6 +13555,7 @@ fn prefilter_cold_forward_array<M: ColdMask, const N: usize>(
 #[inline]
 fn prefilter_cold_chain_parts<M: ColdMask, const N: usize>(
     cps: &[u32],
+    base_addr: usize,
     unique_opt: &mut Option<ColdBufferUnique<M, N>>,
     mut hit_mask: M,
     backtrack: Option<CoverageArray<'_>>,
@@ -13295,7 +13590,8 @@ fn prefilter_cold_chain_parts<M: ColdMask, const N: usize>(
                 return M::ZERO;
             };
             let max_at = N.wrapping_sub(1).wrapping_sub(hit_mask.leading_zeros());
-            let m = unique.hit_mask(&cov, M::range_mask(0, max_at.saturating_sub(i)));
+            let m =
+                unique.hit_mask_memo(&cov, base_addr, M::range_mask(0, max_at.saturating_sub(i)));
             if m.is_zero() {
                 return M::ZERO;
             }
@@ -13310,7 +13606,9 @@ fn prefilter_cold_chain_parts<M: ColdMask, const N: usize>(
     if let Some(in_a) = in_arr
         && has_in_rest
     {
-        hit_mask = prefilter_cold_forward_array(unique, len, hit_mask, in_a, in_start, in_len, 0);
+        hit_mask = prefilter_cold_forward_array(
+            unique, base_addr, len, hit_mask, in_a, in_start, in_len, 0,
+        );
         if hit_mask.is_zero() {
             return M::ZERO;
         }
@@ -13318,7 +13616,8 @@ fn prefilter_cold_chain_parts<M: ColdMask, const N: usize>(
     if let Some(la) = lookahead
         && la_len > 0
     {
-        hit_mask = prefilter_cold_forward_array(unique, len, hit_mask, la, 0, la_len, in_len);
+        hit_mask =
+            prefilter_cold_forward_array(unique, base_addr, len, hit_mask, la, 0, la_len, in_len);
     }
     hit_mask
 }
@@ -13497,8 +13796,15 @@ fn refresh_cold_gsub_scratch<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N:
     }
     let can_prefilter = !c.buffer.have_separate_output && c.buffer.out_len == c.buffer.idx;
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let base_addr = c
+        .plan
+        .layout
+        .gsub
+        .raw_bytes
+        .map_or(0, |b| b.as_ptr().addr());
     collect_cold_gsub_subtables::<TRACK_UNSAFE, M, N>(
         raw,
+        base_addr,
         cps,
         rem_active,
         can_prefilter,
@@ -13812,6 +14118,7 @@ fn chain_fmt3_exceeds_len(data: &[u8], max_len: usize) -> bool {
 
 fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: usize>(
     raw: Lookup<'a>,
+    base_addr: usize,
     cps: &[u32],
     active_props: M,
     can_prefilter: bool,
@@ -13851,7 +14158,7 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
         let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
-        let hit_mask = glyphs.hit_mask(&cov, unique_opt.as_ref());
+        let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
             let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
                 continue;
@@ -13861,6 +14168,7 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
                     SubstSubtable::Context(SequenceContext::Coverages { coverages, .. }) => {
                         prefilter_cold_chain_parts(
                             cps,
+                            base_addr,
                             unique_opt,
                             hit_mask,
                             None,
@@ -13875,6 +14183,7 @@ fn collect_cold_gsub_subtables<'a, const TRACK_UNSAFE: bool, M: ColdMask, const 
                         ..
                     }) => prefilter_cold_chain_parts(
                         cps,
+                        base_addr,
                         unique_opt,
                         hit_mask,
                         Some(*backtrack),
@@ -13935,9 +14244,16 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
     }
     let len = c.buffer.len.min(N);
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let base_addr = c
+        .plan
+        .layout
+        .gsub
+        .raw_bytes
+        .map_or(0, |b| b.as_ptr().addr());
     let (union_hit_mask, skipped_any, has_context) =
         collect_cold_gsub_subtables::<TRACK_UNSAFE, M, N>(
             raw,
+            base_addr,
             cps,
             active_props,
             true,
@@ -14011,6 +14327,12 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
     let is_ext = raw_ty == gpos_view::EXTENSION;
     let len = c.buffer.len.min(N);
     let cps = c.buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let base_addr = c
+        .plan
+        .layout
+        .gpos
+        .raw_bytes
+        .map_or(0, |b| b.as_ptr().addr());
     let glyphs = ColdGlyphs::from_active(cps, active_props, unique_opt);
     let mut union_hit_mask = M::ZERO;
     let mut pos = 0usize;
@@ -14036,7 +14358,7 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
         let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
-        let hit_mask = glyphs.hit_mask(&cov, unique_opt.as_ref());
+        let hit_mask = glyphs.hit_mask(&cov, base_addr, unique_opt);
         if !hit_mask.is_zero() {
             let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
                 continue;
@@ -14046,6 +14368,7 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
                     PosSubtable::Context(SequenceContext::Coverages { coverages, .. }) => {
                         prefilter_cold_chain_parts(
                             cps,
+                            base_addr,
                             unique_opt,
                             hit_mask,
                             None,
@@ -14060,6 +14383,7 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
                         ..
                     }) => prefilter_cold_chain_parts(
                         cps,
+                        base_addr,
                         unique_opt,
                         hit_mask,
                         Some(*backtrack),
@@ -14547,10 +14871,7 @@ fn apply_map_fallback_cold<const TRACK_UNSAFE: bool, M: ColdMask, const N: usize
                     accel_built = built.accel_built;
                 }
                 let _ = accel_built;
-                if !TRACK_UNSAFE
-                    && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0)
-                    && !digest_second.may_intersect(&c.buffer.digest)
-                {
+                if !TRACK_UNSAFE && !digest_second.may_intersect(&c.buffer.digest) {
                     continue;
                 }
                 c.lookup_index = index;
@@ -14898,6 +15219,336 @@ mod class_cache_tests {
             empty_list,
             &empty_masks,
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn adr0491_i3_short_ligature_soa_max_ops_parity() -> Result<(), &'static str> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = [1u8, 0xF4, 0, 0];
+        let maxp = [0u8, 0, 0x50, 0, 0, 30];
+        let mut gsub_vec = Vec::new();
+        // Header (10): ScriptList@10, FeatureList@30, LookupList@44
+        gsub_vec.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+        // @10 ScriptList (20 bytes): count=1, DFLT->8 (Script@18): defLang=4 (Lang@22), langCount=0; LangSys: 0,0, 0xFFFF, count=1, feat=0
+        gsub_vec.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]); // @10..18
+        gsub_vec.extend([0, 4, 0, 0]); // @18..22 Script: defLangOff=4, langSysCount=0
+        gsub_vec.extend([0, 0, 255, 255, 0, 1, 0, 0]); // @22..30 LangSys
+        // @30 FeatureList (14 bytes): count=1, liga->8 (Feature@38): params=0, count=1, lookup=0
+        gsub_vec.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8]); // @30..38
+        gsub_vec.extend([0, 0, 0, 1, 0, 0]); // @38..44
+        // @44 LookupList: count=1, off[0]=4 (Lookup@48)
+        gsub_vec.extend([0, 1, 0, 4]); // @44..48
+        // @48 Lookup: type=4, flag=0, count=1, off[0]=8 (Subtable@56)
+        gsub_vec.extend([0, 4, 0, 0, 0, 1, 0, 8]); // @48..56
+        // @56 LigatureSubstFormat1: fmt=1, covOff=8 (Cov@64), ligSetCount=1, off[0]=14 (LigSet@70)
+        gsub_vec.extend([0, 1, 0, 8, 0, 1, 0, 14]); // @56..64
+        // @64 CoverageFormat1: fmt=1, count=1, glyph=10
+        gsub_vec.extend([0, 1, 0, 1, 0, 10]); // @64..70
+        // @70 LigatureSet: count=1, off[0]=4 (Lig@74)
+        gsub_vec.extend([0, 1, 0, 4]); // @70..74
+        // @74 Ligature: ligGlyph=20, compCount=2, comp[0]=11
+        gsub_vec.extend([0, 20, 0, 2, 0, 11]); // @74..80
+
+        let tables: [(&[u8; 4], &[u8]); 5] = [
+            (b"GSUB", &gsub_vec),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(5u16.to_be_bytes());
+        sfnt.extend([0, 64, 0, 2, 0, 16]);
+        let mut body = Vec::new();
+        let dir_end = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            let off = u32::try_from(dir_end.saturating_add(body.len())).map_err(|_| "offset")?;
+            let len = u32::try_from(data.len()).map_err(|_| "len")?;
+            sfnt.extend(off.to_be_bytes());
+            sfnt.extend(len.to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        let stages = plan.map.stages.first().map_or(&[][..], Vec::as_slice);
+        let lookups = plan.map.lookups.first().map_or(&[][..], Vec::as_slice);
+        let mask = plan.map.global_mask;
+
+        for initial_ops in -1..=6 {
+            let setup = |max_ops: i32| -> Result<Buffer, &'static str> {
+                let mut b = Buffer::new();
+                assert!(b.ensure(6));
+                b.len = 6;
+                if let Some(cps) = b.soa.codepoints.get_mut(..6) {
+                    cps.copy_from_slice(&[10, 11, 10, 11, 10, 11]);
+                }
+                if let Some(cls) = b.soa.clusters.get_mut(..6) {
+                    cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+                }
+                if let Some(masks) = b.soa.masks.get_mut(..6) {
+                    masks.fill(mask);
+                }
+                b.digest.add_range(10, 12);
+                b.clean_tail = 6;
+                b.max_ops = max_ops;
+                let mut lc = LazyLayoutCache::new();
+                lc.warm = true;
+                lc.sync_tables(
+                    plan.layout.font_serial,
+                    plan.layout.gsub.lookup_count(),
+                    plan.layout.gpos.lookup_count(),
+                    plan.layout.gdef.mark_set_count(),
+                );
+                b.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                Ok(b)
+            };
+            let mut b_fast = setup(initial_ops)?;
+            let mut b_slow = setup(initial_ops)?;
+            apply_short_warm_gsub::<false>(&plan, &sf, &mut b_fast, stages, lookups);
+            apply_short_warm_gsub::<true>(&plan, &sf, &mut b_slow, stages, lookups);
+            assert_eq!(b_fast.successful, b_slow.successful, "ops={initial_ops}");
+            assert_eq!(b_fast.max_ops, b_slow.max_ops, "ops={initial_ops}");
+            assert_eq!(b_fast.len, b_slow.len, "ops={initial_ops}");
+            assert_eq!(
+                b_fast.soa.codepoints.get(..b_fast.len),
+                b_slow.soa.codepoints.get(..b_slow.len),
+                "ops={initial_ops}"
+            );
+            assert_eq!(
+                b_fast.soa.clusters.get(..b_fast.len),
+                b_slow.soa.clusters.get(..b_slow.len),
+                "ops={initial_ops}"
+            );
+        }
+
+        // 2. Partial buffer-side mask mismatch (`global_mask` on lookup, `0` on index 2..=3)
+        // and `lig_props != 0` fallback must both match `apply_short_warm_gsub::<true>`.
+        for use_lig_props in [false, true] {
+            let setup_edge = || -> Result<Buffer, &'static str> {
+                let mut b = Buffer::new();
+                assert!(b.ensure(6));
+                b.len = 6;
+                if let Some(cps) = b.soa.codepoints.get_mut(..6) {
+                    cps.copy_from_slice(&[10, 11, 10, 11, 10, 11]);
+                }
+                if let Some(cls) = b.soa.clusters.get_mut(..6) {
+                    cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+                }
+                if let Some(masks) = b.soa.masks.get_mut(..6) {
+                    masks.copy_from_slice(&[mask, mask, 0, 0, mask, mask]);
+                }
+                if use_lig_props {
+                    b.soa.set_lig_props_for_ligature_at(0, 1, 2);
+                }
+                b.digest.add_range(10, 12);
+                b.clean_tail = 6;
+                let mut lc = LazyLayoutCache::new();
+                lc.warm = true;
+                lc.sync_tables(
+                    plan.layout.font_serial,
+                    plan.layout.gsub.lookup_count(),
+                    plan.layout.gpos.lookup_count(),
+                    plan.layout.gdef.mark_set_count(),
+                );
+                b.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                Ok(b)
+            };
+            let mut b_fast = setup_edge()?;
+            let mut b_slow = setup_edge()?;
+            apply_short_warm_gsub::<false>(&plan, &sf, &mut b_fast, stages, lookups);
+            apply_short_warm_gsub::<true>(&plan, &sf, &mut b_slow, stages, lookups);
+            assert_eq!(b_fast.len, b_slow.len, "lig_props={use_lig_props}");
+            assert_eq!(
+                b_fast.soa.codepoints.get(..b_fast.len),
+                b_slow.soa.codepoints.get(..b_slow.len),
+                "lig_props={use_lig_props}"
+            );
+            assert_eq!(
+                b_fast.soa.glyph_props.get(..b_fast.len),
+                b_slow.soa.glyph_props.get(..b_slow.len),
+                "lig_props={use_lig_props}"
+            );
+            assert_eq!(
+                b_fast
+                    .soa
+                    .cold
+                    .get(..b_fast.len)
+                    .map(|s| s.iter().map(|c| c.lig_props).collect::<Vec<_>>()),
+                b_slow
+                    .soa
+                    .cold
+                    .get(..b_slow.len)
+                    .map(|s| s.iter().map(|c| c.lig_props).collect::<Vec<_>>()),
+                "lig_props={use_lig_props}"
+            );
+        }
+
+        // 3. `count == 1` (`compCount == 1`) ligature fallback (standalone & mixed) +
+        //    `NonspacingMark -> OtherLetter` promotion without GDEF.
+        {
+            let mut gsub_1c = Vec::new();
+            // Header (10): ScriptList@10, FeatureList@30, LookupList@44
+            gsub_1c.extend([0, 1, 0, 0, 0, 10, 0, 30, 0, 44]);
+            gsub_1c.extend([0, 1, b'D', b'F', b'L', b'T', 0, 8]);
+            gsub_1c.extend([0, 4, 0, 0]);
+            gsub_1c.extend([0, 0, 255, 255, 0, 1, 0, 0]);
+            gsub_1c.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8]);
+            gsub_1c.extend([0, 0, 0, 1, 0, 0]);
+            gsub_1c.extend([0, 1, 0, 4]); // @44 LookupList
+            gsub_1c.extend([0, 4, 0, 0, 0, 1, 0, 8]); // @48 Lookup type 4
+            // @56 LigatureSubstFormat1: cov@10, 2 sets: set0@18, set1@32
+            gsub_1c.extend([0, 1, 0, 10, 0, 2, 0, 18, 0, 32]); // @56..66
+            // @66 CoverageFormat1: count=2, glyphs=[10, 12]
+            gsub_1c.extend([0, 1, 0, 2, 0, 10, 0, 12]); // @66..74
+            // @74 LigSet 0 (glyph 10): count=1, off=4 -> Lig(ligGlyph=20, compCount=2, comp=[11])
+            gsub_1c.extend([0, 1, 0, 4, 0, 20, 0, 2, 0, 11]); // @74..84
+            // @84..88 pad 4 bytes so LigSet1 @88 (56+32=88)
+            gsub_1c.extend([0, 0, 0, 0]);
+            // @88 LigSet 1 (glyph 12): count=1, off=4 -> Lig(ligGlyph=25, compCount=1)
+            gsub_1c.extend([0, 1, 0, 4, 0, 25, 0, 1]); // @88..96
+
+            let tables_1c: [(&[u8; 4], &[u8]); 5] = [
+                (b"GSUB", &gsub_1c),
+                (b"head", &head),
+                (b"hhea", &hhea),
+                (b"hmtx", &hmtx),
+                (b"maxp", &maxp),
+            ];
+            let mut sfnt_1c = Vec::new();
+            sfnt_1c.extend(0x0001_0000u32.to_be_bytes());
+            sfnt_1c.extend(5u16.to_be_bytes());
+            sfnt_1c.extend([0, 64, 0, 2, 0, 16]);
+            let mut body_1c = Vec::new();
+            let dir_end_1c = 12usize.saturating_add(16usize.saturating_mul(tables_1c.len()));
+            for (tag, data) in tables_1c {
+                sfnt_1c.extend(tag);
+                sfnt_1c.extend(0u32.to_be_bytes());
+                let off = u32::try_from(dir_end_1c.saturating_add(body_1c.len()))
+                    .map_err(|_| "offset")?;
+                let len = u32::try_from(data.len()).map_err(|_| "len")?;
+                sfnt_1c.extend(off.to_be_bytes());
+                sfnt_1c.extend(len.to_be_bytes());
+                body_1c.extend_from_slice(data);
+                while !body_1c.len().is_multiple_of(4) {
+                    body_1c.push(0);
+                }
+            }
+            sfnt_1c.extend(body_1c);
+            let font_1c = sofel_font::Font::new(&sfnt_1c, 0).map_err(|_| "sfnt_1c")?;
+            let inst_1c = font_1c.default_instance();
+            let plan_1c = ShapePlan::new(
+                inst_1c,
+                crate::props::ResolvedProperties {
+                    direction: Direction::Ltr,
+                    script: None,
+                    language: None,
+                },
+                &[],
+            );
+            let sf_1c = ShapeFont::new(inst_1c, crate::Scale::unscaled(&font_1c), None, None, None);
+            let st_1c = plan_1c.map.stages.first().map_or(&[][..], Vec::as_slice);
+            let lk_1c = plan_1c.map.lookups.first().map_or(&[][..], Vec::as_slice);
+            let mk_1c = plan_1c.map.global_mask;
+
+            // Both standalone `count == 1` ([12, 12]), mixed `[10, 11, 12]`, and `[10(NSM), 11]`:
+            let seqs: [(&[u32], bool); 3] = [
+                (&[12, 12], false),
+                (&[10, 11, 12], false),
+                (&[10, 11], true),
+            ];
+            for (inp, first_nsm) in seqs {
+                let mk_buf = || -> Result<Buffer, &'static str> {
+                    let mut b = Buffer::new();
+                    assert!(b.ensure(inp.len()));
+                    b.len = inp.len();
+                    if let Some(cps) = b.soa.codepoints.get_mut(..inp.len()) {
+                        cps.copy_from_slice(inp);
+                    }
+                    if let Some(cls) = b.soa.clusters.get_mut(..inp.len()) {
+                        for (idx, c) in cls.iter_mut().enumerate() {
+                            *c = u32::try_from(idx).map_err(|_| "cls")?;
+                        }
+                    }
+                    if let Some(masks) = b.soa.masks.get_mut(..inp.len()) {
+                        masks.fill(mk_1c);
+                    }
+                    if first_nsm {
+                        b.soa
+                            .set_general_category_at(0, GeneralCategory::NonspacingMark);
+                    }
+                    b.digest.add_range(10, 13);
+                    b.clean_tail = inp.len();
+                    b.max_ops = 10;
+                    let mut lc = LazyLayoutCache::new();
+                    lc.warm = true;
+                    lc.sync_tables(
+                        plan_1c.layout.font_serial,
+                        plan_1c.layout.gsub.lookup_count(),
+                        plan_1c.layout.gpos.lookup_count(),
+                        plan_1c.layout.gdef.mark_set_count(),
+                    );
+                    b.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                    Ok(b)
+                };
+                let mut b_fast = mk_buf()?;
+                let mut b_slow = mk_buf()?;
+                apply_short_warm_gsub::<false>(&plan_1c, &sf_1c, &mut b_fast, st_1c, lk_1c);
+                apply_short_warm_gsub::<true>(&plan_1c, &sf_1c, &mut b_slow, st_1c, lk_1c);
+                assert_eq!(b_fast.len, b_slow.len, "inp={inp:?}");
+                assert_eq!(b_fast.max_ops, b_slow.max_ops, "inp={inp:?}");
+                assert_eq!(
+                    b_fast.soa.codepoints.get(..b_fast.len),
+                    b_slow.soa.codepoints.get(..b_slow.len),
+                    "inp={inp:?}"
+                );
+                assert_eq!(
+                    b_fast.soa.glyph_props.get(..b_fast.len),
+                    b_slow.soa.glyph_props.get(..b_slow.len),
+                    "inp={inp:?}"
+                );
+                assert_eq!(
+                    b_fast
+                        .soa
+                        .cold
+                        .get(..b_fast.len)
+                        .map(|s| s.iter().map(|c| c.lig_props).collect::<Vec<_>>()),
+                    b_slow
+                        .soa
+                        .cold
+                        .get(..b_slow.len)
+                        .map(|s| s.iter().map(|c| c.lig_props).collect::<Vec<_>>()),
+                    "inp={inp:?}"
+                );
+                if first_nsm {
+                    assert_eq!(
+                        b_fast.soa.general_category_at(0),
+                        GeneralCategory::OtherLetter
+                    );
+                }
+            }
+        }
         Ok(())
     }
 }
