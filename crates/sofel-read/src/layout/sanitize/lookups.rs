@@ -1081,20 +1081,55 @@ fn marks(data: &[u8], ty: u16, wide: bool, mark_lig_ok: bool, rem: &mut usize) -
 
 #[inline(never)]
 fn anchor_fmt3_devices(data: &[u8], hdr: &[u8; 10], mut rem: usize) -> (bool, usize) {
-    let mut check_dev = |off: u16| {
-        off == 0
-            || data.get(usize::from(off)..).is_some_and(|d| {
-                crate::device::Device::new(d).is_ok_and(|v| {
-                    if !matches!(v.delta_format(), 1..=3) {
-                        return true;
-                    }
-                    take_rem(&mut rem, v.data().len())
-                })
-            })
-    };
-    let ok = check_dev(u16::from_be_bytes([hdr[6], hdr[7]]))
-        && check_dev(u16::from_be_bytes([hdr[8], hdr[9]]));
-    (ok, rem)
+    let x_off = u16::from_be_bytes([hdr[6], hdr[7]]);
+    let y_off = u16::from_be_bytes([hdr[8], hdr[9]]);
+    let mut x_cost = 0usize;
+    if x_off != 0 {
+        let Some(d) = data.get(usize::from(x_off)..) else {
+            return (false, rem);
+        };
+        let Some(&[s0, s1, e0, e1, f0, f1]) = d.first_chunk::<6>() else {
+            return (false, rem);
+        };
+        let fmt = u16::from_be_bytes([f0, f1]);
+        if (1..=3).contains(&fmt) {
+            let needed = crate::device::size(
+                u16::from_be_bytes([s0, s1]),
+                u16::from_be_bytes([e0, e1]),
+                fmt,
+            );
+            if d.len() < needed || !take_rem(&mut rem, needed) {
+                return (false, rem);
+            }
+            x_cost = needed;
+        }
+    }
+    if y_off != 0 {
+        if y_off == x_off {
+            if x_cost != 0 && !take_rem(&mut rem, x_cost) {
+                return (false, rem);
+            }
+        } else {
+            let Some(d) = data.get(usize::from(y_off)..) else {
+                return (false, rem);
+            };
+            let Some(&[s0, s1, e0, e1, f0, f1]) = d.first_chunk::<6>() else {
+                return (false, rem);
+            };
+            let fmt = u16::from_be_bytes([f0, f1]);
+            if (1..=3).contains(&fmt) {
+                let needed = crate::device::size(
+                    u16::from_be_bytes([s0, s1]),
+                    u16::from_be_bytes([e0, e1]),
+                    fmt,
+                );
+                if d.len() < needed || !take_rem(&mut rem, needed) {
+                    return (false, rem);
+                }
+            }
+        }
+    }
+    (true, rem)
 }
 
 fn anchor_fmt3(data: &[u8], rem: &mut usize) -> bool {
@@ -1590,5 +1625,99 @@ mod adr0481_tests {
             &mut rem_unk_bad
         ));
         assert_eq!(rem_unk_bad, 1_000_000 - 8);
+    }
+}
+
+#[cfg(test)]
+mod adr0492_tests {
+    use super::*;
+
+    #[test]
+    fn adr0492_i2_anchor_fmt3_devices_budget_dedup_variation_and_short_device() {
+        // Anchor fmt 3 (10B header): fmt=3, x=0, y=0, x_off=10, y_off=10.
+        // Shared Device fmt=1 at offset 10: start=10, end=12, fmt=1 -> size = ((2>>3)+1)*2+6 = 8B.
+        #[rustfmt::skip]
+        let shared_dev: [u8; 18] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 10,
+            0, 10, 0, 12, 0, 1, 0x12, 0x34,
+        ];
+        let hdr: &[u8; 10] = shared_dev.first_chunk::<10>().unwrap_or(&[0; 10]);
+
+        // Duplicate x_off == y_off must deduct 8 twice (16 total).
+        let (ok, rem) = anchor_fmt3_devices(&shared_dev, hdr, 17);
+        assert!(ok);
+        assert_eq!(rem, 1);
+
+        // Exact boundary 16 fails on the second deduction (`take_rem` requires *rem > n).
+        let (ok, rem) = anchor_fmt3_devices(&shared_dev, hdr, 16);
+        assert!(!ok);
+        assert_eq!(rem, 0);
+
+        // VariationIndex (0x8000): 6-byte header valid, cost 0.
+        #[rustfmt::skip]
+        let var_idx: [u8; 16] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 10,
+            0, 0, 0, 1, 0x80, 0x00,
+        ];
+        let vhdr: &[u8; 10] = var_idx.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&var_idx, vhdr, 5);
+        assert!(ok);
+        assert_eq!(rem, 5);
+
+        // Malformed short VariationIndex (< 6 bytes) must fail.
+        let (ok, rem) = anchor_fmt3_devices(&var_idx[..15], vhdr, 100);
+        assert!(!ok);
+        assert_eq!(rem, 100);
+
+        // x_off valid (cost 8), y_off malformed short (< 6 bytes) -> fails after x_off deduction.
+        #[rustfmt::skip]
+        let x_ok_y_short: [u8; 22] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 18,
+            0, 10, 0, 12, 0, 1, 0x12, 0x34,
+            0, 10, 0, 12,
+        ];
+        let xhdr: &[u8; 10] = x_ok_y_short.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&x_ok_y_short, xhdr, 100);
+        assert!(!ok);
+        assert_eq!(rem, 92);
+
+        // x_off valid (cost 8), y_off valid Device (cost 10) -> budget 18 fails on y_off (`rem = 0`).
+        #[rustfmt::skip]
+        let x_ok_y_exhaust: [u8; 28] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 18,
+            0, 10, 0, 12, 0, 1, 0x12, 0x34,
+            0, 10, 0, 20, 0, 1, 0, 0, 0, 0,
+        ];
+        let ehdr: &[u8; 10] = x_ok_y_exhaust.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&x_ok_y_exhaust, ehdr, 18);
+        assert!(!ok);
+        assert_eq!(rem, 0);
+
+        // Device fmt=1..=3 with startSize > endSize: cost is 6B header only.
+        #[rustfmt::skip]
+        let start_gt_end: [u8; 16] = [
+            0, 3, 0, 0, 0, 0, 0, 10, 0, 0,
+            0, 20, 0, 10, 0, 2,
+        ];
+        let sge_hdr: &[u8; 10] = start_gt_end.first_chunk::<10>().unwrap_or(&[0; 10]);
+        let (ok, rem) = anchor_fmt3_devices(&start_gt_end, sge_hdr, 7);
+        assert!(ok);
+        assert_eq!(rem, 1);
+        let (ok, rem) = anchor_fmt3_devices(&start_gt_end, sge_hdr, 6);
+        assert!(!ok);
+        assert_eq!(rem, 0);
+
+        // Reserved deltaFormat (0 and 4): 6B boundary check only, cost 0.
+        for fmt in [0u16, 4] {
+            let [f0, f1] = fmt.to_be_bytes();
+            let reserved: [u8; 16] = [0, 3, 0, 0, 0, 0, 0, 10, 0, 10, 0, 10, 0, 20, f0, f1];
+            let rhdr: &[u8; 10] = reserved.first_chunk::<10>().unwrap_or(&[0; 10]);
+            let (ok, rem) = anchor_fmt3_devices(&reserved, rhdr, 1);
+            assert!(ok);
+            assert_eq!(rem, 1);
+            let (ok, rem) = anchor_fmt3_devices(&reserved[..15], rhdr, 10);
+            assert!(!ok);
+            assert_eq!(rem, 10);
+        }
     }
 }

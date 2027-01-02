@@ -11639,6 +11639,373 @@ fn apply_cursives(
     ret
 }
 
+#[inline(always)]
+fn cold_lig_id(cold: &[crate::buffer::ColdInfo], i: usize) -> u8 {
+    cold.get(i).map_or(0, |c| c.lig_props >> 5)
+}
+
+#[inline(always)]
+fn cold_lig_comp(cold: &[crate::buffer::ColdInfo], i: usize) -> u8 {
+    let lp = cold.get(i).map_or(0, |c| c.lig_props);
+    if lp & crate::buffer::IS_LIG_BASE != 0 {
+        0
+    } else {
+        lp & 0x0F
+    }
+}
+
+#[inline(always)]
+fn marks_go_together_cold(cold: &[crate::buffer::ColdInfo], mark: usize, on: usize) -> bool {
+    let (id1, id2) = (cold_lig_id(cold, mark), cold_lig_id(cold, on));
+    let (comp1, comp2) = (cold_lig_comp(cold, mark), cold_lig_comp(cold, on));
+    if id1 == id2 {
+        id1 == 0 || comp1 == comp2
+    } else {
+        (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
+    }
+}
+
+fn apply_known_marks(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    kind: Kept,
+) -> (bool, usize) {
+    let (word, bit) = (index >> 6, 1u64 << (index & 63));
+    let lmask = c.lookup_mask;
+    let lprops = c.lookup_props;
+    let plan = c.plan;
+    let b = &mut *c.buffer;
+    let len = b.len;
+    let mut ret = false;
+    if !b.successful
+        || c.per_syllable
+        || b.have_output
+        || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
+    {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let Ok(lookup_u16) = u16::try_from(index) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    if lookup_u16 >> 15 != 0 {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let lookup_prefix = (1u64 << 63) | (u64::from(lookup_u16) << 48);
+    let direction = b.direction;
+    let horizontal = direction.is_horizontal();
+    let cluster_level = b.cluster_level;
+    let (Some(lc), Some(cps), Some(gps), Some(cold), Some(clusters), Some(masks), Some(pos)) = (
+        b.lazy_cache.as_deref(),
+        b.soa.codepoints.get(..len),
+        b.soa.glyph_props.get(..len),
+        b.soa.cold.get(..len),
+        b.soa.clusters.get(..len),
+        b.soa.masks.get_mut(..len),
+        b.pos.v.get_mut(..len),
+    ) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    if lc.present.is_empty() || lc.glyph_lookups.get(GPOS).is_none() {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let col_len = lc.column_len.min(lc.column.len());
+    if lc.column_word != word || b.clean_tail < len || col_len < len {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let Some(ahead) = col_len.checked_sub(len) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    let Some(column) = lc.column.get(ahead..col_len) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    let avail = len
+        .min(column.len())
+        .min(cps.len())
+        .min(gps.len())
+        .min(cold.len())
+        .min(clusters.len())
+        .min(masks.len())
+        .min(pos.len());
+    if avail != len {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let (Some(column), Some(cps), Some(gps), Some(cold), Some(clusters), Some(masks), Some(pos)) = (
+        column.get(..avail),
+        cps.get(..avail),
+        gps.get(..avail),
+        cold.get(..avail),
+        clusters.get(..avail),
+        masks.get_mut(..avail),
+        pos.get_mut(..avail),
+    ) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    const UNSAFE_MARK_FLAGS: Mask = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+    const IGNORE_FLAGS_LOCAL: u32 = 0x000E;
+    let mark_slots = lc.pairs.raw_mark_slots();
+    let mut j = b.idx;
+    while let Some(&starts) = column.get(j) {
+        if starts & bit == 0 {
+            match column
+                .get(j.wrapping_add(1)..)
+                .and_then(|s| position(s, bit))
+            {
+                Some(k) => j = j.wrapping_add(1).wrapping_add(k),
+                None => {
+                    j = len;
+                    break;
+                }
+            }
+        }
+        let Some(&m1) = masks.get(j) else {
+            j = len;
+            break;
+        };
+        if m1 & lmask == 0 {
+            j = j.wrapping_add(1);
+            continue;
+        }
+        let mark_cp = cps.get(j).copied().unwrap_or(0);
+        if lprops != 0 {
+            let gp = gps.get(j).copied().unwrap_or(0);
+            if u32::from(gp) & lprops & IGNORE_FLAGS_LOCAL != 0
+                || (gp & gprops::MARK != 0
+                    && !check_glyph_property_soa_ready(plan, lc, mark_cp, gp, lprops))
+            {
+                j = j.wrapping_add(1);
+                continue;
+            }
+        }
+        let (on, component) = if kind == Kept::MarkMark {
+            let props = lprops & !IGNORE_FLAGS_LOCAL;
+            let found_on = if props == 0 {
+                if j == 0 {
+                    None
+                } else {
+                    let at = j.wrapping_sub(1);
+                    if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
+                        && (gps.get(at).copied().unwrap_or(0) & gprops::MARK) != 0
+                        && marks_go_together_cold(cold, j, at)
+                    {
+                        Some(at)
+                    } else {
+                        None
+                    }
+                }
+            } else {
+                let mut at = j;
+                let mut picked = None;
+                while at > 0 {
+                    at = at.wrapping_sub(1);
+                    let gp_at = gps.get(at).copied().unwrap_or(0);
+                    let cp_at = cps.get(at).copied().unwrap_or(0);
+                    if check_glyph_property_soa_ready(plan, lc, cp_at, gp_at, props) {
+                        if (masks.get(at).copied().unwrap_or(0) & lmask) != 0
+                            && (gp_at & gprops::MARK) != 0
+                            && marks_go_together_cold(cold, j, at)
+                        {
+                            picked = Some(at);
+                        }
+                        break;
+                    }
+                }
+                picked
+            };
+            let Some(on) = found_on else {
+                j = j.wrapping_add(1);
+                continue;
+            };
+            (on, 0u8)
+        } else {
+            let found_on = if j > 0 {
+                let at = j.wrapping_sub(1);
+                let gp_at = gps.get(at).copied().unwrap_or(0);
+                if (gp_at & gprops::MARK) == 0
+                    && (masks.get(at).copied().unwrap_or(0) & lmask) != 0
+                    && (gp_at & gprops::MULTIPLIED) == 0
+                {
+                    c.last_base = Some(at);
+                    c.last_base_until = j;
+                    Some(at)
+                } else {
+                    if c.last_base_until > j {
+                        c.last_base_until = 0;
+                        c.last_base = None;
+                    }
+                    let before = (c.last_base, c.last_base_until);
+                    let mut k = j;
+                    while k > c.last_base_until {
+                        let at = k.wrapping_sub(1);
+                        let gp_at = gps.get(at).copied().unwrap_or(0);
+                        if (gp_at & gprops::MARK) == 0
+                            && (masks.get(at).copied().unwrap_or(0) & lmask) != 0
+                        {
+                            if (gp_at & gprops::MULTIPLIED) != 0 && cold_lig_comp(cold, at) != 0 {
+                                (c.last_base, c.last_base_until) = before;
+                                b.idx = j;
+                                return (ret, KNOWN_FALLBACK);
+                            }
+                            c.last_base = Some(at);
+                            break;
+                        }
+                        k = at;
+                    }
+                    c.last_base_until = j;
+                    c.last_base
+                }
+            } else {
+                if c.last_base_until > 0 {
+                    c.last_base_until = 0;
+                    c.last_base = None;
+                }
+                c.last_base_until = 0;
+                None
+            };
+            let Some(on) = found_on else {
+                j = j.wrapping_add(1);
+                continue;
+            };
+            let component = if kind == Kept::MarkLig {
+                let id = cold_lig_id(cold, on);
+                if id != 0 && id == cold_lig_id(cold, j) {
+                    cold_lig_comp(cold, j)
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            (on, component)
+        };
+        let base_cp = cps.get(on).copied().unwrap_or(0);
+        let key = if (mark_cp | base_cp) >> 16 == 0 {
+            Some(
+                lookup_prefix
+                    | (u64::from(component) << 32)
+                    | (u64::from(mark_cp) << 16)
+                    | u64::from(base_cp),
+            )
+        } else {
+            None
+        };
+        let Some(r) = key.and_then(|k| pair_cache::PairCache::probe_mark_slice(mark_slots, k))
+        else {
+            b.idx = j;
+            return (ret, KNOWN_FALLBACK);
+        };
+        if let Some((x, y)) = r.offset {
+            b.broke = true;
+            let span = j.wrapping_add(1).wrapping_sub(on);
+            if span <= 255 {
+                if span == 2 {
+                    b.max_ops = b.max_ops.saturating_sub(2);
+                    if b.max_ops < 0 {
+                        b.successful = false;
+                    }
+                    if let Some(&[c0, c1]) = clusters.get(on..=j) {
+                        if c0 < c1 {
+                            if let Some(m) = masks.get_mut(j) {
+                                *m |= UNSAFE_MARK_FLAGS;
+                            }
+                        } else if c1 < c0
+                            && let Some(m) = masks.get_mut(on)
+                        {
+                            *m |= UNSAFE_MARK_FLAGS;
+                        }
+                    }
+                } else {
+                    b.max_ops = b
+                        .max_ops
+                        .saturating_sub(i32::try_from(span).unwrap_or(i32::MAX));
+                    if b.max_ops < 0 {
+                        b.successful = false;
+                    }
+                    if let (Some(c_slice), Some(m_slice)) =
+                        (clusters.get(on..=j), masks.get_mut(on..=j))
+                        && let (Some(&first_c), Some(&last_c)) = (c_slice.first(), c_slice.last())
+                    {
+                        let min_c = if cluster_level == ClusterLevel::Characters {
+                            c_slice.iter().fold(u32::MAX, |acc, &c| acc.min(c))
+                        } else {
+                            first_c.min(last_c)
+                        };
+                        if cluster_level == ClusterLevel::Characters
+                            || (min_c != first_c && min_c != last_c)
+                        {
+                            for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                                if c != min_c {
+                                    *m |= UNSAFE_MARK_FLAGS;
+                                }
+                            }
+                        } else if min_c == first_c {
+                            let mut k = c_slice.len();
+                            while k > 0 {
+                                k = k.wrapping_sub(1);
+                                if c_slice.get(k).copied() == Some(first_c) {
+                                    break;
+                                }
+                                if let Some(m) = m_slice.get_mut(k) {
+                                    *m |= UNSAFE_MARK_FLAGS;
+                                }
+                            }
+                        } else {
+                            for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                                if c == last_c {
+                                    break;
+                                }
+                                *m |= UNSAFE_MARK_FLAGS;
+                            }
+                        }
+                    }
+                }
+            }
+            let base_offset = match pos.get(on) {
+                Some(p)
+                    if (p.attach_type & super::gpos::ATTACH_TYPE_CURSIVE) == 0
+                        || p.attach_chain == 0 =>
+                {
+                    if horizontal {
+                        p.y_offset
+                    } else {
+                        p.x_offset
+                    }
+                }
+                Some(_) => super::gpos::resolve_cross_offset(pos, on, direction, false),
+                None => 0,
+            };
+            let chain = i64::try_from(on)
+                .unwrap_or(0)
+                .wrapping_sub(i64::try_from(j).unwrap_or(0));
+            if let Some(mark_pos) = pos.get_mut(j) {
+                match i16::try_from(chain) {
+                    Ok(ch) => {
+                        mark_pos.attach_chain = ch;
+                        mark_pos.attach_type = super::gpos::ATTACH_TYPE_MARK;
+                        mark_pos.x_offset = x;
+                        mark_pos.y_offset = y;
+                        if horizontal {
+                            mark_pos.y_offset = mark_pos.y_offset.saturating_add(base_offset);
+                        } else {
+                            mark_pos.x_offset = mark_pos.x_offset.saturating_add(base_offset);
+                        }
+                        b.scratch_flags |= scratch::HAS_GPOS_ATTACHMENT;
+                    }
+                    Err(_) => mark_pos.attach_chain = 0,
+                }
+            }
+            ret = true;
+            j = j.wrapping_add(1);
+            if !b.successful {
+                break;
+            }
+        } else {
+            j = j.wrapping_add(1);
+        }
+    }
+    b.idx = j;
+    (ret, KNOWN_DONE)
+}
+
 /// `apply_forward` of a lookup of marks whose offsets the pair cache keeps.
 fn apply_marks(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
@@ -11649,7 +12016,28 @@ fn apply_marks(
     c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match::<true>(c, index, digest) {
+    let can_known_marks = !c.per_syllable
+        && !c.buffer.have_output
+        && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+        && u16::try_from(index).is_ok_and(|u| u >> 15 == 0)
+        && c.buffer
+            .lazy_cache
+            .as_deref()
+            .is_some_and(|lc| lc.column_word == (index >> 6));
+    loop {
+        if can_known_marks {
+            let (applied_known, stop) = apply_known_marks(c, index, kind);
+            ret |= applied_known;
+            if stop == KNOWN_DONE {
+                break;
+            }
+        }
+        if !c.buffer.successful
+            || c.buffer.idx >= c.buffer.len
+            || !advance_to_next_match::<true>(c, index, digest)
+        {
+            break;
+        }
         let idx = c.buffer.idx;
         let mark = c.buffer.soa.codepoint_at(idx);
         let key = match super::gpos::mark_target(c, kind) {
@@ -15549,6 +15937,163 @@ mod class_cache_tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0492_i1_apply_known_marks_max_ops_and_cursive_parent_parity() -> Result<(), &'static str>
+    {
+        let sfnt = minimal_test_sfnt()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+
+        for cl in [
+            ClusterLevel::MonotoneGraphemes,
+            ClusterLevel::MonotoneCharacters,
+            ClusterLevel::Characters,
+            ClusterLevel::Graphemes,
+        ] {
+            for max_ops in -1..=6i32 {
+                for cursive_parent in [false, true] {
+                    let mk_buf = |known: bool| -> Result<Buffer, &'static str> {
+                        let mut buf = Buffer::new();
+                        assert!(buf.ensure(4));
+                        buf.len = 4;
+                        buf.cluster_level = cl;
+                        buf.max_ops = max_ops;
+                        if let Some(cps) = buf.soa.codepoints.get_mut(..4) {
+                            cps.copy_from_slice(&[10, 20, 21, 10]);
+                        }
+                        if let Some(gps) = buf.soa.glyph_props.get_mut(..4) {
+                            gps.copy_from_slice(&[
+                                gprops::BASE_GLYPH,
+                                gprops::MARK,
+                                gprops::MARK,
+                                gprops::BASE_GLYPH,
+                            ]);
+                        }
+                        if let Some(cls) = buf.soa.clusters.get_mut(..4) {
+                            cls.copy_from_slice(&[2, 0, 1, 3]);
+                        }
+                        if let Some(masks) = buf.soa.masks.get_mut(..4) {
+                            masks.fill(0x80);
+                        }
+                        if let Some(p0) = buf.pos.v.get_mut(0) {
+                            p0.y_offset = 15;
+                            if cursive_parent {
+                                p0.attach_type = super::super::gpos::ATTACH_TYPE_CURSIVE;
+                                p0.attach_chain = 3;
+                            }
+                        }
+                        if let Some(p3) = buf.pos.v.get_mut(3) {
+                            p3.y_offset = 40;
+                        }
+                        buf.clean_tail = 4;
+                        let mut lc = LazyLayoutCache::new();
+                        lc.warm = true;
+                        lc.glyph_lookups[GPOS].activate(&[6]);
+                        lc.present = alloc::vec![6];
+                        lc.column = alloc::vec![0, 1, 1, 0];
+                        lc.column_len = 4;
+                        lc.column_word = if known { 0 } else { usize::MAX };
+                        let k1 = pair_cache::mark_key(0, 20, 10, 0).ok_or("k1")?;
+                        let k2 = pair_cache::mark_key(0, 21, 10, 0).ok_or("k2")?;
+                        lc.pairs.put_mark(
+                            k1,
+                            MarkResult {
+                                offset: Some((10, 20)),
+                            },
+                        );
+                        lc.pairs.put_mark(
+                            k2,
+                            MarkResult {
+                                offset: Some((5, -10)),
+                            },
+                        );
+                        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                        Ok(buf)
+                    };
+
+                    let mut b_known = mk_buf(true)?;
+                    let mut b_slow = mk_buf(false)?;
+                    let applied_known = {
+                        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_known);
+                        ctx.set_lookup_mask(0x80);
+                        apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+                    };
+                    let applied_slow = {
+                        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_slow);
+                        ctx.set_lookup_mask(0x80);
+                        apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+                    };
+                    assert_eq!(applied_known, applied_slow);
+                    assert_eq!(b_known.successful, b_slow.successful);
+                    assert_eq!(b_known.max_ops, b_slow.max_ops);
+                    assert_eq!(b_known.broke, b_slow.broke);
+                    assert_eq!(b_known.scratch_flags, b_slow.scratch_flags);
+                    assert_eq!(b_known.soa.masks.get(..4), b_slow.soa.masks.get(..4));
+                    assert_eq!(b_known.pos.v.get(..4), b_slow.pos.v.get(..4));
+                }
+            }
+        }
+
+        // Verify `have_output == true` bypasses `apply_known_marks` cleanly.
+        let mk_have_out = |known_col: bool| -> Result<Buffer, &'static str> {
+            let mut buf = Buffer::new();
+            assert!(buf.ensure(2));
+            buf.len = 2;
+            buf.have_output = true;
+            if let Some(cps) = buf.soa.codepoints.get_mut(..2) {
+                cps.copy_from_slice(&[10, 20]);
+            }
+            if let Some(gps) = buf.soa.glyph_props.get_mut(..2) {
+                gps.copy_from_slice(&[gprops::BASE_GLYPH, gprops::MARK]);
+            }
+            if let Some(cls) = buf.soa.clusters.get_mut(..2) {
+                cls.copy_from_slice(&[0, 0]);
+            }
+            if let Some(masks) = buf.soa.masks.get_mut(..2) {
+                masks.fill(0x80);
+            }
+            buf.clean_tail = 2;
+            let mut lc = LazyLayoutCache::new();
+            lc.warm = true;
+            lc.glyph_lookups[GPOS].activate(&[6]);
+            lc.present = alloc::vec![6];
+            lc.column = alloc::vec![0, 1];
+            lc.column_len = 2;
+            lc.column_word = if known_col { 0 } else { usize::MAX };
+            let k1 = pair_cache::mark_key(0, 20, 10, 0).ok_or("k1")?;
+            lc.pairs.put_mark(
+                k1,
+                MarkResult {
+                    offset: Some((12, 24)),
+                },
+            );
+            buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+            Ok(buf)
+        };
+        let mut b_ho_known = mk_have_out(true)?;
+        let mut b_ho_slow = mk_have_out(false)?;
+        let a1 = {
+            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_ho_known);
+            ctx.set_lookup_mask(0x80);
+            apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+        };
+        let a2 = {
+            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_ho_slow);
+            ctx.set_lookup_mask(0x80);
+            apply_marks(&mut ctx, 0, Digest::full(), Kept::MarkBase)
+        };
+        assert_eq!(a1, a2);
+        assert_eq!(b_ho_known.pos.v.get(..2), b_ho_slow.pos.v.get(..2));
         Ok(())
     }
 }
