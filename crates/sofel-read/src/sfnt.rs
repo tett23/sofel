@@ -128,7 +128,11 @@ impl<'a> Sfnt<'a> {
     /// The first record with `tag`. Records are searched linearly, since
     /// some fonts do not sort them.
     pub fn record(&self, tag: Tag) -> Option<TableRecord> {
-        self.records().find(|r| r.tag == tag)
+        let target = tag.to_u32();
+        self.records
+            .iter()
+            .find(|r| u32::from_be_bytes([r[0], r[1], r[2], r[3]]) == target)
+            .map(TableRecord::parse)
     }
 
     /// The bytes of the table with `tag`, or `None` if it is missing or

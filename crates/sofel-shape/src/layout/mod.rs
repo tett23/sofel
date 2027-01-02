@@ -1312,8 +1312,14 @@ impl<'a, S, I> Table<'a, S, I> {
     /// `hb_ot_layout_table_find_feature`.
     pub(crate) fn find_feature(&self, tag: Tag) -> Option<u16> {
         let f = self.features?;
-        (0..f.len())
-            .find(|&i| f.tag(i) == Some(tag))
+        let needle = tag.to_u32();
+        let recs = f
+            .data()
+            .get(2..2usize.saturating_add(f.len().saturating_mul(6)))?
+            .as_chunks::<6>()
+            .0;
+        recs.iter()
+            .position(|r| u32::from_be_bytes([r[0], r[1], r[2], r[3]]) == needle)
             .and_then(|i| u16::try_from(i).ok())
     }
 

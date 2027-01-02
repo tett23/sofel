@@ -11750,7 +11750,8 @@ fn apply_known_marks(
         if lprops != 0 {
             let gp = gps.get(j).copied().unwrap_or(0);
             if u32::from(gp) & lprops & IGNORE_FLAGS_LOCAL != 0
-                || (gp & gprops::MARK != 0
+                || ((lprops & !IGNORE_FLAGS_LOCAL) != 0
+                    && gp & gprops::MARK != 0
                     && !check_glyph_property_soa_ready(plan, lc, mark_cp, gp, lprops))
             {
                 j = j.wrapping_add(1);
@@ -13395,6 +13396,8 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
     let mut start = 0usize;
     let mut c = ApplyContext::new(GSUB, plan, font, buffer);
     let mut buf_masks = buffer_mask_union(c.buffer);
+    c.buffer.prepare_deferred_output();
+    c.buffer.clean_tail = c.buffer.len;
     for stage in stages {
         let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
         start = stage.last_lookup;
@@ -13450,6 +13453,9 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             {
                 continue;
             }
+            if c.buffer.len == 0 || lookup.mask == 0 {
+                continue;
+            }
             let subs = (sub_start, sub_len, use_rules);
             c.lookup_index = index;
             c.set_lookup_mask(lookup.mask);
@@ -13457,15 +13463,23 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             c.auto_zwnj = lookup.auto_zwnj;
             c.random = lookup.random;
             c.per_syllable = lookup.per_syllable;
-            c.buffer.clean_tail = c.buffer.len;
-            let _ = apply_string::<TRACK_UNSAFE, false, false>(
-                &mut c,
-                index,
-                props,
-                reverse,
-                digest,
-                Some(subs),
-            );
+            c.set_lookup_props(props);
+            if !reverse {
+                let ret =
+                    apply_forward::<TRACK_UNSAFE, false, false>(&mut c, index, digest, Some(subs));
+                if ret || c.buffer.have_output || !c.buffer.successful {
+                    c.buffer.sync_with_links(ret);
+                    c.buffer.clean_tail = c.buffer.len;
+                } else {
+                    c.buffer.idx = 0;
+                }
+            } else {
+                c.buffer.skip_links.reset();
+                c.buffer.idx = c.buffer.len.wrapping_sub(1);
+                let _ = apply_backward::<TRACK_UNSAFE>(&mut c, index, digest, Some(subs));
+                c.buffer.idx = 0;
+                c.buffer.clean_tail = c.buffer.len;
+            }
         }
         if let Some(pause) = stage.pause {
             c.buffer.soa.reordered = false;
@@ -13474,6 +13488,8 @@ fn apply_short_warm_gsub<const TRACK_UNSAFE: bool>(
             if changed {
                 c.buffer.update_digest();
             }
+            c.buffer.prepare_deferred_output();
+            c.buffer.clean_tail = c.buffer.len;
             buf_masks = buffer_mask_union(c.buffer);
         }
     }

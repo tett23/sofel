@@ -525,10 +525,13 @@ impl<'a> ShapingTables<'a> {
     /// Sanitized bytes for `tag` (`GDEF`, `GSUB`, or `GPOS`), matching
     /// [`Font::shaping_table`].
     pub fn table(&self, tag: Tag) -> Option<&'a [u8]> {
-        match &tag.0 {
-            b"GDEF" => self.gdef,
-            b"GSUB" => self.gsub,
-            b"GPOS" => self.gpos,
+        const GDEF: u32 = sofel_read::gdef::TAG.to_u32();
+        const GSUB: u32 = sofel_read::gsub::TAG.to_u32();
+        const GPOS: u32 = sofel_read::gpos::TAG.to_u32();
+        match tag.to_u32() {
+            GDEF => self.gdef,
+            GSUB => self.gsub,
+            GPOS => self.gpos,
             _ => None,
         }
     }
@@ -1115,17 +1118,20 @@ impl<'a> Font<'a> {
         let mut gsub_raw = None;
         let mut gpos_raw = None;
         let mut seen = 0u8;
+        const GDEF: u32 = sofel_read::gdef::TAG.to_u32();
+        const GSUB: u32 = sofel_read::gsub::TAG.to_u32();
+        const GPOS: u32 = sofel_read::gpos::TAG.to_u32();
         for record in self.sfnt.records() {
-            match record.tag {
-                sofel_read::gdef::TAG if seen & 1 == 0 => {
+            match record.tag.to_u32() {
+                GDEF if seen & 1 == 0 => {
                     seen |= 1;
                     gdef_raw = record.data(file);
                 }
-                sofel_read::gsub::TAG if seen & 2 == 0 => {
+                GSUB if seen & 2 == 0 => {
                     seen |= 2;
                     gsub_raw = record.data(file);
                 }
-                sofel_read::gpos::TAG if seen & 4 == 0 => {
+                GPOS if seen & 4 == 0 => {
                     seen |= 4;
                     gpos_raw = record.data(file);
                 }

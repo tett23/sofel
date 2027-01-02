@@ -185,46 +185,151 @@ impl Shaper {
                 s
             }
         };
-        match &script.tag() {
-            b"Arab" | b"Syrc" => {
-                if (gsub != dflt || script.tag() == *b"Arab") && direction.is_horizontal() {
+        let script_u32 = u32::from_be_bytes(script.tag());
+        const ARAB: u32 = u32::from_be_bytes(*b"Arab");
+        const SYRC: u32 = u32::from_be_bytes(*b"Syrc");
+        const THAI: u32 = u32::from_be_bytes(*b"Thai");
+        const LAOO: u32 = u32::from_be_bytes(*b"Laoo");
+        const HANG: u32 = u32::from_be_bytes(*b"Hang");
+        const HEBR: u32 = u32::from_be_bytes(*b"Hebr");
+        const BENG: u32 = u32::from_be_bytes(*b"Beng");
+        const DEVA: u32 = u32::from_be_bytes(*b"Deva");
+        const GUJR: u32 = u32::from_be_bytes(*b"Gujr");
+        const GURU: u32 = u32::from_be_bytes(*b"Guru");
+        const KNDA: u32 = u32::from_be_bytes(*b"Knda");
+        const MLYM: u32 = u32::from_be_bytes(*b"Mlym");
+        const ORYA: u32 = u32::from_be_bytes(*b"Orya");
+        const TAML: u32 = u32::from_be_bytes(*b"Taml");
+        const TELU: u32 = u32::from_be_bytes(*b"Telu");
+        const KHMR: u32 = u32::from_be_bytes(*b"Khmr");
+        const MYMR: u32 = u32::from_be_bytes(*b"Mymr");
+        const QAAG: u32 = u32::from_be_bytes(*b"Qaag");
+        const TIBT: u32 = u32::from_be_bytes(*b"Tibt");
+        const MONG: u32 = u32::from_be_bytes(*b"Mong");
+        const SINH: u32 = u32::from_be_bytes(*b"Sinh");
+        const BUHD: u32 = u32::from_be_bytes(*b"Buhd");
+        const HANO: u32 = u32::from_be_bytes(*b"Hano");
+        const TGLG: u32 = u32::from_be_bytes(*b"Tglg");
+        const TAGB: u32 = u32::from_be_bytes(*b"Tagb");
+        const LIMB: u32 = u32::from_be_bytes(*b"Limb");
+        const TALE: u32 = u32::from_be_bytes(*b"Tale");
+        const BUGI: u32 = u32::from_be_bytes(*b"Bugi");
+        const KHAR: u32 = u32::from_be_bytes(*b"Khar");
+        const SYLO: u32 = u32::from_be_bytes(*b"Sylo");
+        const TFNG: u32 = u32::from_be_bytes(*b"Tfng");
+        const BALI: u32 = u32::from_be_bytes(*b"Bali");
+        const NKOO: u32 = u32::from_be_bytes(*b"Nkoo");
+        const PHAG: u32 = u32::from_be_bytes(*b"Phag");
+        const CHAM: u32 = u32::from_be_bytes(*b"Cham");
+        const KALI: u32 = u32::from_be_bytes(*b"Kali");
+        const LEPC: u32 = u32::from_be_bytes(*b"Lepc");
+        const RJNG: u32 = u32::from_be_bytes(*b"Rjng");
+        const SAUR: u32 = u32::from_be_bytes(*b"Saur");
+        const SUND: u32 = u32::from_be_bytes(*b"Sund");
+        const EGYP: u32 = u32::from_be_bytes(*b"Egyp");
+        const JAVA: u32 = u32::from_be_bytes(*b"Java");
+        const KTHI: u32 = u32::from_be_bytes(*b"Kthi");
+        const MTEI: u32 = u32::from_be_bytes(*b"Mtei");
+        const LANA: u32 = u32::from_be_bytes(*b"Lana");
+        const TAVT: u32 = u32::from_be_bytes(*b"Tavt");
+        const BATK: u32 = u32::from_be_bytes(*b"Batk");
+        const BRAH: u32 = u32::from_be_bytes(*b"Brah");
+        const MAND: u32 = u32::from_be_bytes(*b"Mand");
+        const CAKM: u32 = u32::from_be_bytes(*b"Cakm");
+        const PLRD: u32 = u32::from_be_bytes(*b"Plrd");
+        const SHRD: u32 = u32::from_be_bytes(*b"Shrd");
+        const TAKR: u32 = u32::from_be_bytes(*b"Takr");
+        const DUPL: u32 = u32::from_be_bytes(*b"Dupl");
+        const GRAN: u32 = u32::from_be_bytes(*b"Gran");
+        const KHOJ: u32 = u32::from_be_bytes(*b"Khoj");
+        const SIND: u32 = u32::from_be_bytes(*b"Sind");
+        const MAHJ: u32 = u32::from_be_bytes(*b"Mahj");
+        const MANI: u32 = u32::from_be_bytes(*b"Mani");
+        const MODI: u32 = u32::from_be_bytes(*b"Modi");
+        const HMNG: u32 = u32::from_be_bytes(*b"Hmng");
+        const PHLP: u32 = u32::from_be_bytes(*b"Phlp");
+        const SIDD: u32 = u32::from_be_bytes(*b"Sidd");
+        const TIRH: u32 = u32::from_be_bytes(*b"Tirh");
+        const AHOM: u32 = u32::from_be_bytes(*b"Ahom");
+        const MULT: u32 = u32::from_be_bytes(*b"Mult");
+        const ADLM: u32 = u32::from_be_bytes(*b"Adlm");
+        const BHKS: u32 = u32::from_be_bytes(*b"Bhks");
+        const MARC: u32 = u32::from_be_bytes(*b"Marc");
+        const NEWA: u32 = u32::from_be_bytes(*b"Newa");
+        const GONM: u32 = u32::from_be_bytes(*b"Gonm");
+        const SOYO: u32 = u32::from_be_bytes(*b"Soyo");
+        const ZANB: u32 = u32::from_be_bytes(*b"Zanb");
+        const DOGR: u32 = u32::from_be_bytes(*b"Dogr");
+        const GONG: u32 = u32::from_be_bytes(*b"Gong");
+        const ROHG: u32 = u32::from_be_bytes(*b"Rohg");
+        const MAKA: u32 = u32::from_be_bytes(*b"Maka");
+        const MEDF: u32 = u32::from_be_bytes(*b"Medf");
+        const SOGO: u32 = u32::from_be_bytes(*b"Sogo");
+        const SOGD: u32 = u32::from_be_bytes(*b"Sogd");
+        const ELYM: u32 = u32::from_be_bytes(*b"Elym");
+        const NAND: u32 = u32::from_be_bytes(*b"Nand");
+        const HMNP: u32 = u32::from_be_bytes(*b"Hmnp");
+        const WCHO: u32 = u32::from_be_bytes(*b"Wcho");
+        const CHRS: u32 = u32::from_be_bytes(*b"Chrs");
+        const DIAK: u32 = u32::from_be_bytes(*b"Diak");
+        const KITS: u32 = u32::from_be_bytes(*b"Kits");
+        const YEZI: u32 = u32::from_be_bytes(*b"Yezi");
+        const CPMN: u32 = u32::from_be_bytes(*b"Cpmn");
+        const OUGR: u32 = u32::from_be_bytes(*b"Ougr");
+        const TNSA: u32 = u32::from_be_bytes(*b"Tnsa");
+        const TOTO: u32 = u32::from_be_bytes(*b"Toto");
+        const VITH: u32 = u32::from_be_bytes(*b"Vith");
+        const KAWI: u32 = u32::from_be_bytes(*b"Kawi");
+        const NAGM: u32 = u32::from_be_bytes(*b"Nagm");
+        const GARA: u32 = u32::from_be_bytes(*b"Gara");
+        const GUKH: u32 = u32::from_be_bytes(*b"Gukh");
+        const KRAI: u32 = u32::from_be_bytes(*b"Krai");
+        const ONAO: u32 = u32::from_be_bytes(*b"Onao");
+        const SUNU: u32 = u32::from_be_bytes(*b"Sunu");
+        const TODR: u32 = u32::from_be_bytes(*b"Todr");
+        const TUTG: u32 = u32::from_be_bytes(*b"Tutg");
+        const BERF: u32 = u32::from_be_bytes(*b"Berf");
+        const SIDT: u32 = u32::from_be_bytes(*b"Sidt");
+        const TAYO: u32 = u32::from_be_bytes(*b"Tayo");
+        const TOLS: u32 = u32::from_be_bytes(*b"Tols");
+        const JURC: u32 = u32::from_be_bytes(*b"Jurc");
+        const PCUN: u32 = u32::from_be_bytes(*b"Pcun");
+        const SEAL: u32 = u32::from_be_bytes(*b"Seal");
+        match script_u32 {
+            ARAB | SYRC => {
+                if (gsub != dflt || script_u32 == ARAB) && direction.is_horizontal() {
                     Shaper::Arabic
                 } else {
                     Shaper::Default
                 }
             }
-            b"Thai" | b"Laoo" => Shaper::Thai,
-            b"Hang" => Shaper::Hangul,
-            b"Hebr" => Shaper::Hebrew,
-            b"Beng" | b"Deva" | b"Gujr" | b"Guru" | b"Knda" | b"Mlym" | b"Orya" | b"Taml"
-            | b"Telu" => {
+            THAI | LAOO => Shaper::Thai,
+            HANG => Shaper::Hangul,
+            HEBR => Shaper::Hebrew,
+            BENG | DEVA | GUJR | GURU | KNDA | MLYM | ORYA | TAML | TELU => {
                 if gsub & 0xFF == u32::from(b'3') && gsub != dflt && gsub != latn {
                     Shaper::Use
                 } else {
                     default_or(Shaper::Indic)
                 }
             }
-            b"Khmr" => Shaper::Khmer,
-            b"Mymr" => {
+            KHMR => Shaper::Khmer,
+            MYMR => {
                 if gsub == Tag(*b"mymr").to_u32() {
                     Shaper::Default
                 } else {
                     default_or(Shaper::Myanmar)
                 }
             }
-            b"Qaag" => Shaper::MyanmarZawgyi,
-            b"Tibt" | b"Mong" | b"Sinh" | b"Buhd" | b"Hano" | b"Tglg" | b"Tagb" | b"Limb"
-            | b"Tale" | b"Bugi" | b"Khar" | b"Sylo" | b"Tfng" | b"Bali" | b"Nkoo" | b"Phag"
-            | b"Cham" | b"Kali" | b"Lepc" | b"Rjng" | b"Saur" | b"Sund" | b"Egyp" | b"Java"
-            | b"Kthi" | b"Mtei" | b"Lana" | b"Tavt" | b"Batk" | b"Brah" | b"Mand" | b"Cakm"
-            | b"Plrd" | b"Shrd" | b"Takr" | b"Dupl" | b"Gran" | b"Khoj" | b"Sind" | b"Mahj"
-            | b"Mani" | b"Modi" | b"Hmng" | b"Phlp" | b"Sidd" | b"Tirh" | b"Ahom" | b"Mult"
-            | b"Adlm" | b"Bhks" | b"Marc" | b"Newa" | b"Gonm" | b"Soyo" | b"Zanb" | b"Dogr"
-            | b"Gong" | b"Rohg" | b"Maka" | b"Medf" | b"Sogo" | b"Sogd" | b"Elym" | b"Nand"
-            | b"Hmnp" | b"Wcho" | b"Chrs" | b"Diak" | b"Kits" | b"Yezi" | b"Cpmn" | b"Ougr"
-            | b"Tnsa" | b"Toto" | b"Vith" | b"Kawi" | b"Nagm" | b"Gara" | b"Gukh" | b"Krai"
-            | b"Onao" | b"Sunu" | b"Todr" | b"Tutg" | b"Berf" | b"Sidt" | b"Tayo" | b"Tols"
-            | b"Jurc" | b"Pcun" | b"Seal" => default_or(Shaper::Use),
+            QAAG => Shaper::MyanmarZawgyi,
+            TIBT | MONG | SINH | BUHD | HANO | TGLG | TAGB | LIMB | TALE | BUGI | KHAR | SYLO
+            | TFNG | BALI | NKOO | PHAG | CHAM | KALI | LEPC | RJNG | SAUR | SUND | EGYP | JAVA
+            | KTHI | MTEI | LANA | TAVT | BATK | BRAH | MAND | CAKM | PLRD | SHRD | TAKR | DUPL
+            | GRAN | KHOJ | SIND | MAHJ | MANI | MODI | HMNG | PHLP | SIDD | TIRH | AHOM | MULT
+            | ADLM | BHKS | MARC | NEWA | GONM | SOYO | ZANB | DOGR | GONG | ROHG | MAKA | MEDF
+            | SOGO | SOGD | ELYM | NAND | HMNP | WCHO | CHRS | DIAK | KITS | YEZI | CPMN | OUGR
+            | TNSA | TOTO | VITH | KAWI | NAGM | GARA | GUKH | KRAI | ONAO | SUNU | TODR | TUTG
+            | BERF | SIDT | TAYO | TOLS | JURC | PCUN | SEAL => default_or(Shaper::Use),
             _ => Shaper::Default,
         }
     }
@@ -432,6 +537,57 @@ fn collect_features(planner: &mut Planner<'_, '_>, user_features: &[Feature]) {
     let funcs = planner.shaper.funcs();
     let map = &mut planner.map;
     map.is_simple = true;
+    if funcs.collect_features.is_none()
+        && user_features.is_empty()
+        && funcs.override_features.is_none()
+    {
+        let dir = planner.props.direction;
+        let horiz = dir.is_horizontal();
+        map.add_gsub_pause(None);
+        map.enable_feature(Tag(*b"BUZZ"), flags::NONE, 1);
+        map.enable_feature(Tag(*b"Buzz"), flags::NONE, 1);
+        map.enable_feature(Tag(*b"HARF"), flags::NONE, 1);
+        map.enable_feature(Tag(*b"Harf"), flags::NONE, 1);
+        map.add_feature(Tag(*b"abvm"), flags::GLOBAL, 1);
+        map.add_feature(Tag(*b"blwm"), flags::GLOBAL, 1);
+        if horiz {
+            map.add_feature(Tag(*b"calt"), flags::GLOBAL, 1);
+        }
+        map.add_feature(Tag(*b"ccmp"), flags::GLOBAL, 1);
+        if horiz {
+            map.add_feature(Tag(*b"clig"), flags::GLOBAL, 1);
+            map.add_feature(Tag(*b"curs"), flags::GLOBAL, 1);
+            map.add_feature(Tag(*b"dist"), flags::GLOBAL, 1);
+        }
+        map.add_feature(Tag(*b"dnom"), flags::NONE, 1);
+        map.add_feature(Tag(*b"frac"), flags::NONE, 1);
+        if horiz {
+            map.add_feature(Tag(*b"kern"), flags::GLOBAL_HAS_FALLBACK, 1);
+            map.add_feature(Tag(*b"liga"), flags::GLOBAL, 1);
+        }
+        map.add_feature(Tag(*b"locl"), flags::GLOBAL, 1);
+        if dir == Direction::Ltr {
+            map.enable_feature(Tag(*b"ltra"), flags::NONE, 1);
+            map.enable_feature(Tag(*b"ltrm"), flags::NONE, 1);
+        }
+        map.add_feature(Tag(*b"mark"), flags::GLOBAL_MANUAL_JOINERS, 1);
+        map.add_feature(Tag(*b"mkmk"), flags::GLOBAL_MANUAL_JOINERS, 1);
+        map.add_feature(Tag(*b"numr"), flags::NONE, 1);
+        map.enable_feature(Tag(*b"rand"), flags::RANDOM, crate::layout::map::MAX_VALUE);
+        if horiz {
+            map.add_feature(Tag(*b"rclt"), flags::GLOBAL, 1);
+        }
+        map.add_feature(Tag(*b"rlig"), flags::GLOBAL, 1);
+        if dir == Direction::Rtl {
+            map.enable_feature(Tag(*b"rtla"), flags::NONE, 1);
+            map.add_feature(Tag(*b"rtlm"), flags::NONE, 1);
+        }
+        map.add_feature_at_stage(Tag(*b"rvrn"), flags::GLOBAL, 1, [0, 0]);
+        if !horiz {
+            map.enable_feature(Tag(*b"vert"), flags::GLOBAL_SEARCH, 1);
+        }
+        return;
+    }
     map.enable_feature(Tag(*b"rvrn"), flags::NONE, 1);
     map.add_gsub_pause(None);
     match planner.props.direction {
@@ -505,16 +661,25 @@ impl<'a> AatTables<'a> {
         let mut seen = 0u16;
         let file = sfnt.file();
         for r in sfnt.records() {
-            let (bit, slot) = match &r.tag.0 {
-                b"morx" => (1 << 0, &mut t.morx),
-                b"mort" => (1 << 1, &mut t.mort),
-                b"ltag" => (1 << 2, &mut t.ltag),
-                b"feat" => (1 << 3, &mut t.feat),
-                b"kerx" => (1 << 4, &mut t.kerx),
-                b"ankr" => (1 << 5, &mut t.ankr),
-                b"kern" => (1 << 6, &mut t.kern),
-                b"trak" => (1 << 7, &mut t.trak),
-                b"STAT" => (1 << 8, &mut t.stat),
+            const MORX: u32 = u32::from_be_bytes(*b"morx");
+            const MORT: u32 = u32::from_be_bytes(*b"mort");
+            const LTAG: u32 = u32::from_be_bytes(*b"ltag");
+            const FEAT: u32 = u32::from_be_bytes(*b"feat");
+            const KERX: u32 = u32::from_be_bytes(*b"kerx");
+            const ANKR: u32 = u32::from_be_bytes(*b"ankr");
+            const KERN: u32 = u32::from_be_bytes(*b"kern");
+            const TRAK: u32 = u32::from_be_bytes(*b"trak");
+            const STAT: u32 = u32::from_be_bytes(*b"STAT");
+            let (bit, slot) = match r.tag.to_u32() {
+                MORX => (1 << 0, &mut t.morx),
+                MORT => (1 << 1, &mut t.mort),
+                LTAG => (1 << 2, &mut t.ltag),
+                FEAT => (1 << 3, &mut t.feat),
+                KERX => (1 << 4, &mut t.kerx),
+                ANKR => (1 << 5, &mut t.ankr),
+                KERN => (1 << 6, &mut t.kern),
+                TRAK => (1 << 7, &mut t.trak),
+                STAT => (1 << 8, &mut t.stat),
                 _ => continue,
             };
             if seen & bit == 0 {
@@ -970,7 +1135,7 @@ mod adr0252_tests {
     use sofel_font::read::Tag;
     use sofel_unicode::Script;
 
-    use super::{Direction, Feature, ResolvedProperties, ShapePlan};
+    use super::{Direction, Feature, Layout, ResolvedProperties, ShapePlan, Shaper};
     use crate::{Scale, UnicodeBuffer, shape};
 
     fn assert_shape_parity(
@@ -1322,5 +1487,233 @@ mod adr0252_tests {
         );
         assert!(p1.layout.gsub.lookups.is_empty());
         assert!(p2.layout.gsub.lookups.is_empty());
+    }
+
+    #[test]
+    fn adr0496_i1_shaper_categorize_and_aat_collect_u32_parity() {
+        let arab = Script::from_iso15924(b"Arab");
+        let syrc = Script::from_iso15924(b"Syrc");
+        let deva = Script::from_iso15924(b"Deva");
+        let mymr = Script::from_iso15924(b"Mymr");
+        let hebr = Script::from_iso15924(b"Hebr");
+        let khmr = Script::from_iso15924(b"Khmr");
+        let bali = Script::from_iso15924(b"Bali");
+        let latn = Script::from_iso15924(b"Latn");
+
+        assert_eq!(
+            Shaper::categorize(arab, Direction::Rtl, Some(Tag(*b"DFLT"))),
+            Shaper::Arabic
+        );
+        assert_eq!(
+            Shaper::categorize(syrc, Direction::Rtl, Some(Tag(*b"DFLT"))),
+            Shaper::Default
+        );
+        assert_eq!(
+            Shaper::categorize(syrc, Direction::Rtl, Some(Tag(*b"syrc"))),
+            Shaper::Arabic
+        );
+        assert_eq!(
+            Shaper::categorize(arab, Direction::Ttb, Some(Tag(*b"arab"))),
+            Shaper::Default
+        );
+        assert_eq!(
+            Shaper::categorize(deva, Direction::Ltr, Some(Tag(*b"dev2"))),
+            Shaper::Indic
+        );
+        assert_eq!(
+            Shaper::categorize(deva, Direction::Ltr, Some(Tag(*b"dev3"))),
+            Shaper::Use
+        );
+        assert_eq!(
+            Shaper::categorize(mymr, Direction::Ltr, Some(Tag(*b"mymr"))),
+            Shaper::Default
+        );
+        assert_eq!(
+            Shaper::categorize(mymr, Direction::Ltr, Some(Tag(*b"mym2"))),
+            Shaper::Myanmar
+        );
+        assert_eq!(
+            Shaper::categorize(hebr, Direction::Rtl, Some(Tag(*b"hebr"))),
+            Shaper::Hebrew
+        );
+        assert_eq!(
+            Shaper::categorize(khmr, Direction::Ltr, Some(Tag(*b"khmr"))),
+            Shaper::Khmer
+        );
+        assert_eq!(
+            Shaper::categorize(bali, Direction::Ltr, Some(Tag(*b"bali"))),
+            Shaper::Use
+        );
+        assert_eq!(
+            Shaper::categorize(latn, Direction::Ltr, Some(Tag(*b"latn"))),
+            Shaper::Default
+        );
+
+        // AatTables::collect with duplicate `morx` (first wins) and unsorted tags.
+        let mut raw = Vec::new();
+        let entries: &[(&[u8; 4], &[u8])] = &[
+            (b"trak", b"TRAK"),
+            (b"morx", b"MORX"),
+            (b"head", &[0; 54]),
+            (b"morx", b"DUP!"),
+            (b"STAT", b"STAT"),
+        ];
+        raw.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        raw.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        raw.extend_from_slice(&[0u8; 6]);
+        let mut cur = 12 + entries.len() * 16;
+        for &(tag, data) in entries {
+            raw.extend_from_slice(tag);
+            raw.extend_from_slice(&0u32.to_be_bytes());
+            raw.extend_from_slice(&(cur as u32).to_be_bytes());
+            raw.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            cur += (data.len() + 3) & !3;
+        }
+        for &(_, data) in entries {
+            raw.extend_from_slice(data);
+            while raw.len() & 3 != 0 {
+                raw.push(0);
+            }
+        }
+        let sfnt_res = sofel_font::read::sfnt::Sfnt::new(&raw);
+        assert!(sfnt_res.is_ok());
+        if let Ok(sfnt) = sfnt_res {
+            let aat = super::AatTables::collect(&sfnt);
+            assert_eq!(aat.morx, Some(&b"MORX"[..]));
+            assert_eq!(aat.trak, Some(&b"TRAK"[..]));
+            assert_eq!(aat.stat, Some(&b"STAT"[..]));
+            assert_eq!(aat.mort, None);
+        }
+    }
+
+    #[test]
+    fn adr0496_i2_simple_collect_features_presorted_matches_full_compile() {
+        fn build_ot_table(features: &[&[u8; 4]], req_feature: u16) -> Vec<u8> {
+            // ScriptList: DFLT -> default LangSys (req_feature, all features).
+            let mut lang_sys = Vec::new();
+            lang_sys.extend_from_slice(&0u16.to_be_bytes()); // lookupOrder
+            lang_sys.extend_from_slice(&req_feature.to_be_bytes());
+            lang_sys.extend_from_slice(&(features.len() as u16).to_be_bytes());
+            for i in 0..features.len() {
+                lang_sys.extend_from_slice(&(i as u16).to_be_bytes());
+            }
+            let mut script_tbl = vec![0, 4, 0, 0]; // defaultLangSys = 4, langSysCount = 0
+            script_tbl.extend_from_slice(&lang_sys);
+            let mut script_list = vec![0, 1];
+            script_list.extend_from_slice(b"DFLT");
+            script_list.extend_from_slice(&8u16.to_be_bytes());
+            script_list.extend_from_slice(&script_tbl);
+
+            // FeatureList: each feature points to its matching lookup index.
+            let f_hdr = 2 + features.len() * 6;
+            let mut f_body = Vec::new();
+            let mut feature_list = Vec::new();
+            feature_list.extend_from_slice(&(features.len() as u16).to_be_bytes());
+            for (i, tag) in features.iter().enumerate() {
+                let off = f_hdr + f_body.len();
+                feature_list.extend_from_slice(*tag);
+                feature_list.extend_from_slice(&(off as u16).to_be_bytes());
+                f_body.extend_from_slice(&0u16.to_be_bytes()); // featureParams
+                f_body.extend_from_slice(&1u16.to_be_bytes()); // lookupCount = 1
+                f_body.extend_from_slice(&(i as u16).to_be_bytes());
+            }
+            feature_list.extend_from_slice(&f_body);
+
+            // LookupList: empty type-1 lookups (count = features.len()).
+            let l_hdr = 2 + features.len() * 2;
+            let mut l_body = Vec::new();
+            let mut lookup_list = Vec::new();
+            lookup_list.extend_from_slice(&(features.len() as u16).to_be_bytes());
+            for _ in 0..features.len() {
+                let off = l_hdr + l_body.len();
+                lookup_list.extend_from_slice(&(off as u16).to_be_bytes());
+                l_body.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+            }
+            lookup_list.extend_from_slice(&l_body);
+
+            let s_off = 10u16;
+            let f_off = s_off + script_list.len() as u16;
+            let l_off = f_off + feature_list.len() as u16;
+            let mut out = vec![0, 1, 0, 0];
+            out.extend_from_slice(&s_off.to_be_bytes());
+            out.extend_from_slice(&f_off.to_be_bytes());
+            out.extend_from_slice(&l_off.to_be_bytes());
+            out.extend_from_slice(&script_list);
+            out.extend_from_slice(&feature_list);
+            out.extend_from_slice(&lookup_list);
+            out
+        }
+
+        let gsub_raw = build_ot_table(&[b"aaaa", b"calt", b"liga", b"rtla", b"zzzz"], 1);
+        let gpos_raw = build_ot_table(&[b"abvm", b"kern", b"mark", b"vert"], 0xFFFF);
+        let empty_layout = Layout {
+            font_serial: 1,
+            gdef: crate::layout::Gdef::empty(),
+            gsub: crate::layout::Table::for_planning(None).0,
+            gpos: crate::layout::Table::for_planning(None).0,
+            context_coverages: Default::default(),
+        };
+        let non_empty_layout = Layout {
+            font_serial: 2,
+            gdef: crate::layout::Gdef::empty(),
+            gsub: crate::layout::Table::for_planning(Some(&gsub_raw)).0,
+            gpos: crate::layout::Table::for_planning(Some(&gpos_raw)).0,
+            context_coverages: Default::default(),
+        };
+
+        for (is_non_empty, layout) in [(false, &empty_layout), (true, &non_empty_layout)] {
+            for script_bytes in [b"Latn", b"Hebr", b"Thai", b"Qaag"] {
+                let script = Script::from_iso15924(script_bytes);
+                for dir in [
+                    Direction::Ltr,
+                    Direction::Rtl,
+                    Direction::Ttb,
+                    Direction::Btt,
+                ] {
+                    let shaper = Shaper::categorize(script, dir, None);
+                    let props = ResolvedProperties {
+                        direction: dir,
+                        script,
+                        language: None,
+                    };
+                    let mut fast = super::Planner {
+                        props: &props,
+                        map: crate::layout::map::MapBuilder::new(layout, &[], &[]),
+                        shaper,
+                    };
+                    super::collect_features(&mut fast, &[]);
+                    assert!(fast.map.is_simple);
+                    let (fast_map, _) = fast.map.compile();
+
+                    let mut slow = super::Planner {
+                        props: &props,
+                        map: crate::layout::map::MapBuilder::new(layout, &[], &[]),
+                        shaper,
+                    };
+                    super::collect_features(&mut slow, &[]);
+                    slow.map.is_simple = false;
+                    let (slow_map, _) = slow.map.compile();
+
+                    if is_non_empty {
+                        assert!(!fast_map.features.is_empty());
+                    }
+                    assert_eq!(fast_map.global_mask, slow_map.global_mask);
+                    assert_eq!(fast_map.features.len(), slow_map.features.len());
+                    for (a, b) in fast_map.features.iter().zip(slow_map.features.iter()) {
+                        assert_eq!(a.tag, b.tag);
+                        assert_eq!(a.index, b.index);
+                        assert_eq!(a.stage, b.stage);
+                        assert_eq!(a.shift, b.shift);
+                        assert_eq!(a.mask, b.mask);
+                        assert_eq!(a.one_mask, b.one_mask);
+                        assert_eq!(a.needs_fallback, b.needs_fallback);
+                        assert_eq!(a.auto_zwnj, b.auto_zwnj);
+                        assert_eq!(a.auto_zwj, b.auto_zwj);
+                        assert_eq!(a.random, b.random);
+                        assert_eq!(a.per_syllable, b.per_syllable);
+                    }
+                }
+            }
+        }
     }
 }

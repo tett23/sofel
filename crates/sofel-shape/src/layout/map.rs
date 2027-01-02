@@ -212,6 +212,15 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
 
     /// `add_feature`.
     pub(crate) fn add_feature(&mut self, tag: Tag, flags: u32, value: u32) {
+        self.add_feature_at_stage(tag, flags, value, self.current_stage);
+    }
+    pub(crate) fn add_feature_at_stage(
+        &mut self,
+        tag: Tag,
+        flags: u32,
+        value: u32,
+        stage: [usize; 2],
+    ) {
         if tag.0 == [0; 4] {
             return;
         }
@@ -222,7 +231,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
             max_value: value,
             flags,
             default_value: if flags & flags::GLOBAL != 0 { value } else { 0 },
-            stage: self.current_stage,
+            stage,
         });
     }
     /// `enable_feature`.
@@ -405,36 +414,40 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
 
         // Sort features and merge duplicates in place.
         let mut merged = core::mem::take(&mut self.feature_infos);
-        if !self.is_simple {
+        if self.is_simple {
+            if !merged.is_sorted_by_key(|a| a.tag) {
+                merged.sort_unstable_by_key(|a| a.tag);
+            }
+        } else {
             merged.sort_unstable_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
-        }
-        if !merged.is_empty() {
-            let mut kept = 0usize;
-            for i in 1..merged.len() {
-                let Some(&f) = merged.get(i) else { break };
-                match merged.get_mut(kept) {
-                    Some(j) if j.tag == f.tag => {
-                        if f.flags & flags::GLOBAL != 0 {
-                            j.flags |= flags::GLOBAL;
-                            j.max_value = f.max_value;
-                            j.default_value = f.default_value;
-                        } else {
-                            j.flags &= !flags::GLOBAL;
-                            j.max_value = j.max_value.max(f.max_value);
+            if !merged.is_empty() {
+                let mut kept = 0usize;
+                for i in 1..merged.len() {
+                    let Some(&f) = merged.get(i) else { break };
+                    match merged.get_mut(kept) {
+                        Some(j) if j.tag == f.tag => {
+                            if f.flags & flags::GLOBAL != 0 {
+                                j.flags |= flags::GLOBAL;
+                                j.max_value = f.max_value;
+                                j.default_value = f.default_value;
+                            } else {
+                                j.flags &= !flags::GLOBAL;
+                                j.max_value = j.max_value.max(f.max_value);
+                            }
+                            j.flags |= f.flags & flags::HAS_FALLBACK;
+                            j.stage[0] = j.stage[0].min(f.stage[0]);
+                            j.stage[1] = j.stage[1].min(f.stage[1]);
                         }
-                        j.flags |= f.flags & flags::HAS_FALLBACK;
-                        j.stage[0] = j.stage[0].min(f.stage[0]);
-                        j.stage[1] = j.stage[1].min(f.stage[1]);
-                    }
-                    _ => {
-                        kept = kept.wrapping_add(1);
-                        if let Some(slot) = merged.get_mut(kept) {
-                            *slot = f;
+                        _ => {
+                            kept = kept.wrapping_add(1);
+                            if let Some(slot) = merged.get_mut(kept) {
+                                *slot = f;
+                            }
                         }
                     }
                 }
+                merged.truncate(kept.wrapping_add(1));
             }
-            merged.truncate(kept.wrapping_add(1));
         }
 
         let feature_indices = [
@@ -481,7 +494,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 if req.1 == Some(info.tag) {
                     *stage = info_stage;
                 }
-                *index = if !self.is_simple {
+                *index = {
                     let mut i = *cursor;
                     let mut found_idx = None;
                     while let Some(&(tag, idx)) = map.get(i) {
@@ -497,11 +510,6 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                     }
                     *cursor = i;
                     found_idx
-                } else {
-                    map.binary_search_by_key(&info.tag, |f| f.0)
-                        .ok()
-                        .and_then(|i| map.get(i))
-                        .map(|f| f.1)
                 };
                 found |= index.is_some();
             }
@@ -543,9 +551,6 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 random: info.flags & flags::RANDOM != 0,
                 per_syllable: info.flags & flags::PER_SYLLABLE != 0,
             });
-        }
-        if self.is_simple && !m.features.is_sorted_by_key(|f| f.tag) {
-            m.features.sort_unstable_by_key(|f| f.tag);
         }
 
         self.add_gsub_pause(None);

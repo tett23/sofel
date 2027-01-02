@@ -517,16 +517,28 @@ impl<'a> TagRecords<'a> {
     }
 
     fn record(&self, i: usize) -> Option<(Tag, u16)> {
-        let r = record(self.records, i, 6)?;
-        Some((Tag(*be::array_at::<4>(r, 0)?), be::u16_at(r, 4)?))
+        let &[t0, t1, t2, t3, o0, o1] = self
+            .records
+            .get(..self.count.saturating_mul(6))?
+            .as_chunks::<6>()
+            .0
+            .get(i)?;
+        Some((Tag([t0, t1, t2, t3]), u16::from_be_bytes([o0, o1])))
     }
     fn tag(&self, i: usize) -> Option<Tag> {
-        self.record(i).map(|r| r.0)
+        let &[t0, t1, t2, t3, ..] = self
+            .records
+            .get(..self.count.saturating_mul(6))?
+            .as_chunks::<6>()
+            .0
+            .get(i)?;
+        Some(Tag([t0, t1, t2, t3]))
     }
     fn find(&self, tag: Tag) -> Option<usize> {
         let recs = self.records.get(..self.count.saturating_mul(6))?;
+        let needle = tag.to_u32();
         crate::search::hb_bsearch_records(recs.as_chunks::<6>().0, |r| {
-            tag.0.cmp(&[r[0], r[1], r[2], r[3]])
+            needle.cmp(&u32::from_be_bytes([r[0], r[1], r[2], r[3]]))
         })
         .map(|(i, _)| i)
     }
@@ -535,7 +547,12 @@ impl<'a> TagRecords<'a> {
         i: usize,
         make: impl FnOnce(&'a [u8]) -> Result<T, ReadError>,
     ) -> Result<Option<T>, ReadError> {
-        let (_, offset) = self.record(i).ok_or(ReadError::OutOfBounds)?;
+        let &[_, _, _, _, o0, o1] = self
+            .records
+            .get(..self.count.saturating_mul(6))
+            .and_then(|r| r.as_chunks::<6>().0.get(i))
+            .ok_or(ReadError::OutOfBounds)?;
+        let offset = u16::from_be_bytes([o0, o1]);
         follow(self.data, u32::from(offset), make)
     }
 }
