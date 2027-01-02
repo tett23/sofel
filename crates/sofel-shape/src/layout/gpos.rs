@@ -1431,7 +1431,7 @@ fn place_mark(
 }
 
 /// `reverse_cursive_minor_offset`.
-fn reverse_cursive_minor_offset(
+pub(super) fn reverse_cursive_minor_offset(
     pos: &mut [Pos],
     i: usize,
     direction: Direction,

@@ -244,6 +244,19 @@ impl PairCache {
         self.cursives.as_deref()?.get(key)
     }
 
+    #[inline(always)]
+    pub(crate) fn raw_cursive_slots(&self) -> Option<&[(u64, CursiveResult)]> {
+        self.cursives.as_deref().map(Slots::raw_slots)
+    }
+
+    #[inline(always)]
+    pub(crate) fn probe_cursive_slice(
+        slots: &[(u64, CursiveResult)],
+        key: u64,
+    ) -> Option<CursiveResult> {
+        Slots::probe_slice(slots, key)
+    }
+
     pub(crate) fn put_cursive(&mut self, key: u64, result: CursiveResult) {
         self.cursives
             .get_or_insert_with(Default::default)

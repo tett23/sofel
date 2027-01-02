@@ -12749,6 +12749,333 @@ fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>, index: usize) -> K
     kept
 }
 
+#[inline(never)]
+fn apply_known_cursives_spec<const IGNORE: u16>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+) -> (bool, usize) {
+    apply_known_cursives_inner(c, index, IGNORE)
+}
+
+#[inline(never)]
+fn apply_known_cursives_dyn(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    ignore: u16,
+) -> (bool, usize) {
+    apply_known_cursives_inner(c, index, ignore)
+}
+
+fn apply_known_cursives(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+) -> (bool, usize) {
+    const IGNORE_MARKS_LIGS: u16 = lookup_flag::IGNORE_MARKS | lookup_flag::IGNORE_LIGATURES;
+    let props_no_rtl = c.lookup_props & !u32::from(lookup_flag::RIGHT_TO_LEFT);
+    if props_no_rtl == u32::from(IGNORE_MARKS_LIGS) {
+        apply_known_cursives_spec::<IGNORE_MARKS_LIGS>(c, index)
+    } else if props_no_rtl == u32::from(lookup_flag::IGNORE_MARKS) {
+        apply_known_cursives_spec::<{ lookup_flag::IGNORE_MARKS }>(c, index)
+    } else if (props_no_rtl & !IGNORE_FLAGS) == 0 {
+        apply_known_cursives_dyn(c, index, u16::try_from(props_no_rtl).unwrap_or(0))
+    } else {
+        (false, KNOWN_FALLBACK)
+    }
+}
+
+#[inline(always)]
+fn apply_known_cursives_inner(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    ignore: u16,
+) -> (bool, usize) {
+    let direction = c.direction;
+    if !direction.is_horizontal() {
+        return (false, KNOWN_FALLBACK);
+    }
+    let (word, bit) = (index >> 6, 1u64 << (index & 63));
+    let lmask = c.lookup_mask;
+    let lprops = c.lookup_props;
+    let rtl_flag = (lprops & u32::from(lookup_flag::RIGHT_TO_LEFT)) != 0;
+    let props_no_rtl = lprops & !u32::from(lookup_flag::RIGHT_TO_LEFT);
+    if (props_no_rtl & !IGNORE_FLAGS) != 0 {
+        return (false, KNOWN_FALLBACK);
+    }
+    let b = &mut *c.buffer;
+    let len = b.len;
+    let mut ret = false;
+    if !b.successful
+        || c.per_syllable
+        || b.have_output
+        || (b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) != 0
+    {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let Ok(lookup_u16) = u16::try_from(index) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    if lookup_u16 >> 15 != 0 {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let lookup_prefix = (1u64 << 63) | (u64::from(lookup_u16) << 48);
+    let cluster_level = b.cluster_level;
+    let (Some(lc), Some(cps), Some(gps), Some(clusters), Some(masks), Some(pos)) = (
+        b.lazy_cache.as_deref(),
+        b.soa.codepoints.get(..len),
+        b.soa.glyph_props.get(..len),
+        b.soa.clusters.get(..len),
+        b.soa.masks.get_mut(..len),
+        b.pos.v.get_mut(..len),
+    ) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    if lc.column_word != word
+        || lc.column_tail_only
+        || b.clean_tail < len
+        || lc.present.is_empty()
+        || lc.glyph_lookups.get(GPOS).is_none()
+    {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let col_len = lc.column_len.min(lc.column.len());
+    let Some(ahead) = col_len.checked_sub(len) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    let Some(column) = lc.column.get(ahead..col_len) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    let avail = len
+        .min(column.len())
+        .min(cps.len())
+        .min(gps.len())
+        .min(clusters.len())
+        .min(masks.len())
+        .min(pos.len());
+    let (Some(column), Some(cps), Some(gps), Some(clusters), Some(masks), Some(pos)) = (
+        column.get(..avail),
+        cps.get(..avail),
+        gps.get(..avail),
+        clusters.get(..avail),
+        masks.get_mut(..avail),
+        pos.get_mut(..avail),
+    ) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    let Some(cursive_slots) = lc.pairs.raw_cursive_slots() else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    const UNSAFE_CURSIVE_FLAGS: Mask =
+        GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+    let mut j = b.idx;
+    let mut prev_kept: Option<usize> = None;
+    if j > 0 {
+        let mut k = j.min(avail);
+        while k > 0 {
+            k = k.wrapping_sub(1);
+            if (gps.get(k).copied().unwrap_or(0) & ignore) == 0 {
+                if (masks.get(k).copied().unwrap_or(0) & lmask) != 0 {
+                    prev_kept = Some(k);
+                }
+                break;
+            }
+        }
+    }
+    while let Some(&starts) = column.get(j) {
+        if starts & bit == 0 {
+            match column
+                .get(j.wrapping_add(1)..)
+                .and_then(|s| position(s, bit))
+            {
+                Some(k) => {
+                    let next_j = j.wrapping_add(1).wrapping_add(k);
+                    let mut t = next_j;
+                    while t > j {
+                        t = t.wrapping_sub(1);
+                        if (gps.get(t).copied().unwrap_or(0) & ignore) == 0 {
+                            prev_kept = if (masks.get(t).copied().unwrap_or(0) & lmask) != 0 {
+                                Some(t)
+                            } else {
+                                None
+                            };
+                            break;
+                        }
+                    }
+                    j = next_j;
+                }
+                None => {
+                    j = avail;
+                    break;
+                }
+            }
+        }
+        let (Some(&gp), Some(&m1)) = (gps.get(j), masks.get(j)) else {
+            j = avail;
+            break;
+        };
+        if (gp & ignore) != 0 {
+            j = j.wrapping_add(1);
+            continue;
+        }
+        if (m1 & lmask) == 0 {
+            prev_kept = None;
+            j = j.wrapping_add(1);
+            continue;
+        }
+        let Some(i) = prev_kept else {
+            prev_kept = Some(j);
+            j = j.wrapping_add(1);
+            continue;
+        };
+        let (Some(&prev_cp), Some(&cur_cp)) = (cps.get(i), cps.get(j)) else {
+            b.idx = j;
+            return (ret, KNOWN_FALLBACK);
+        };
+        if (prev_cp | cur_cp) >> 24 != 0 {
+            b.idx = j;
+            return (ret, KNOWN_FALLBACK);
+        }
+        let key = lookup_prefix | (u64::from(prev_cp) << 24) | u64::from(cur_cp);
+        let Some(r) = pair_cache::PairCache::probe_cursive_slice(cursive_slots, key) else {
+            b.idx = j;
+            return (ret, KNOWN_FALLBACK);
+        };
+        let Some((exit_x, entry_x, mut y_offset)) = r.attach() else {
+            prev_kept = Some(j);
+            j = j.wrapping_add(1);
+            continue;
+        };
+        b.broke = true;
+        let span = j.wrapping_add(1).wrapping_sub(i);
+        if span <= 255 {
+            if span == 2 {
+                b.max_ops = b.max_ops.saturating_sub(2);
+                if b.max_ops < 0 {
+                    b.successful = false;
+                }
+                if let Some(&[c0, c1]) = clusters.get(i..=j) {
+                    if c0 < c1 {
+                        if let Some(m) = masks.get_mut(j) {
+                            *m |= UNSAFE_CURSIVE_FLAGS;
+                        }
+                    } else if c1 < c0
+                        && let Some(m) = masks.get_mut(i)
+                    {
+                        *m |= UNSAFE_CURSIVE_FLAGS;
+                    }
+                }
+            } else {
+                b.max_ops = b
+                    .max_ops
+                    .saturating_sub(i32::try_from(span).unwrap_or(i32::MAX));
+                if b.max_ops < 0 {
+                    b.successful = false;
+                }
+                if let (Some(c_slice), Some(m_slice)) = (clusters.get(i..=j), masks.get_mut(i..=j))
+                    && let (Some(&first_c), Some(&last_c)) = (c_slice.first(), c_slice.last())
+                {
+                    let min_c = if cluster_level == ClusterLevel::Characters {
+                        c_slice.iter().fold(u32::MAX, |acc, &c| acc.min(c))
+                    } else {
+                        first_c.min(last_c)
+                    };
+                    if cluster_level == ClusterLevel::Characters
+                        || (min_c != first_c && min_c != last_c)
+                    {
+                        for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                            if c != min_c {
+                                *m |= UNSAFE_CURSIVE_FLAGS;
+                            }
+                        }
+                    } else if min_c == first_c {
+                        let mut k = c_slice.len();
+                        while k > 0 {
+                            k = k.wrapping_sub(1);
+                            if c_slice.get(k).copied() == Some(first_c) {
+                                break;
+                            }
+                            if let Some(m) = m_slice.get_mut(k) {
+                                *m |= UNSAFE_CURSIVE_FLAGS;
+                            }
+                        }
+                    } else {
+                        for (m, &c) in m_slice.iter_mut().zip(c_slice.iter()) {
+                            if c == last_c {
+                                break;
+                            }
+                            *m |= UNSAFE_CURSIVE_FLAGS;
+                        }
+                    }
+                }
+            }
+        }
+        let (mut pi, mut pj) = (
+            pos.get(i).copied().unwrap_or_default(),
+            pos.get(j).copied().unwrap_or_default(),
+        );
+        match direction {
+            Direction::Ltr => {
+                pi.x_advance = exit_x.saturating_add(pi.x_offset);
+                let d = entry_x.saturating_add(pj.x_offset);
+                pj.x_advance = pj.x_advance.saturating_sub(d);
+                pj.x_offset = pj.x_offset.saturating_sub(d);
+            }
+            Direction::Rtl => {
+                let d = exit_x.saturating_add(pi.x_offset);
+                pi.x_advance = pi.x_advance.saturating_sub(d);
+                pi.x_offset = pi.x_offset.saturating_sub(d);
+                pj.x_advance = entry_x.saturating_add(pj.x_offset);
+            }
+            Direction::Ttb | Direction::Btt => {
+                b.idx = j;
+                return (ret, KNOWN_FALLBACK);
+            }
+        }
+        if let Some(p) = pos.get_mut(i) {
+            *p = pi;
+        }
+        if let Some(p) = pos.get_mut(j) {
+            *p = pj;
+        }
+
+        let (mut child, mut parent) = (i, j);
+        if !rtl_flag {
+            core::mem::swap(&mut child, &mut parent);
+            y_offset = y_offset.checked_neg().unwrap_or(i32::MAX);
+        }
+        if pos.get(child).is_some_and(|p| p.attach_chain != 0) {
+            super::gpos::reverse_cursive_minor_offset(pos, child, direction, parent, 0);
+        }
+        let chain = i64::try_from(parent)
+            .unwrap_or(0)
+            .wrapping_sub(i64::try_from(child).unwrap_or(0));
+        if let Ok(ch) = i16::try_from(chain) {
+            if let Some(p) = pos.get_mut(child) {
+                p.attach_chain = ch;
+                p.attach_type = super::gpos::ATTACH_TYPE_CURSIVE;
+                p.y_offset = y_offset;
+            }
+            let parent_chain = pos.get(parent).map_or(0, |p| p.attach_chain);
+            if i32::from(parent_chain) == i32::from(ch).wrapping_neg()
+                && let Some(p) = pos.get_mut(parent)
+            {
+                p.attach_chain = 0;
+                p.y_offset = 0;
+            }
+            b.scratch_flags |= scratch::HAS_GPOS_ATTACHMENT;
+        } else if let Some(p) = pos.get_mut(child) {
+            p.attach_chain = 0;
+        }
+        ret = true;
+        prev_kept = Some(j);
+        j = j.wrapping_add(1);
+        if !b.successful {
+            break;
+        }
+    }
+    b.idx = j;
+    (ret, KNOWN_DONE)
+}
+
 /// `apply_forward` of a cursive lookup whose anchor deltas the pair cache keeps.
 #[inline(never)]
 fn apply_cursives(
@@ -12759,7 +13086,44 @@ fn apply_cursives(
     c.prepare_mark_set_if_needed();
     let plan = c.plan;
     let mut ret = false;
-    while c.buffer.successful && advance_to_next_match::<true>(c, index, digest) {
+    if !c.buffer.successful {
+        return false;
+    }
+    let can_known_cursives = c.direction.is_horizontal()
+        && !c.per_syllable
+        && !c.buffer.have_output
+        && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+        && u16::try_from(index).is_ok_and(|u| u >> 15 == 0)
+        && ((c.lookup_props & !u32::from(lookup_flag::RIGHT_TO_LEFT)) & !IGNORE_FLAGS) == 0
+        && c.buffer.clean_tail >= c.buffer.len
+        && c.buffer.lazy_cache.as_deref().is_some_and(|lc| {
+            lc.column_word == (index >> 6)
+                && !lc.column_tail_only
+                && !lc.present.is_empty()
+                && lc.glyph_lookups.get(GPOS).is_some()
+                && lc.column_len.min(lc.column.len()) >= c.buffer.len
+        });
+    loop {
+        if can_known_cursives
+            && c.buffer.successful
+            && c.buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.pairs.raw_cursive_slots())
+                .is_some()
+        {
+            let (applied_known, stop) = apply_known_cursives(c, index);
+            ret |= applied_known;
+            if stop == KNOWN_DONE {
+                break;
+            }
+        }
+        if !c.buffer.successful
+            || c.buffer.idx >= c.buffer.len
+            || !advance_to_next_match::<true>(c, index, digest)
+        {
+            break;
+        }
         let idx = c.buffer.idx;
         let Some(prev_pos) = super::gpos::prev_cursive_pos::<false>(c, idx) else {
             c.buffer.idx = idx.wrapping_add(1);
@@ -21032,6 +21396,191 @@ mod class_cache_tests {
                     assert_eq!(gw1, gw2);
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ae5_apply_known_cursives_parity_and_fallbacks() -> Result<(), &'static str> {
+        let sfnt = minimal_test_sfnt()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+
+        for dir in [Direction::Ltr, Direction::Rtl] {
+            let props = crate::props::ResolvedProperties {
+                direction: dir,
+                script: None,
+                language: None,
+            };
+            let plan = ShapePlan::new(instance, props, &[]);
+            let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+            let rtl_flags = [
+                u32::from(lookup_flag::IGNORE_MARKS | lookup_flag::IGNORE_LIGATURES),
+                u32::from(
+                    lookup_flag::RIGHT_TO_LEFT
+                        | lookup_flag::IGNORE_MARKS
+                        | lookup_flag::IGNORE_LIGATURES,
+                ),
+                u32::from(lookup_flag::IGNORE_MARKS),
+                0u32,
+            ];
+            for lprops in rtl_flags {
+                for cl in [
+                    ClusterLevel::MonotoneGraphemes,
+                    ClusterLevel::MonotoneCharacters,
+                    ClusterLevel::Characters,
+                    ClusterLevel::Graphemes,
+                ] {
+                    for max_ops in -1..=6i32 {
+                        let mk_buf = |known: bool| -> Result<Buffer, &'static str> {
+                            let mut buf = Buffer::new();
+                            assert!(buf.ensure(8));
+                            buf.len = 8;
+                            buf.direction = dir;
+                            buf.cluster_level = cl;
+                            buf.max_ops = max_ops;
+                            // Glyphs:
+                            // 0: cur1 (base)
+                            // 1: mark (ignored when IGNORE_MARKS)
+                            // 2: cur2 (base, span > 2 from 0 if IGNORE_MARKS)
+                            // 3: lig (ignored when IGNORE_LIGATURES)
+                            // 4: cur3 (base, span == 2 from 2 if lig skipped? no, span == 3)
+                            // 5: cur4 (base, span == 2 from 4)
+                            // 6: unmasked base (resets prev_kept to None)
+                            // 7: cur5 (base, no prev_kept if 6 unmasked)
+                            if let Some(cps) = buf.soa.codepoints.get_mut(..8) {
+                                cps.copy_from_slice(&[10, 20, 11, 30, 12, 13, 14, 10]);
+                            }
+                            if let Some(gps) = buf.soa.glyph_props.get_mut(..8) {
+                                gps.copy_from_slice(&[
+                                    gprops::BASE_GLYPH,
+                                    gprops::MARK,
+                                    gprops::BASE_GLYPH,
+                                    gprops::LIGATURE,
+                                    gprops::BASE_GLYPH,
+                                    gprops::BASE_GLYPH,
+                                    gprops::BASE_GLYPH,
+                                    gprops::BASE_GLYPH,
+                                ]);
+                            }
+                            if let Some(cls) = buf.soa.clusters.get_mut(..8) {
+                                cls.copy_from_slice(&[2, 0, 4, 1, 3, 5, 6, 7]);
+                            }
+                            if let Some(masks) = buf.soa.masks.get_mut(..8) {
+                                masks.copy_from_slice(&[
+                                    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x80,
+                                ]);
+                            }
+                            if let Some(p0) = buf.pos.v.get_mut(0) {
+                                p0.x_offset = 5;
+                                p0.y_offset = 10;
+                                // Pre-existing reverse chain between 0 and 2 to exercise parent_chain == -ch.
+                                p0.attach_chain = 2;
+                                p0.attach_type = super::super::gpos::ATTACH_TYPE_CURSIVE;
+                            }
+                            if let Some(p2) = buf.pos.v.get_mut(2) {
+                                p2.x_offset = -3;
+                                p2.y_offset = 7;
+                            }
+                            buf.clean_tail = 8;
+                            let mut lc = LazyLayoutCache::new();
+                            lc.warm = true;
+                            lc.glyph_lookups[GPOS].activate(&[1]);
+                            lc.present = alloc::vec![1];
+                            lc.column = alloc::vec![1, 0, 1, 0, 1, 1, 0, 1];
+                            lc.column_len = 8;
+                            lc.column_word = if known { 0 } else { usize::MAX };
+                            for &(g0, g1, res) in &[
+                                (10u32, 11u32, Some((100, -20, 15))),
+                                (11, 12, Some((80, -10, -25))),
+                                (12, 13, Some((60, -5, 12))),
+                                (10, 12, None),
+                                (10, 13, None),
+                                (11, 13, Some((70, -15, 8))),
+                                (14, 10, Some((50, -5, 4))),
+                            ] {
+                                let k = pair_cache::key(0, g0, g1).ok_or("key")?;
+                                let cr = CursiveResult::new(res).ok_or("cursive result")?;
+                                lc.pairs.put_cursive(k, cr);
+                            }
+                            buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+                            Ok(buf)
+                        };
+
+                        let mut b_known = mk_buf(true)?;
+                        let mut b_slow = mk_buf(false)?;
+                        let applied_known = {
+                            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_known);
+                            ctx.set_lookup_mask(0x80);
+                            ctx.set_lookup_props(lprops);
+                            apply_cursives(&mut ctx, 0, Digest::full())
+                        };
+                        let applied_slow = {
+                            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut b_slow);
+                            ctx.set_lookup_mask(0x80);
+                            ctx.set_lookup_props(lprops);
+                            apply_cursives(&mut ctx, 0, Digest::full())
+                        };
+                        assert_eq!(applied_known, applied_slow);
+                        assert_eq!(b_known.successful, b_slow.successful);
+                        assert_eq!(b_known.max_ops, b_slow.max_ops);
+                        assert_eq!(b_known.broke, b_slow.broke);
+                        assert_eq!(b_known.scratch_flags, b_slow.scratch_flags);
+                        assert_eq!(b_known.soa.masks.get(..8), b_slow.soa.masks.get(..8));
+                        assert_eq!(b_known.pos.v.get(..8), b_slow.pos.v.get(..8));
+                    }
+                }
+            }
+        }
+
+        // Verify fallback flags (`HAS_DEFAULT_IGNORABLES`, `per_syllable`, `have_output`, non-horizontal).
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        for case in 0..4u8 {
+            let mut buf = Buffer::new();
+            assert!(buf.ensure(2));
+            buf.len = 2;
+            buf.direction = if case == 3 {
+                Direction::Ttb
+            } else {
+                Direction::Ltr
+            };
+            if case == 0 {
+                buf.scratch_flags |= scratch::HAS_DEFAULT_IGNORABLES;
+            } else if case == 2 {
+                buf.have_output = true;
+            }
+            if let Some(cps) = buf.soa.codepoints.get_mut(..2) {
+                cps.copy_from_slice(&[10, 11]);
+            }
+            if let Some(gps) = buf.soa.glyph_props.get_mut(..2) {
+                gps.copy_from_slice(&[gprops::BASE_GLYPH, gprops::BASE_GLYPH]);
+            }
+            if let Some(masks) = buf.soa.masks.get_mut(..2) {
+                masks.fill(0x80);
+            }
+            buf.clean_tail = 2;
+            let mut lc = LazyLayoutCache::new();
+            lc.warm = true;
+            lc.glyph_lookups[GPOS].activate(&[1]);
+            lc.present = alloc::vec![1];
+            lc.column = alloc::vec![1, 1];
+            lc.column_len = 2;
+            lc.column_word = 0;
+            let k = pair_cache::key(0, 10, 11).ok_or("k")?;
+            lc.pairs
+                .put_cursive(k, CursiveResult::new(Some((10, -5, 3))).ok_or("cr")?);
+            buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+            let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
+            ctx.set_lookup_mask(0x80);
+            ctx.per_syllable = case == 1;
+            let (_, stop) = apply_known_cursives(&mut ctx, 0);
+            assert_eq!(stop, KNOWN_FALLBACK);
         }
         Ok(())
     }
