@@ -1,6 +1,6 @@
 # ADR 0502: short (短入力向け高速パス) 前処理 wide cmap 事前確保、HEBREW_SWAP mark_attach 持ち上げ、および scratch::HAS_LIG_PROPS
 
-Status: proposed
+Status: accepted-pending
 Date: 2027-01-03
 
 ## 背景
